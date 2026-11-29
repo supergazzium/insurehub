@@ -25,7 +25,14 @@ final class PremiumDue
         }
 
         $base = $main + $compulsory;
-        $gross = $totalPremiumPaid > 0 ? $totalPremiumPaid + $endorsementTotal : 0.0;
+        // Gross = the policy's own total premium plus any premium-change
+        // endorsements. When total_premium_paid is missing (0) — e.g. a policy
+        // saved without running a สูตร, or a legacy row — fall back to $base as
+        // the pre-endorsement gross so the endorsement additional premium is
+        // STILL counted. The old `> 0 ? ... : 0.0` dropped endorsements entirely
+        // whenever total_premium_paid was 0, understating `due` and wrongly
+        // flagging such policies as overpaid.
+        $gross = ($totalPremiumPaid > 0 ? $totalPremiumPaid : $base) + $endorsementTotal;
 
         return round(max($base, $gross), 2);
     }
