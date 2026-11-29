@@ -99,7 +99,18 @@ function installmentRemaining(p: CollectionRow, no: number): number {
   return s ? Math.max(0, Math.round((s.amount - (s.amountPaid ?? 0)) * 100) / 100) : 0
 }
 
-function openPolicy(id: string) { openInNewTab(router, { name: 'policies-collection-detail', params: { id } }) }
+// Row click → the collection detail. Default = SAME TAB (predictable; the detail
+// page has a back button to return to the queue). Honour the browser-link
+// convention: ⌘/Ctrl-click or middle-click opens a new tab, so power users can
+// fan several out deliberately — without every click spawning a tab.
+function openPolicy(id: string, e?: MouseEvent): void {
+  const to = { name: 'policies-collection-detail', params: { id } }
+  if (e && (e.metaKey || e.ctrlKey || e.button === 1)) {
+    openInNewTab(router, to)
+    return
+  }
+  void router.push(to)
+}
 
 // ── Reminder modal ─────────────────────────────────────────────────────────
 const reminderModal = ref<{ policy: CollectionRow; installmentNo: number | null } | null>(null)
@@ -210,7 +221,7 @@ onMounted(load)
         <tbody class="divide-y divide-slate-100">
           <tr v-for="r in visibleRows" :key="r.policyId" class="hover:bg-slate-50">
             <td class="px-3 py-2">
-              <button type="button" class="text-left text-slate-800 hover:text-brand-700" @click="openPolicy(r.policyId)">
+              <button type="button" class="text-left text-slate-800 hover:text-brand-700" @click="openPolicy(r.policyId, $event)" @auxclick="openPolicy(r.policyId, $event)">
                 <div class="font-medium">{{ r.customerName || '—' }}</div>
                 <div class="text-xs text-slate-400">{{ r.policyNo || r.applicationNo || '—' }} · {{ r.customerPhone || '—' }}</div>
               </button>
@@ -266,7 +277,7 @@ onMounted(load)
         <tbody class="divide-y divide-slate-100">
           <tr v-for="g in installmentGuadRows" :key="g.policy.policyId + '-' + g.no" class="hover:bg-slate-50">
             <td class="px-3 py-2">
-              <button type="button" class="text-left text-slate-800 hover:text-brand-700" @click="openPolicy(g.policy.policyId)">
+              <button type="button" class="text-left text-slate-800 hover:text-brand-700" @click="openPolicy(g.policy.policyId, $event)" @auxclick="openPolicy(g.policy.policyId, $event)">
                 <div class="font-medium">{{ g.policy.customerName || '—' }}</div>
                 <div class="text-xs text-slate-400">{{ g.policy.policyNo || g.policy.applicationNo || '—' }} · {{ g.policy.customerPhone || '—' }}</div>
               </button>

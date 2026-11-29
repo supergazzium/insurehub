@@ -139,8 +139,17 @@ function rowTarget(r: FollowUpRow | VerifyRow): { name: string; params: Record<s
     ? { name: 'policy-verification', params: { id: (r as VerifyRow).id } }
     : { name: 'policy-edit-draft', params: { id: r.policyId } }
 }
-function openRow(r: FollowUpRow | VerifyRow): void {
-  openInNewTab(router, rowTarget(r))
+// Row click → the policy (or verify) detail. Default = SAME TAB (predictable,
+// with a back button to return to the queue). ⌘/Ctrl-click or middle-click opens
+// a new tab, matching the browser-link convention, so power users can fan rows
+// out deliberately without every click spawning a tab.
+function openRow(r: FollowUpRow | VerifyRow, e?: MouseEvent): void {
+  const to = rowTarget(r)
+  if (e && (e.metaKey || e.ctrlKey || e.button === 1)) {
+    openInNewTab(router, to)
+    return
+  }
+  void router.push(to)
 }
 
 async function markFreelook(r: FollowUpRow, field: 'sentAt' | 'signedAt' | 'returnedAt'): Promise<void> {
@@ -260,7 +269,7 @@ onMounted(() => {
         <tbody class="divide-y divide-slate-100">
           <tr v-if="loading"><td colspan="7" class="px-4 py-10 text-center text-slate-400">กำลังโหลด…</td></tr>
           <tr v-else-if="verifyRows.length === 0"><td colspan="7" class="px-4 py-10 text-center text-slate-400">{{ verifyScope === 'mine' ? 'ยังไม่มีคำขอที่คุณส่ง' : 'ไม่มีคำขอรอตรวจ 🎉' }}</td></tr>
-          <tr v-for="v in verifyRows" :key="v.id" class="cursor-pointer hover:bg-slate-50" @click="openRow(v)">
+          <tr v-for="v in verifyRows" :key="v.id" class="cursor-pointer hover:bg-slate-50" @click="openRow(v, $event)" @auxclick="openRow(v, $event)">
             <td class="px-4 py-3">
               <span :class="['rounded px-2 py-0.5 text-xs font-medium', v.action === 'delete' ? 'bg-rose-50 text-rose-700' : v.action === 'create' ? 'bg-sky-50 text-sky-700' : 'bg-indigo-50 text-indigo-700']">{{ v.actionLabel }}</span>
               <span v-if="v.fieldCount" class="ml-1 text-[11px] text-slate-400">{{ v.fieldCount }} ช่อง</span>
@@ -297,7 +306,7 @@ onMounted(() => {
         <tbody class="divide-y divide-slate-100">
           <tr v-if="loading"><td colspan="8" class="px-4 py-10 text-center text-slate-400">กำลังโหลด…</td></tr>
           <tr v-else-if="policyRows.length === 0"><td colspan="8" class="px-4 py-10 text-center text-slate-400">ไม่มีรายการค้างในหมวดนี้ 🎉</td></tr>
-          <tr v-for="r in policyRows" :key="r.policyId" class="cursor-pointer hover:bg-slate-50" :data-testid="`row-${r.policyId}`" @click="openRow(r)">
+          <tr v-for="r in policyRows" :key="r.policyId" class="cursor-pointer hover:bg-slate-50" :data-testid="`row-${r.policyId}`" @click="openRow(r, $event)" @auxclick="openRow(r, $event)">
             <td class="px-4 py-3">
               <div class="font-medium text-slate-800">{{ r.policyNo || '—' }}</div>
               <div class="text-xs text-slate-400">{{ r.applicationNo || '—' }}</div>
