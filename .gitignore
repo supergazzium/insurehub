@@ -83,3 +83,6 @@ Thumbs.db
 insurehub_migrated_full.sql
 insurehub_migrated_full.sql.gz
 *.sql.gz
+
+# Local DB dump drop (Access + SQL, real PII) — never commit
+/the latest database/
