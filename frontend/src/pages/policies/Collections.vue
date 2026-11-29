@@ -19,6 +19,8 @@ const tab = ref<'policy' | 'installment'>('policy')  // รายกรมธร
 const kind = ref<CollectionKind | 'all'>('all')
 const q = ref('')
 const dueOnly = ref(false)
+const page = ref(1)
+const meta = ref<import('../../api/collections').CollectionsMeta | null>(null)
 const visibleRows = computed(() => (dueOnly.value ? rows.value.filter((r) => r.dueToDate > 0) : rows.value))
 
 const money = (n: number) => n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -37,15 +39,21 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    const res = await fetchCollections({ kind: kind.value, q: q.value || undefined })
+    const res = await fetchCollections({ kind: kind.value, q: q.value || undefined, page: page.value, perPage: 100 })
     rows.value = res.data
+    meta.value = res.meta
   } catch (e: unknown) {
     error.value = e instanceof ApiError ? e.message : 'โหลดข้อมูลไม่สำเร็จ'
   } finally {
     loading.value = false
   }
 }
-function reload(): void { window.clearTimeout(debounce); debounce = window.setTimeout(load, 250) }
+function reload(): void { page.value = 1; window.clearTimeout(debounce); debounce = window.setTimeout(load, 250) }
+function goPage(p: number): void {
+  const last = meta.value?.lastPage ?? 1
+  page.value = Math.min(Math.max(1, p), last)
+  load()
+}
 
 // รายงวด view = flatten each installment policy's overdue/unpaid งวด into rows.
 interface GuadRow {
@@ -76,12 +84,15 @@ const installmentGuadRows = computed<GuadRow[]>(() => {
   return out.sort((a, b) => (Number(b.overdue) - Number(a.overdue)) || String(a.dueDate).localeCompare(String(b.dueDate)))
 })
 
-const summary = computed(() => {
-  const totalOutstanding = rows.value.reduce((s, r) => s + r.outstanding, 0)
-  const totalDueToDate = rows.value.reduce((s, r) => s + (r.dueToDate || 0), 0)
-  const overduePolicies = rows.value.filter((r) => r.overdueCount > 0).length
-  return { count: rows.value.length, totalOutstanding, totalDueToDate, overduePolicies }
-})
+const summary = computed(() => ({
+  // True totals over the WHOLE outstanding set come from the server meta, so the
+  // header is accurate regardless of which page is shown (was previously summed
+  // from only the loaded rows, understating when the list was capped).
+  count: meta.value?.total ?? rows.value.length,
+  totalOutstanding: meta.value?.totalOutstanding ?? rows.value.reduce((s, r) => s + r.outstanding, 0),
+  totalDueToDate: meta.value?.totalDueToDate ?? rows.value.reduce((s, r) => s + (r.dueToDate || 0), 0),
+  overduePolicies: meta.value?.overduePolicies ?? rows.value.filter((r) => r.overdueCount > 0).length,
+}))
 
 function installmentRemaining(p: CollectionRow, no: number): number {
   const s = p.schedule?.find((x) => x.no === no)
@@ -227,6 +238,15 @@ onMounted(load)
           <tr v-if="!visibleRows.length"><td colspan="8" class="px-3 py-10 text-center text-sm text-slate-400">ไม่มีรายการค้างชำระ</td></tr>
         </tbody>
       </table>
+      <!-- Pagination — server-paged over the full outstanding set (was a 500-row cap). -->
+      <div v-if="meta && meta.lastPage > 1" class="flex items-center justify-between gap-3 border-t border-slate-200 px-3 py-2 text-xs text-slate-500">
+        <span>แสดง {{ (meta.page - 1) * meta.perPage + 1 }}–{{ (meta.page - 1) * meta.perPage + meta.count }} จาก {{ meta.total }}</span>
+        <div class="flex items-center gap-1">
+          <button type="button" class="rounded border border-slate-200 px-2 py-1 disabled:opacity-40 hover:bg-slate-50" :disabled="meta.page <= 1 || loading" @click="goPage(meta.page - 1)">ก่อนหน้า</button>
+          <span class="px-1">หน้า {{ meta.page }} / {{ meta.lastPage }}</span>
+          <button type="button" class="rounded border border-slate-200 px-2 py-1 disabled:opacity-40 hover:bg-slate-50" :disabled="meta.page >= meta.lastPage || loading" @click="goPage(meta.page + 1)">ถัดไป</button>
+        </div>
+      </div>
     </div>
 
     <!-- ── Tab: รายงวด ──────────────────────────────────────────────────── -->

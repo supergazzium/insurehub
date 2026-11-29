@@ -27,6 +27,7 @@ const q = ref('')
 const reviewTarget = ref<FollowUpRow | null>(null)
 const busy = ref<string | null>(null)
 const verifyScope = ref<'pending' | 'mine'>('pending')
+const page = ref(1)
 
 interface CatDef {
   key: FollowUpCategory
@@ -96,6 +97,7 @@ async function load(): Promise<void> {
     const res = await fetchFollowUps({
       category: category.value, q: q.value || undefined, aging: aging.value || undefined,
       stage: stage.value || undefined, reviewed: category.value === 'cancelled' ? reviewed.value : undefined,
+      page: page.value, perPage: 100,
     })
     meta.value = res.meta
     rows.value = category.value === 'verify' && verifyScope.value === 'mine'
@@ -116,12 +118,18 @@ function pick(c: FollowUpCategory): void {
   stage.value = ''
   reviewed.value = false
   verifyScope.value = 'pending'
+  page.value = 1
   syncUrl()
   void load()
 }
-function setAging(a: AgingBucket): void { aging.value = aging.value === a ? '' : a; syncUrl(); void load() }
-function setStage(s: string): void { stage.value = s; syncUrl(); void load() }
-function reload(): void { window.clearTimeout(debounce); debounce = window.setTimeout(load, 250) }
+function setAging(a: AgingBucket): void { aging.value = aging.value === a ? '' : a; page.value = 1; syncUrl(); void load() }
+function setStage(s: string): void { stage.value = s; page.value = 1; syncUrl(); void load() }
+function reload(): void { page.value = 1; window.clearTimeout(debounce); debounce = window.setTimeout(load, 250) }
+function goPage(p: number): void {
+  const last = meta.value?.lastPage ?? 1
+  page.value = Math.min(Math.max(1, p), last)
+  void load()
+}
 
 // เปิดแถวในแท็บใหม่ — พนักงานกดเปิดกรมธรรม์ไปเคลียร์ทีละรายการได้ โดยไม่เสีย
 // รายการ follow-ups ที่กำลังไล่อยู่ (กลับมาแถวเดิมต่อได้ทันที). router.resolve
@@ -351,6 +359,15 @@ onMounted(() => {
           </tr>
         </tbody>
       </table>
+      <!-- Pagination — paginates the queue (was a 500-row cap). Order stays oldest-first. -->
+      <div v-if="meta && (meta.lastPage ?? 1) > 1" class="flex items-center justify-between gap-3 border-t border-slate-200 px-4 py-2 text-xs text-slate-500">
+        <span>แสดง {{ ((meta.page ?? 1) - 1) * (meta.perPage ?? 100) + 1 }}–{{ ((meta.page ?? 1) - 1) * (meta.perPage ?? 100) + policyRows.length }} จาก {{ meta.total ?? policyRows.length }}</span>
+        <div class="flex items-center gap-1">
+          <button type="button" class="rounded border border-slate-200 px-2 py-1 disabled:opacity-40 hover:bg-slate-50" :disabled="(meta.page ?? 1) <= 1 || loading" @click="goPage((meta.page ?? 1) - 1)">ก่อนหน้า</button>
+          <span class="px-1">หน้า {{ meta.page ?? 1 }} / {{ meta.lastPage ?? 1 }}</span>
+          <button type="button" class="rounded border border-slate-200 px-2 py-1 disabled:opacity-40 hover:bg-slate-50" :disabled="(meta.page ?? 1) >= (meta.lastPage ?? 1) || loading" @click="goPage((meta.page ?? 1) + 1)">ถัดไป</button>
+        </div>
+      </div>
     </div>
 
     <CancellationReviewPanel :policy-id="reviewTarget?.policyId ?? null"

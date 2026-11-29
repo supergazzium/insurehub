@@ -72,6 +72,10 @@ export interface FollowUpMeta {
   stages: Record<string, number>
   verifyEnabled: boolean
   noCommissionWindowDays?: number
+  page?: number
+  perPage?: number
+  total?: number
+  lastPage?: number
 }
 
 export interface FollowUpQuery {
@@ -80,6 +84,8 @@ export interface FollowUpQuery {
   aging?: AgingBucket | ''
   stage?: string
   reviewed?: boolean
+  page?: number
+  perPage?: number
 }
 
 export function fetchFollowUps(params: FollowUpQuery = {}) {

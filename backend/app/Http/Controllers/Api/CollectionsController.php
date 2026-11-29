@@ -27,8 +27,6 @@ use Illuminate\Support\Facades\DB;
  */
 class CollectionsController extends Controller
 {
-    private const MAX_ROWS = 500;
-
     private function rowColumns(): array
     {
         return [
@@ -78,9 +76,21 @@ class CollectionsController extends Controller
                 DB::raw("CONCAT_WS(' ', a.first_name, a.last_name) as agent_name"),
             ]));
 
+        $page = max(1, (int) $request->input('page', 1));
+        $perPage = max(1, min(500, (int) $request->input('perPage', 100)));
+
+        // Outstanding (and the kind filter) are computed per-row in PHP from the
+        // installment schedule, so we can't LIMIT at the SQL layer and still know
+        // the true total. Stream EVERY qualifying policy through buildRow, keep the
+        // ones with outstanding >= ฿1, and accumulate true aggregates — then sort
+        // (most-overdue first) and paginate. This replaces the old 500-row hard cap
+        // that silently hid the oldest/most-overdue debtors and understated totals.
         $today = Carbon::today();
-        $out = [];
-        $query->chunkByIdDesc(500, function (Collection $rows) use (&$out, $today, $kind): bool {
+        $all = [];
+        $totalOutstanding = 0.0;
+        $totalDueToDate = 0.0;
+        $overduePolicies = 0;
+        $query->chunkById(500, function (Collection $rows) use (&$all, &$totalOutstanding, &$totalDueToDate, &$overduePolicies, $today, $kind): void {
             $installments = PolicyInstallment::query()
                 ->whereIn('policy_id', $rows->pluck('id'))
                 ->orderBy('installment_no')
@@ -94,18 +104,46 @@ class CollectionsController extends Controller
                 if ($kind !== 'all' && $row['kind'] !== $kind) {
                     continue;
                 }
-                $out[] = $row;
-                if (count($out) >= self::MAX_ROWS) {
-                    return false;
+                $all[] = $row;
+                $totalOutstanding += (float) $row['outstanding'];
+                $totalDueToDate += (float) ($row['dueToDate'] ?? 0);
+                if (($row['overdueCount'] ?? 0) > 0) {
+                    $overduePolicies++;
                 }
             }
-
-            return true;
         }, 'p.id', 'id');
 
+        // Most-overdue first (what a collections team must chase): policies with
+        // overdue งวด on top, then the oldest due date, then largest outstanding.
+        usort($all, function (array $a, array $b): int {
+            $ao = ($a['overdueCount'] ?? 0) > 0 ? 1 : 0;
+            $bo = ($b['overdueCount'] ?? 0) > 0 ? 1 : 0;
+            if ($ao !== $bo) {
+                return $bo <=> $ao;
+            }
+            $ad = $a['nextDue']['dueDate'] ?? $a['effectiveDate'] ?? '9999-12-31';
+            $bd = $b['nextDue']['dueDate'] ?? $b['effectiveDate'] ?? '9999-12-31';
+            if ($ad !== $bd) {
+                return strcmp((string) $ad, (string) $bd);
+            }
+            return $b['outstanding'] <=> $a['outstanding'];
+        });
+
+        $total = count($all);
+        $data = array_slice($all, ($page - 1) * $perPage, $perPage);
+
         return response()->json([
-            'data' => $out,
-            'meta' => ['count' => count($out)],
+            'data' => array_values($data),
+            'meta' => [
+                'count' => count($data),
+                'total' => $total,
+                'page' => $page,
+                'perPage' => $perPage,
+                'lastPage' => (int) max(1, (int) ceil($total / $perPage)),
+                'totalOutstanding' => round($totalOutstanding, 2),
+                'totalDueToDate' => round($totalDueToDate, 2),
+                'overduePolicies' => $overduePolicies,
+            ],
         ]);
     }
 

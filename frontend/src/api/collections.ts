@@ -42,8 +42,21 @@ export interface CollectionRow {
   effectiveDate: string | null
 }
 
-export function fetchCollections(params: { kind?: CollectionKind | 'all'; q?: string } = {}) {
-  return api.get<{ data: CollectionRow[]; meta: { count: number } }>(
+export interface CollectionsMeta {
+  count: number
+  total: number
+  page: number
+  perPage: number
+  lastPage: number
+  totalOutstanding: number
+  totalDueToDate: number
+  overduePolicies: number
+}
+
+export function fetchCollections(
+  params: { kind?: CollectionKind | 'all'; q?: string; page?: number; perPage?: number } = {},
+) {
+  return api.get<{ data: CollectionRow[]; meta: CollectionsMeta }>(
     `collections${buildQuery(params as Record<string, unknown>)}`,
   )
 }
