@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { MODULES, MODULE_GROUPS } from '../types/modules'
@@ -10,7 +10,24 @@ const router = useRouter()
 const { t } = useI18n()
 const auth = useAuthStore()
 
-const sidebarOpen = ref(true)
+// Remember the collapsed/expanded choice across reloads. Reads may fail or be
+// empty (private window, cleared storage) — default to expanded then.
+const SIDEBAR_KEY = 'insurehub.sidebarOpen'
+function readSidebarPref(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+const sidebarOpen = ref(readSidebarPref())
+watch(sidebarOpen, (open) => {
+  try {
+    localStorage.setItem(SIDEBAR_KEY, open ? '1' : '0')
+  } catch {
+    /* storage unavailable — the in-memory state still works for this session */
+  }
+})
 const userMenuOpen = ref(false)
 
 const isAgent = computed(() => auth.user?.role === 'agent')
@@ -97,7 +114,11 @@ function closeUserMenu(e: MouseEvent) {
     <!-- Sidebar -->
     <aside
       :class="[
+        // Pinned to the viewport so the collapse button (footer) is always
+        // reachable and the nav scrolls internally instead of the whole aside
+        // growing to full page height (which pushed ย่อเมนู off-screen).
         'bg-white border-r border-slate-200 transition-all duration-200 flex flex-col',
+        'sticky top-0 h-screen shrink-0',
         sidebarOpen ? 'w-64' : 'w-[72px]',
       ]"
     >
@@ -133,7 +154,9 @@ function closeUserMenu(e: MouseEvent) {
             activeHomeRoute
               ? 'bg-brand-50 text-brand-700 font-medium'
               : 'text-slate-600 hover:bg-slate-50',
+            sidebarOpen ? '' : 'justify-center',
           ]"
+          :title="!sidebarOpen ? t('nav.dashboard') : ''"
         >
           <i class="pi pi-home shrink-0" />
           <span v-if="sidebarOpen">{{ t('nav.dashboard') }}</span>
@@ -156,6 +179,7 @@ function closeUserMenu(e: MouseEvent) {
               $route.name === m.routeName
                 ? 'bg-brand-50 text-brand-700 font-medium'
                 : 'text-slate-600 hover:bg-slate-50',
+              sidebarOpen ? '' : 'justify-center',
             ]"
             :title="!sidebarOpen ? t(`modules.${m.i18nKey}.name`) : ''"
           >
@@ -170,6 +194,8 @@ function closeUserMenu(e: MouseEvent) {
       <div class="p-3 border-t border-slate-200">
         <button
           class="w-full px-3 py-2 rounded-lg text-slate-500 hover:bg-slate-50 flex items-center gap-3 text-sm"
+          :class="sidebarOpen ? '' : 'justify-center'"
+          :title="!sidebarOpen ? 'ขยายเมนู' : ''"
           @click="toggleSidebar"
         >
           <i :class="sidebarOpen ? 'pi pi-angle-double-left' : 'pi pi-angle-double-right'" />
