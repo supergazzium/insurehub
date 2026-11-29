@@ -131,6 +131,14 @@ function restoreState(): boolean {
     if (!raw) return false
     const s = JSON.parse(raw) as Partial<PersistedState>
     if (s.filters) Object.assign(filters, s.filters)
+    // The renewal queue is forward-looking: never restore a window that starts in
+    // the past (a stale persisted preset could show already-expired policies).
+    // Pull fromDate forward to today when the persisted value is older.
+    const todayIso = localIso(new Date())
+    if (filters.fromDate && filters.fromDate < todayIso) {
+      filters.fromDate = todayIso
+      if (filters.toDate && filters.toDate < todayIso) filters.toDate = todayIso
+    }
     if (s.preset !== undefined) preset.value = s.preset
     if (s.sortBy) sortBy.value = s.sortBy
     if (s.sortDir) sortDir.value = s.sortDir
@@ -139,17 +147,27 @@ function restoreState(): boolean {
   } catch { return false }
 }
 
+// Local-date YYYY-MM-DD (NOT toISOString, which is UTC and lands on the wrong
+// day for UTC+7 before 07:00 local — the renewal window must use the operator's
+// local calendar date).
+function localIso(d: Date): string {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
 function applyPreset(days: 30 | 60 | 90 | 180): void {
   preset.value = days
   const today = new Date()
   const to = new Date(today.getTime() + days * 86_400_000)
-  filters.fromDate = today.toISOString().slice(0, 10)
-  filters.toDate = to.toISOString().slice(0, 10)
+  filters.fromDate = localIso(today)
+  filters.toDate = localIso(to)
 }
 
 // Calendar-aware presets — pin to the start/end of a named period rather
 // than a rolling N-day window from today.
-function iso(d: Date): string { return d.toISOString().slice(0, 10) }
+function iso(d: Date): string { return localIso(d) }
 function applyUrgent(): void {
   // Everything expiring in the next 7 days.
   preset.value = 'custom'
@@ -368,9 +386,8 @@ watch(() => filters.insureType, () => {
 // their dates untouched. Presets only mutate from/to when clicked.
 watch(() => [filters.fromDate, filters.toDate] as const, ([from, to]) => {
   if (preset.value !== 'custom') {
-    const today = new Date().toISOString().slice(0, 10)
-    const expectedTo = new Date(new Date().getTime() + (preset.value as number) * 86_400_000)
-      .toISOString().slice(0, 10)
+    const today = localIso(new Date())
+    const expectedTo = localIso(new Date(new Date().getTime() + (preset.value as number) * 86_400_000))
     if (from !== today || to !== expectedTo) preset.value = 'custom'
   }
   // The two fields are independent now (no min/max caps), so a user can enter

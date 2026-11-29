@@ -59,6 +59,8 @@ class FollowUpController extends Controller
         $aging = (string) $request->input('aging', '');
         $reviewed = $request->boolean('reviewed');
         $search = trim((string) $request->input('q', ''));
+        $page = max(1, (int) $request->input('page', 1));
+        $perPage = max(1, min(500, (int) $request->input('perPage', 100)));
 
         $counts = [];
         foreach ($this->categories() as $c) {
@@ -107,13 +109,16 @@ class FollowUpController extends Controller
         ])
             ->orderByRaw("{$agingExpr} IS NULL")
             ->orderByDesc(DB::raw($agingExpr))
-            ->orderByDesc('p.id')
-            ->limit(500)
-            ->get()
-            ->map(fn ($r): array => $this->row($r, $category, $tenant));
+            ->orderByDesc('p.id');
+
+        // Paginate instead of the old ->limit(500) cap, which made items past the
+        // first 500 reachable only via search. Order stays aging-DESC (oldest /
+        // most-overdue first), so paging walks the queue in priority order.
+        $paginator = $rows->paginate($perPage, ['*'], 'page', $page);
+        $items = collect($paginator->items())->map(fn ($r): array => $this->row($r, $category, $tenant));
 
         return response()->json([
-            'data' => $rows,
+            'data' => $items,
             'meta' => [
                 'category' => $category,
                 'counts' => $counts,
@@ -121,6 +126,10 @@ class FollowUpController extends Controller
                 'stages' => $this->stageCounts($tenantId, $category, $tenant, $reviewed),
                 'verifyEnabled' => $this->allowVerify && PolicyVerification::enabled($tenantId),
                 'noCommissionWindowDays' => (int) ($tenant?->no_commission_window_days ?? 180),
+                'page' => $paginator->currentPage(),
+                'perPage' => $paginator->perPage(),
+                'total' => $paginator->total(),
+                'lastPage' => $paginator->lastPage(),
             ],
         ]);
     }
