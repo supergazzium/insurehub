@@ -51,6 +51,7 @@ async function doLogout(): Promise<void> {
 const visibleModules = computed(() => {
   const isAgent = auth.user?.role === 'agent'
   return MODULES.filter((m) => {
+    if (m.navHidden) return false
     const isAgentOnly = m.roles?.length === 1 && m.roles[0] === 'agent'
     if (isAgent) return m.roles?.includes('agent') ?? false
     if (isAgentOnly) return false

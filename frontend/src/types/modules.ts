@@ -14,6 +14,9 @@ export interface ModuleDef {
   // contains this key. Wildcard roles (super_admin, admin) bypass — they
   // always see everything. Layered on TOP of `roles` above.
   permission?: string
+  // If true, the module is hidden from the LEFT SIDEBAR nav only. The route
+  // and the dashboard module grid are unaffected, so deep-links still work.
+  navHidden?: boolean
 }
 
 export const MODULES: ModuleDef[] = [
@@ -91,6 +94,7 @@ export const MODULES: ModuleDef[] = [
     icon: 'pi pi-file-edit',
     i18nKey: 'contracts',
     group: 'business',
+    navHidden: true,
     functions: [
       'สร้างการแต่งตั้งกับบริษัทประกัน',
       'กำหนดตารางค่าคอมมิชชั่น (อัตราปีแรก อัตราต่ออายุ ต่อผลิตภัณฑ์)',
@@ -403,6 +407,7 @@ export const MODULES: ModuleDef[] = [
     i18nKey: 'quotes',
     group: 'business',
     roles: ['admin', 'super_admin', 'staff', 'agent'],
+    navHidden: true,
     functions: [],
   },
   // ── Admin oversight (Phase 4) — admin/super_admin only ─────────────────
