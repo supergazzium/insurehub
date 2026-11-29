@@ -1,0 +1,550 @@
+<title>Premium-Over-Time Model</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=Inter+Tight:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+
+<style>
+  :root {
+    --ground: #FAF9F7;
+    --surface: #FFFFFF;
+    --surface-2: #F1EFEA;
+    --ink: #17201C;
+    --ink-soft: #46514B;
+    --ink-faint: #727A74;
+    --line: #E0DDD5;
+    --line-strong: #C9C5BA;
+    --accent: #0E7C66;
+    --accent-ink: #0A5C4C;
+    --accent-wash: #E4F1EC;
+    --paid: #1F8A54;
+    --paid-wash: #E6F2EA;
+    --due: #9A6410;
+    --due-wash: #F7EEDC;
+    --over: #BE4238;
+    --over-wash: #F8E6E2;
+    --mono-ink: #2C3530;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ground: #10140F;
+      --surface: #171C17;
+      --surface-2: #1F261F;
+      --ink: #EAEDE7;
+      --ink-soft: #AEB5AC;
+      --ink-faint: #7E867D;
+      --line: #2A312A;
+      --line-strong: #3B433A;
+      --accent: #45B89C;
+      --accent-ink: #6FCDB4;
+      --accent-wash: #15271F;
+      --paid: #4FB97E;
+      --paid-wash: #15241A;
+      --due: #D59A3C;
+      --due-wash: #2A2113;
+      --over: #E0756B;
+      --over-wash: #2C1714;
+      --mono-ink: #C4CBC3;
+    }
+  }
+  :root[data-theme="dark"] {
+    --ground: #10140F;
+    --surface: #171C17;
+    --surface-2: #1F261F;
+    --ink: #EAEDE7;
+    --ink-soft: #AEB5AC;
+    --ink-faint: #7E867D;
+    --line: #2A312A;
+    --line-strong: #3B433A;
+    --accent: #45B89C;
+    --accent-ink: #6FCDB4;
+    --accent-wash: #15271F;
+    --paid: #4FB97E;
+    --paid-wash: #15241A;
+    --due: #D59A3C;
+    --due-wash: #2A2113;
+    --over: #E0756B;
+    --over-wash: #2C1714;
+    --mono-ink: #C4CBC3;
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: "Inter Tight", system-ui, sans-serif;
+    font-size: 17px;
+    line-height: 1.62;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 28px; }
+  .measure { max-width: 680px; }
+
+  /* ---- Masthead ---- */
+  header.mast {
+    border-bottom: 1px solid var(--line);
+    background:
+      radial-gradient(120% 140% at 85% -20%, var(--accent-wash) 0%, transparent 55%),
+      var(--ground);
+  }
+  .mast-inner { padding: 72px 0 52px; }
+  .eyebrow {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 12px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--accent-ink);
+    margin: 0 0 20px;
+  }
+  h1 {
+    font-family: "Fraunces", Georgia, serif;
+    font-weight: 500;
+    font-size: clamp(2.3rem, 5.4vw, 3.5rem);
+    line-height: 1.04;
+    letter-spacing: -0.015em;
+    text-wrap: balance;
+    margin: 0 0 20px;
+  }
+  .standfirst {
+    font-size: 1.18rem;
+    line-height: 1.55;
+    color: var(--ink-soft);
+    max-width: 640px;
+    margin: 0;
+  }
+  .standfirst b { color: var(--ink); font-weight: 600; }
+
+  /* ---- Sections ---- */
+  section { padding: 54px 0; border-bottom: 1px solid var(--line); }
+  section:last-of-type { border-bottom: 0; }
+  .kicker {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 11.5px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0 0 18px;
+  }
+  .kicker::before {
+    content: "";
+    width: 26px; height: 2px;
+    background: var(--accent);
+    display: inline-block;
+  }
+  h2 {
+    font-family: "Fraunces", Georgia, serif;
+    font-weight: 500;
+    font-size: clamp(1.6rem, 3.4vw, 2.1rem);
+    line-height: 1.14;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+    margin: 0 0 22px;
+  }
+  h3 {
+    font-family: "Inter Tight", sans-serif;
+    font-weight: 600;
+    font-size: 1.12rem;
+    letter-spacing: -0.005em;
+    margin: 32px 0 10px;
+  }
+  p { margin: 0 0 18px; }
+  p.measure, section > .wrap > p { max-width: 680px; }
+  strong { font-weight: 600; }
+  a { color: var(--accent-ink); }
+  code {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 0.86em;
+    background: var(--surface-2);
+    color: var(--mono-ink);
+    padding: 0.12em 0.4em;
+    border-radius: 4px;
+    border: 1px solid var(--line);
+  }
+
+  /* ---- Lede takeaway ---- */
+  .lede {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--accent);
+    border-radius: 10px;
+    padding: 24px 26px;
+    max-width: 700px;
+    margin: 0 0 8px;
+  }
+  .lede p { margin: 0; font-size: 1.05rem; }
+  .lede p + p { margin-top: 12px; }
+
+  /* ---- Two-model cards ---- */
+  .models {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 22px;
+    margin: 6px 0 4px;
+  }
+  @media (max-width: 760px) { .models { grid-template-columns: 1fr; } }
+  .model {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 26px 26px 28px;
+    position: relative;
+    overflow: hidden;
+  }
+  .model::before {
+    content: "";
+    position: absolute; inset: 0 auto 0 0;
+    width: 4px; background: var(--accent);
+  }
+  .model .tag {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--accent-ink);
+    margin: 0 0 8px;
+  }
+  .model h3 { margin: 0 0 6px; font-size: 1.25rem; font-family: "Fraunces", serif; font-weight: 500; }
+  .model .sub { color: var(--ink-faint); font-size: 0.92rem; margin: 0 0 18px; }
+  .model ul { margin: 0; padding: 0; list-style: none; }
+  .model li {
+    display: flex; gap: 11px; align-items: baseline;
+    padding: 8px 0;
+    border-top: 1px solid var(--line);
+    font-size: 0.97rem;
+  }
+  .model li::before {
+    content: "";
+    flex: none;
+    width: 6px; height: 6px; margin-top: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .model li b { font-weight: 600; }
+
+  /* ---- Schedule table ---- */
+  .scroll { overflow-x: auto; margin: 10px 0 6px; border-radius: 10px; border: 1px solid var(--line); }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    min-width: 560px;
+    background: var(--surface);
+    font-size: 0.93rem;
+  }
+  caption {
+    caption-side: top;
+    text-align: left;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 11.5px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    padding: 0 0 10px;
+  }
+  th, td {
+    padding: 11px 15px;
+    text-align: left;
+    border-bottom: 1px solid var(--line);
+  }
+  thead th {
+    font-family: "JetBrains Mono", monospace;
+    font-weight: 500;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    background: var(--surface-2);
+    white-space: nowrap;
+  }
+  tbody tr:last-child td { border-bottom: 0; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; font-family: "JetBrains Mono", monospace; }
+  td.year { font-family: "JetBrains Mono", monospace; color: var(--ink-faint); }
+
+  .pill {
+    display: inline-block;
+    font-family: "Inter Tight", sans-serif;
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    padding: 2px 9px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .pill.paid { background: var(--paid-wash); color: var(--paid); }
+  .pill.due  { background: var(--due-wash);  color: var(--due); }
+  .pill.over { background: var(--over-wash); color: var(--over); }
+  .pill.open { background: var(--surface-2); color: var(--ink-faint); border: 1px solid var(--line-strong); }
+
+  /* ---- Layer stack ---- */
+  .layers { display: flex; flex-direction: column; gap: 14px; margin: 6px 0; }
+  .layer {
+    display: grid;
+    grid-template-columns: 150px 1fr;
+    gap: 22px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 20px 24px;
+    align-items: start;
+  }
+  @media (max-width: 680px) { .layer { grid-template-columns: 1fr; gap: 8px; } }
+  .layer .lname { font-weight: 600; }
+  .layer .lname span {
+    display: block;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 11px;
+    color: var(--accent-ink);
+    letter-spacing: 0.04em;
+    margin-top: 4px;
+  }
+  .layer p { margin: 0; font-size: 0.96rem; color: var(--ink-soft); }
+  .layer p b { color: var(--ink); }
+
+  /* ---- Decision matrix ---- */
+  .matrix td:first-child { font-weight: 600; width: 34%; }
+
+  /* ---- Flow ---- */
+  .flow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 10px;
+    margin: 8px 0;
+  }
+  .flow .step {
+    flex: 1 1 150px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px 18px;
+  }
+  .flow .step .n {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 11px;
+    color: var(--accent-ink);
+    letter-spacing: 0.1em;
+  }
+  .flow .step .t { font-weight: 600; font-size: 0.98rem; margin: 5px 0 4px; }
+  .flow .step .d { font-size: 0.85rem; color: var(--ink-faint); line-height: 1.45; }
+
+  .note {
+    font-size: 0.9rem;
+    color: var(--ink-faint);
+    border-top: 1px solid var(--line);
+    padding-top: 18px;
+    margin-top: 30px;
+    max-width: 680px;
+  }
+  .note code { font-size: 0.82em; }
+
+  footer {
+    padding: 40px 0 64px;
+    color: var(--ink-faint);
+    font-family: "JetBrains Mono", monospace;
+    font-size: 11.5px;
+    letter-spacing: 0.04em;
+  }
+</style>
+
+<header class="mast">
+  <div class="wrap mast-inner">
+    <p class="eyebrow">InsureHub · Premium lifecycle · Design note</p>
+    <h1>Premium that changes as the years go by</h1>
+    <p class="standfirst">A life policy rarely costs the same every year. This note sets out how InsureHub tracks <b>what's owed</b> against <b>what's paid</b> across a multi-year contract — for products whose schedule is <b>fixed at sale</b> and for those <b>re-rated at renewal</b>, in one model that serves both.</p>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <p class="kicker">The one idea that makes it work</p>
+    <h2>One policy-year is one row. Paid-vs-due is always a within-year question.</h2>
+    <div class="lede">
+      <p><code>policies.annual_premium</code> holds <b>this year's</b> premium — never the lifetime total. A ten-year contract is a <b>chain of policy rows</b>, one per year, each carrying its own premium, its own coverage dates, and its own payments, linked back by <code>ref_app_to_id</code>.</p>
+      <p>So "has this been paid?" never has to reason across a decade. It compares the payments on <b>one year's row</b> to that row's premium. When year 2 costs less than year 1, nothing special happens — it's simply a different row with a different number.</p>
+    </div>
+    <p class="measure" style="margin-top:26px">This is already how the migrated data behaves: renewal chains in the live database carry a year-1 premium that differs from year-2 on the same contract. The structure is sound. What's missing is a way to <strong>know next year's number ahead of time</strong> — and that's where the two models come in.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="kicker">Two ways a premium changes — one model</p>
+    <h2>Where does next year's number come from?</h2>
+    <p class="measure">Every life product answers this in one of two ways. The system has to support both, sometimes within the same product line. The difference is only <em>when the number becomes known</em> — the tracking underneath is identical.</p>
+
+    <div class="models">
+      <div class="model">
+        <p class="tag">Model A · known at sale</p>
+        <h3>Scheduled</h3>
+        <p class="sub">Endowment, MRTA, stepped-premium whole life</p>
+        <ul>
+          <li>Every year's premium is <b>fixed when the policy is written</b> — year 1 … year N are known on day one.</li>
+          <li>The system <b>projects all future dues up front</b> and can dun and forecast without waiting.</li>
+          <li>Renewal just <b>reads the next scheduled row</b> — no re-keying, no guesswork.</li>
+          <li>Source of truth: a <b>stored schedule</b> attached to the policy.</li>
+        </ul>
+      </div>
+      <div class="model">
+        <p class="tag">Model B · known at renewal</p>
+        <h3>Re-rated</h3>
+        <p class="sub">Annually-renewable term, health riders, age-banded cover</p>
+        <ul>
+          <li>Next year's premium <b>isn't known until the carrier re-rates</b> at renewal — age, claims, and tables move it.</li>
+          <li>The system carries <b>this year only</b>; future years are projected as estimates, flagged as such.</li>
+          <li>Renewal <b>captures the carrier's notice</b> and writes the confirmed number onto the new year's row.</li>
+          <li>Source of truth: the <b>renewal notice</b>, confirmed by an admin.</li>
+        </ul>
+      </div>
+    </div>
+    <p class="measure" style="margin-top:26px">Both resolve to the same thing: a policy-year row with a real premium and a set of dues. Model A fills that row <em>in advance</em>; Model B fills it <em>at renewal</em>. The paid-vs-due engine never needs to know which kind it's looking at.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="kicker">Worked example</p>
+    <h2>A 10-pay endowment, declining premium</h2>
+    <p class="measure">Here is a scheduled (Model A) contract mid-life. Years 1–3 are settled, year 4 is the current open year with a partial payment, years 5+ are projected from the stored schedule. The same table shape describes a Model B policy — only the future rows would read <span class="pill open">estimate</span> instead of <span class="pill open">scheduled</span>.</p>
+    <div class="scroll">
+      <table>
+        <caption>Contract 509-1036417 · pay 10 / cover to 85 · annual mode</caption>
+        <thead>
+          <tr>
+            <th class="year">Yr</th>
+            <th>Coverage period</th>
+            <th class="num">Premium due</th>
+            <th class="num">Paid</th>
+            <th class="num">Balance</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td class="year">1</td><td>2020·08 – 2021·08</td><td class="num">59,088</td><td class="num">59,088</td><td class="num">0</td><td><span class="pill paid">Settled</span></td></tr>
+          <tr><td class="year">2</td><td>2021·08 – 2022·08</td><td class="num">55,400</td><td class="num">55,400</td><td class="num">0</td><td><span class="pill paid">Settled</span></td></tr>
+          <tr><td class="year">3</td><td>2022·08 – 2023·08</td><td class="num">51,870</td><td class="num">51,870</td><td class="num">0</td><td><span class="pill paid">Settled</span></td></tr>
+          <tr><td class="year">4</td><td>2023·08 – 2024·08</td><td class="num">48,500</td><td class="num">24,250</td><td class="num">24,250</td><td><span class="pill due">Part-paid</span></td></tr>
+          <tr><td class="year">5</td><td>2024·08 – 2025·08</td><td class="num">45,300</td><td class="num">—</td><td class="num">45,300</td><td><span class="pill open">Scheduled</span></td></tr>
+          <tr><td class="year">6</td><td>2025·08 – 2026·08</td><td class="num">42,200</td><td class="num">—</td><td class="num">42,200</td><td><span class="pill open">Scheduled</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Overpay guard: the paid-vs-due comparison runs <em>per year-row</em>, so a lump prepayment on year 4 can't masquerade as a credit against year 1, and a group-collapse can't pile ten members' payments onto one member's premium. That mis-aggregation was the root of the migration overpay defect — this model forecloses it structurally.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="kicker">What tracks what</p>
+    <h2>Three layers, each already in the schema</h2>
+    <p class="measure">Nothing here is exotic. The columns and tables exist today; the work is to <strong>populate</strong> them and to <strong>add one forward-schedule table</strong> for the Model-A case.</p>
+    <div class="layers">
+      <div class="layer">
+        <div class="lname">Due this year<span>policies · policy_installments</span></div>
+        <p><b>What one year owes</b>, and in how many instalments. <code>annual_premium</code> is the year total; <code>policy_installments</code> splits it into dated dues with their own <code>amount_due</code> / <code>status</code>.</p>
+      </div>
+      <div class="layer">
+        <div class="lname">Paid<span>policy_payments</span></div>
+        <p><b>What came in</b>, tied to a specific instalment via <code>policy_installment_id</code>. Voidable, attributable, slip-tracked — the money ledger, never overwritten by a recompute.</p>
+      </div>
+      <div class="layer">
+        <div class="lname">Next year's number<span>+ premium_schedule · renewal_notices</span></div>
+        <p><b>Model A</b> reads a stored <code>policy_premium_schedule</code> row. <b>Model B</b> reads the confirmed <code>renewal_notices.annual_premium</code>. Either way, renewal writes it onto the new year-row.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="kicker">The one new table</p>
+    <h2>A forward schedule for policies priced at sale</h2>
+    <p class="measure">Model B works today — renewal already copies last year's premium forward and forces the admin to confirm it against the carrier notice. Model A needs a place to keep the <em>known</em> future numbers so the system can pre-fill and forecast instead of waiting. The lightest home is a child table on the policy:</p>
+    <div class="scroll">
+      <table>
+        <caption>policy_premium_schedule — one row per contract year</caption>
+        <thead>
+          <tr><th>Column</th><th>Holds</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>policy_id</code></td><td>The owning policy-year chain anchor.</td></tr>
+          <tr><td><code>policy_year</code></td><td>1 … N — the position in the paying term.</td></tr>
+          <tr><td><code>premium_due</code></td><td>Gross premium for that year (main + riders).</td></tr>
+          <tr><td><code>due_date</code></td><td>When the year's premium falls due.</td></tr>
+          <tr><td><code>source</code></td><td><span class="pill open">scheduled</span> (fixed at sale) · <span class="pill open">estimate</span> (projected) · <span class="pill paid">confirmed</span> (carrier notice).</td></tr>
+          <tr><td><code>status</code></td><td>open · part-paid · settled · lapsed — rolls up from the instalments.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="measure" style="margin-top:24px">The <code>source</code> column is what lets <strong>one table serve both models</strong>. Scheduled products fill every row <code>scheduled</code> at issue; re-rated products fill the current year <code>confirmed</code> and leave future rows <code>estimate</code> until each renewal upgrades them. The renewal step — which already exists in <code>RenewalBlueprint</code> — simply reads this table to decide the default, then confirms it.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="kicker">How a renewal resolves</p>
+    <h2>Same five steps, whichever model</h2>
+    <div class="flow">
+      <div class="step"><div class="n">01</div><div class="t">Year ends</div><div class="d">The open year-row reaches its expiry; a renewal draft is spun up.</div></div>
+      <div class="step"><div class="n">02</div><div class="t">Pre-fill premium</div><div class="d">Model A reads the next <code>schedule</code> row; Model B copies this year and marks it an estimate.</div></div>
+      <div class="step"><div class="n">03</div><div class="t">Confirm</div><div class="d">Admin checks it against the carrier notice — the step <code>MUST_CONFIRM</code> already enforces.</div></div>
+      <div class="step"><div class="n">04</div><div class="t">Write year-row</div><div class="d">A new policy row with the confirmed premium, dated dues, and <code>ref_app_to_id</code> back to the prior year.</div></div>
+      <div class="step"><div class="n">05</div><div class="t">Track</div><div class="d">Payments land against that row. Paid-vs-due is, once again, a within-year comparison.</div></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="kicker">Deciding per product</p>
+    <h2>Which model does a product use?</h2>
+    <div class="scroll">
+      <table class="matrix">
+        <thead>
+          <tr><th>Signal</th><th>Model A · scheduled</th><th>Model B · re-rated</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Future premiums known at sale?</td><td>Yes — illustration fixes them</td><td>No — carrier re-rates yearly</td></tr>
+          <tr><td>Typical products</td><td>Endowment, MRTA, level/stepped WL</td><td>Annual term, health, age-banded</td></tr>
+          <tr><td>Schedule rows written…</td><td>All at issue (<span class="pill open">scheduled</span>)</td><td>One at a time (<span class="pill open">estimate</span> → <span class="pill paid">confirmed</span>)</td></tr>
+          <tr><td>Renewal default comes from</td><td>Stored schedule</td><td>Carrier renewal notice</td></tr>
+          <tr><td>Set by</td><td><code>products.coverage_basis</code> + <code>pay_years</code></td><td>Same fields; term = 1 / renewable</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">The product already carries <code>pay_years</code>, <code>duration_years</code>, <code>coverage_to_age</code>, and <code>coverage_basis</code> — but the migration left them at a flat 1-year term across all 933 products. Populating them from the real product catalog is the prerequisite step: it's how a policy knows which model it follows and how many years remain.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="kicker">To make it real</p>
+    <h2>What this needs, in order</h2>
+    <div class="layers">
+      <div class="layer">
+        <div class="lname">1 · Populate terms<span>products</span></div>
+        <p>Fill <b>pay_years / duration_years / coverage_to_age / coverage_basis</b> from the carrier catalog so each product declares its model and length.</p>
+      </div>
+      <div class="layer">
+        <div class="lname">2 · Add the schedule<span>policy_premium_schedule</span></div>
+        <p>One new child table with the <b>source</b> column, so a single structure holds both fixed and projected future premiums.</p>
+      </div>
+      <div class="layer">
+        <div class="lname">3 · Wire renewal<span>RenewalBlueprint</span></div>
+        <p>Read the schedule for the default premium instead of blindly copying last year; keep the existing <b>confirm</b> gate.</p>
+      </div>
+      <div class="layer">
+        <div class="lname">4 · Roll up status<span>installments → schedule → policy</span></div>
+        <p>Instalment payments roll into the year's <b>paid-vs-due</b>; the year rolls into the contract forecast. One comparison, every layer.</p>
+      </div>
+    </div>
+    <p class="note">One fix to fold in along the way: <code>RenewalBlueprint</code> currently sets <code>main_premium = annual_premium</code> on the draft — the same main-vs-gross confusion behind the migration overpay defect. The renewal path should carry the gross and the main component separately, exactly as the corrected importer now does.</p>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">InsureHub · premium-over-time model · design note · supersedes nothing — extends the existing renewal + installment flow</div>
+</footer>
