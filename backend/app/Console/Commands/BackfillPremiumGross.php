@@ -90,10 +90,11 @@ class BackfillPremiumGross extends Command
         }
 
         // Rider-premium sums per policy (Bug B reconstruction).
-        // policy_riders has no soft-delete column — a soft-deleted policy's rider
-        // rows are hard-removed by the collapse step, so a live policy's riders
-        // are exactly the rows present.
+        // Exclude soft-deleted riders: collapse soft-deletes a folded member's
+        // rider rows along with the member policy, so a live policy's riders are
+        // exactly the non-deleted rows.
         $riderSums = DB::table('policy_riders')
+            ->whereNull('deleted_at')
             ->select('policy_id', DB::raw('SUM(premium) AS rsum'))
             ->groupBy('policy_id')
             ->pluck('rsum', 'policy_id');

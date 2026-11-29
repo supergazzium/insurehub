@@ -405,6 +405,7 @@ class CommissionPayoutService
         if ($policyIds !== []) {
             $riderAgg = DB::table('policy_riders')
                 ->whereIn('policy_id', $policyIds)
+                ->whereNull('deleted_at')
                 ->groupBy('policy_id')
                 ->select([
                     'policy_id',

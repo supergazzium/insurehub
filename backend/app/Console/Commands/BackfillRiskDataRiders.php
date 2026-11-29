@@ -50,7 +50,7 @@ class BackfillRiskDataRiders extends Command
 
         // riders grouped by policy
         $ridersByPolicy = [];
-        foreach (DB::table('policy_riders')->orderBy('policy_id')->orderBy('slot')->orderBy('id')->get() as $r) {
+        foreach (DB::table('policy_riders')->whereNull('deleted_at')->orderBy('policy_id')->orderBy('slot')->orderBy('id')->get() as $r) {
             $ridersByPolicy[$r->policy_id][] = [
                 'name' => $r->name ?? '',
                 'premium' => (float) $r->premium,
