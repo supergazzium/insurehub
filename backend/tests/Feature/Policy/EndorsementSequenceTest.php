@@ -163,6 +163,28 @@ class EndorsementSequenceTest extends TestCase
         $this->postJson("/api/v1/policies/{$p->id}/endorsements/{$id}/void", ['reason' => 'ผิด'])->assertOk();
     }
 
+    public function test_premium_change_endorsement_requires_policies_update_even_though_plain_recording_is_open(): void
+    {
+        // storePremiumChange mutates annual_premium/main_premium/coverage, so it
+        // is gated on policies.update — unlike the plain metadata store(), which
+        // stays open for operations staff to record (asserted above).
+        $p = $this->makePolicy(['annual_premium' => 12000, 'main_premium' => 12000]);
+        Sanctum::actingAs($this->roleUser('operations'));
+
+        // Plain recording is allowed...
+        $this->general($p)->assertCreated();
+        // ...but a premium-change is denied, and the policy premium is untouched.
+        $this->premium($p, 18000)->assertForbidden();
+        $this->assertEquals(12000, (float) $p->fresh()->annual_premium);
+        $this->assertSame(0, PolicyEvent::query()->where('policy_id', $p->id)
+            ->where('type', 'endorsement.premium_change')->count());
+
+        // With the permission, it goes through and applies the new premium.
+        $this->grant('operations', 'policies.update');
+        $this->premium($p, 18000)->assertCreated();
+        $this->assertEquals(18000, (float) $p->fresh()->annual_premium);
+    }
+
     public function test_drafts_cannot_be_endorsed_and_other_tenants_are_hidden(): void
     {
         $draft = $this->makePolicy(['status' => 'draft', 'policy_no' => null]);

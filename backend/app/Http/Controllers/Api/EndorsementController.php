@@ -91,6 +91,12 @@ class EndorsementController extends ApiController
     public function storePremiumChange(Request $request, Policy $policy): JsonResponse
     {
         $this->authorizeTenant($request, $policy);
+        // Unlike the plain metadata `store()` (which deliberately stays open so
+        // operations staff can record endorsements), this mutates the policy's
+        // annual_premium / main_premium / coverage — a real policy write. It
+        // therefore requires the same permission as editing/voiding the
+        // endorsement (updatePremiumChange / void already gate on this).
+        Gate::authorize('policies.update');
 
         $data = $request->validate([
             'reason' => ['required', 'string', 'max:500'],
