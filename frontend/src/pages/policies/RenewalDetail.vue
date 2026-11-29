@@ -101,6 +101,18 @@ const stepper = computed(() => {
 
 const isDeclined = computed(() => row.value?.renewalStage === 'declined')
 
+/** Show the "ต่ออายุทันที" shortcut: skip the quote pipeline and go straight to
+ *  the prefilled wizard. Available at every stage EXCEPT when the dedicated
+ *  start_renewal button is already showing (quote_sent — avoids two renew
+ *  buttons), when the customer declined, or when the policy is already
+ *  renewed/has a live renewal draft (the "ไปที่ร่าง" chip covers that). */
+const canRenewNow = computed(() =>
+  !isDeclined.value
+  && row.value?.renewalStage !== 'renewed'
+  && !detailPolicy.value?.renewedTo
+  && nextAction.value?.action !== 'start_renewal',
+)
+
 // ── Load everything ──────────────────────────────────────────────────────
 async function load(): Promise<void> {
   loading.value = true
@@ -446,6 +458,20 @@ onMounted(load)
             class="rounded bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700"
             @click="goRenew">
             <i class="pi pi-arrow-right text-[10px]" /> {{ nextAction.label }}
+          </button>
+          <!-- Shortcut: "ต่ออายุทันที" — skip the quote pipeline entirely for the
+               common "customer just called, renew it" case. The backend has no
+               stage requirement for a renewal, so this is available at EVERY
+               stage. Hidden only when the dedicated start_renewal button above
+               is already showing (avoids two renew buttons) or when a renewal
+               already exists (a "ไปที่ร่าง" chip handles that case elsewhere). -->
+          <button
+            v-if="canRenewNow"
+            type="button" data-testid="renew-now"
+            class="rounded border border-emerald-500 bg-white px-2.5 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50"
+            title="ข้ามขั้นตอนขอใบเสนอราคา แล้วสร้างกรมธรรม์ต่ออายุเลย"
+            @click="goRenew">
+            <i class="pi pi-bolt text-[10px]" /> ต่ออายุทันที
           </button>
           <button type="button" data-testid="open-followup"
             :class="['rounded px-2.5 py-1.5 text-xs', panel === 'followup' ? 'bg-slate-200' : 'bg-slate-50 hover:bg-slate-100']"
