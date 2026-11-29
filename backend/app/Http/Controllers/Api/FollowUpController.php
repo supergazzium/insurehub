@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Models\PendingChange;
 use App\Models\Tenant;
 use App\Services\Policy\PolicyVerification;
+use App\Services\Policy\PremiumDue;
 use App\Support\Freelook;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
@@ -95,7 +96,12 @@ class FollowUpController extends Controller
             'p.cancel_date', 'p.cancel_status', 'p.cancellation_reviewed_at',
             'p.cancel_check_refund', 'p.cancel_check_clawback', 'p.cancel_check_carrier_deduct',
             'p.comm_carrier_to_hub_amount', 'p.comm_hub_to_agent_amount',
-            'ov.oldest_due', 'ov.overdue_count', 'ov.overdue_amount',
+            // ค้างชำระ display: prefer the installment overdue figures (ov); fall
+            // back to the non-installment outstanding (os) so a fully-unpaid annual
+            // policy shows its owed amount with a count of 1 and its effective date.
+            DB::raw('COALESCE(ov.oldest_due, os.oldest_due) as oldest_due'),
+            DB::raw('COALESCE(ov.overdue_count, CASE WHEN os.policy_id IS NOT NULL THEN 1 ELSE NULL END) as overdue_count'),
+            DB::raw('COALESCE(ov.overdue_amount, os.outstanding) as overdue_amount'),
             'pr.type as product_type', 'pr.sub_category_2 as product_sc2',
             'c.customer_code', DB::raw("COALESCE(NULLIF(c.phone, ''), c.tel_phone) as customer_phone"),
             DB::raw("CONCAT_WS(' ', c.first_name, c.last_name) as customer_name"),
@@ -310,7 +316,7 @@ class FollowUpController extends Controller
             'no_policy_no' => 'p.approved_date, p.issue_date, p.effective_date',
             'not_delivered' => $stage === 'in_transit' ? 'p.shipped_date, p.mailing_date' : 'p.received_date, p.issue_date, p.effective_date',
             'freelook' => $stage === 'awaiting_return' ? 'p.freelook_doc_sent_at' : 'p.freelook_doc_sent_at, p.delivered_date, p.issue_date, p.effective_date',
-            'unpaid' => 'ov.oldest_due',
+            'unpaid' => 'ov.oldest_due, os.oldest_due',
             'premium_due' => $this->nextAnniversarySql(),
             'no_commission' => 'p.effective_date',
             'cancelled' => 'p.cancel_date, p.updated_at',
@@ -337,6 +343,42 @@ class FollowUpController extends Controller
             ]);
     }
 
+    /**
+     * Outstanding for NON-installment policies (the กรมธรรม์ with no schedule
+     * rows at all) — the gap `ov` can't see. due − paid >= ฿1, using the same
+     * PremiumDue ingredients as the ติดตามเงิน list so the two stay in step:
+     *   - due   = PremiumDue::dueNonInstallmentSql (base/gross/endorsement)
+     *   - paid  = PremiumDue::PAID_TOTAL_SQL
+     *   - legacy-settled rows (imported, zero payments) are treated as paid and
+     *     excluded, exactly like PremiumDue::paid().
+     * Oldest-due anchor is the effective date (when the premium fell due).
+     */
+    private function unpaidOutstandingSub(int $tenantId)
+    {
+        $endorse = PremiumDue::ENDORSEMENT_TOTAL_SQL;
+        $due = PremiumDue::dueNonInstallmentSql($endorse);
+        $paid = PremiumDue::PAID_TOTAL_SQL;
+        $paidCount = PremiumDue::PAID_COUNT_SQL;
+
+        return DB::table('policies as p')
+            ->where('p.tenant_id', $tenantId)
+            ->whereNull('p.deleted_at')
+            ->whereIn('p.status', ['active', 'issued'])
+            // No installment schedule → ov can never catch it; those policies are
+            // handled entirely by the installment overdue subquery.
+            ->whereNotExists(fn ($e) => $e->select(DB::raw(1))
+                ->from('policy_installments as pi')->whereColumn('pi.policy_id', 'p.id'))
+            // Legacy + zero payments = settled (PremiumDue::paid), not outstanding.
+            ->where(fn ($w) => $w->where('p.imported_from_legacy', false)
+                ->orWhereRaw("{$paidCount} > 0"))
+            ->whereRaw("ROUND({$due} - {$paid}, 2) >= 1")
+            ->select([
+                'p.id as policy_id',
+                DB::raw('p.effective_date as oldest_due'),
+                DB::raw("ROUND({$due} - {$paid}, 2) as outstanding"),
+            ]);
+    }
+
     private function baseQuery(int $tenantId, string $category, ?Tenant $tenant, string $stage, bool $reviewed): Builder
     {
         $today = now()->toDateString();
@@ -346,6 +388,7 @@ class FollowUpController extends Controller
             ->leftJoin('carriers as ca', 'ca.id', '=', 'p.carrier_id')
             ->leftJoin('products as pr', 'pr.id', '=', 'p.product_id')
             ->leftJoinSub($this->overdueSub($tenantId), 'ov', 'ov.policy_id', '=', 'p.id')
+            ->leftJoinSub($this->unpaidOutstandingSub($tenantId), 'os', 'os.policy_id', '=', 'p.id')
             ->where('p.tenant_id', $tenantId)
             ->whereNull('p.deleted_at');
 
@@ -364,7 +407,12 @@ class FollowUpController extends Controller
                 : $q->whereIn('p.status', ['issued', 'active'])->whereNull('p.shipped_date')->whereNull('p.mailing_date'),
             'freelook' => $this->freelookStage(Freelook::whereLife($q->whereIn('p.status', ['issued', 'active'])->whereNull('p.freelook_doc_returned_at'))
                 ->where(fn ($w) => $w->whereNull('p.freelook_end_date')->orWhere('p.freelook_end_date', '>=', now()->subDays(30)->toDateString())), $stage, $today),
-            'unpaid' => $q->whereIn('p.status', ['active', 'issued'])->whereNotNull('ov.policy_id'),
+            // ค้างชำระ: any in-force policy with a real outstanding balance —
+            // overdue งวด (ov, installment policies) OR a non-installment policy
+            // whose premium is still owed (os). Mirrors the ติดตามเงิน list so a
+            // fully-unpaid annual policy isn't silently missing from งานค้าง.
+            'unpaid' => $q->whereIn('p.status', ['active', 'issued'])
+                ->where(fn ($w) => $w->whereNotNull('ov.policy_id')->orWhereNotNull('os.policy_id')),
             'premium_due' => $this->premiumDueBranch($q->whereIn('p.status', ['active', 'issued'])),
             'no_commission' => $q->where('p.status', 'active')
                 ->whereNotNull('p.policy_no')->where('p.policy_no', '!=', '')

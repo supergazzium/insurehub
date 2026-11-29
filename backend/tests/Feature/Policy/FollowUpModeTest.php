@@ -78,6 +78,34 @@ class FollowUpModeTest extends TestCase
             ->assertJsonPath('data.0.policyId', (string) $recent->id);
     }
 
+    public function test_unpaid_category_also_lists_fully_unpaid_non_installment_policies(): void
+    {
+        // Annual policy, no installment schedule, no payments → owes the whole
+        // premium but has no overdue งวด. It must still appear in งานค้าง→unpaid
+        // (previously only overdue-installment policies did), matching ติดตามเงิน.
+        $annual = $this->makePolicy([
+            'main_premium' => 5000, 'total_premium_paid' => 5000,
+            'effective_date' => '2026-02-28', 'imported_from_legacy' => false,
+        ]);
+        // A fully-paid annual policy must NOT appear.
+        $settled = $this->makePolicy(['main_premium' => 5000, 'total_premium_paid' => 5000]);
+        $settled->payments()->create([
+            'tenant_id' => $this->tenant->id, 'payment_date' => '2026-03-01',
+            'amount' => 5000, 'method' => 'cash', 'recorded_by_user_id' => $this->admin->id,
+        ]);
+        // A legacy annual policy with zero payments is treated as settled → excluded.
+        $this->makePolicy(['main_premium' => 5000, 'total_premium_paid' => 5000, 'imported_from_legacy' => true]);
+
+        $this->actingAsAdmin();
+        $res = $this->followUps(['category' => 'unpaid']);
+
+        $this->assertSame(1, $res->json('meta.counts.unpaid'));
+        $this->assertSame((string) $annual->id, $res->json('data.0.policyId'));
+        $this->assertEquals(5000, $res->json('data.0.overdueAmount'));
+        $this->assertSame(1, $res->json('data.0.overdueCount'));
+        $this->assertSame('2026-02-28', $res->json('data.0.oldestDueDate'));
+    }
+
     public function test_not_delivered_uses_shipped_and_delivered_dates(): void
     {
         $unshipped = $this->makePolicy(['status' => 'issued']);
