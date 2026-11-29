@@ -210,6 +210,12 @@ const routes: RouteRecordRaw[] = [
       // handles both — it reads the id from the route on mount.
       { path: 'policies/new', name: 'policy-new', component: () => import('../pages/policies/PolicyApplicationWizard.vue'), meta: { moduleKey: 'policies' } },
       { path: 'policies/:id/edit-draft', name: 'policy-edit-draft', component: () => import('../pages/policies/PolicyApplicationWizard.vue'), meta: { moduleKey: 'policies' }, props: true },
+      // A bare /policies/:id has no detail view of its own — the wizard at
+      // /:id/edit-draft is both the view and edit screen. Redirect so a
+      // bookmarked/shared bare link resolves instead of rendering blank.
+      // Placed after the specific policies/:id/* routes so it only catches
+      // the id-only path.
+      { path: 'policies/:id', redirect: (to) => ({ name: 'policy-edit-draft', params: { id: to.params.id } }) },
       ...moduleRoutes,
     ],
   },

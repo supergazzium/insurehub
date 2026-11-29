@@ -121,6 +121,7 @@ const verifyLocked = computed(() => !!pendingChange.value && pendingChange.value
 const holdForVerify = computed(() => verifyOn.value && !isDraftMode.value)
 const freelookDocs = reactive({ sentAt: '', signedAt: '', returnedAt: '' })
 const showDeleteRequest = ref(false)
+const showDeleteDraft = ref(false)
 const deleteReason = ref('')
 const SALES_CHANNELS = [
   { value: 'face_to_face', label: 'ขายตรง (พบลูกค้า)' },
@@ -1511,6 +1512,26 @@ async function saveFreelookDoc(field: 'sentAt' | 'signedAt' | 'returnedAt', e: E
   }
 }
 
+// Draft policies are directly deletable — no verify / maker-checker needed
+// (the backend only routes NON-draft deletes through verify; see
+// PolicyController::destroy C-11). The verify-gated "ขอลบ" button above is for
+// saved policies; this gives a draft a working delete path. Confirms first
+// because deletion is destructive, then returns to the list.
+async function confirmDeleteDraft(): Promise<void> {
+  if (!draftId.value) return
+  saving.value = true
+  error.value = null
+  try {
+    await requestPolicyDelete(draftId.value, '')
+    showDeleteDraft.value = false
+    await router.push({ name: 'policies' })
+  } catch (e) {
+    reportSaveError(e)
+  } finally {
+    saving.value = false
+  }
+}
+
 async function submitDeleteRequest(): Promise<void> {
   if (!draftId.value || !deleteReason.value.trim()) return
   saving.value = true
@@ -2187,6 +2208,11 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
             <i class="pi pi-trash text-xs mr-1" /> ขอลบ
           </button>
         </template>
+        <!-- A saved DRAFT deletes directly (no verify needed — backend C-11). -->
+        <button v-if="isDraftMode && draftId" type="button" data-testid="delete-draft" @click="showDeleteDraft = true" :disabled="saving"
+          class="px-3 py-1.5 rounded-lg text-sm text-rose-600 border border-rose-200 hover:bg-rose-50 disabled:opacity-50">
+          <i class="pi pi-trash text-xs mr-1" /> ลบฉบับร่าง
+        </button>
       </div>
     </header>
 
@@ -2259,6 +2285,20 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
           <button type="button" class="px-3 py-1.5 rounded-lg text-sm text-slate-600 hover:bg-slate-100" @click="showDeleteRequest = false">ยกเลิก</button>
           <button type="button" data-testid="delete-request-submit" :disabled="saving || !deleteReason.trim()"
             class="px-3 py-1.5 rounded-lg text-sm bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50" @click="submitDeleteRequest">ส่งคำขอลบ</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Draft delete confirmation (direct delete; no verify). Uses the app's
+         own modal rather than window.confirm for consistency. -->
+    <div v-if="showDeleteDraft" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" data-testid="delete-draft-dialog" @click.self="showDeleteDraft = false">
+      <div class="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
+        <h3 class="text-base font-semibold text-slate-900">ลบกรมธรรม์ฉบับร่าง</h3>
+        <p class="mt-1 text-xs text-slate-500">ฉบับร่างนี้จะถูกลบ การลบไม่สามารถย้อนกลับได้</p>
+        <div class="mt-4 flex justify-end gap-2">
+          <button type="button" class="px-3 py-1.5 rounded-lg text-sm text-slate-600 hover:bg-slate-100" @click="showDeleteDraft = false">ยกเลิก</button>
+          <button type="button" data-testid="delete-draft-confirm" :disabled="saving"
+            class="px-3 py-1.5 rounded-lg text-sm bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50" @click="confirmDeleteDraft">ลบฉบับร่าง</button>
         </div>
       </div>
     </div>
