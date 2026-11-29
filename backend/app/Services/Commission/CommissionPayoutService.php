@@ -1317,6 +1317,20 @@ class CommissionPayoutService
                     throw new RuntimeException("{$label} ถูกจ่ายค่าคอมไปแล้วโดย batch อื่น");
                 }
 
+                // Capture the pre-payment rebate status so a later reversal can
+                // restore the EXACT prior value (legacy status code, '', or null)
+                // instead of blindly nulling it. reverseBatch/reverseAgent read
+                // item.original_agent_rebate_status; without this snapshot it was
+                // always null, so reversing wiped a migrated status code to null.
+                // Only set it the first time this item is paid — a re-pay after a
+                // reversal must keep the ORIGINAL snapshot, not the interim 'paid'.
+                if ($item->original_agent_rebate_status === null) {
+                    $priorStatus = PolicyRebate::where('policy_id', $item->policy_id)->value('agent_rebate_status');
+                    if ($priorStatus !== null && $priorStatus !== self::PAID_STATUS) {
+                        $item->original_agent_rebate_status = $priorStatus;
+                    }
+                }
+
                 PolicyRebate::updateOrCreate(
                     ['policy_id' => $item->policy_id],
                     [
@@ -1326,7 +1340,10 @@ class CommissionPayoutService
                     ],
                 );
 
-                $item->update(['item_status' => CommissionPayoutBatchItem::ITEM_PAID]);
+                $item->update([
+                    'item_status' => CommissionPayoutBatchItem::ITEM_PAID,
+                    'original_agent_rebate_status' => $item->original_agent_rebate_status,
+                ]);
             }
 
             // Mark every not-yet-paid agent row paid (bulk pay). Per-agent

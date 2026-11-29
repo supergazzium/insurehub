@@ -76,6 +76,9 @@ class CommissionPayoutV2Test extends TestCase
         'test_legacy_batches_keep_their_old_behaviour_and_block_a_repay',
         'test_upline_clawback_follows_the_seller_ratio_and_is_zero_when_not_applicable',
         'test_portal_earnings_show_ready_waiting_and_paid_history_with_own_documents',
+        // Reversal restores the pre-payment rebate status (money-safety fix).
+        'test_reversing_a_paid_batch_restores_the_original_rebate_status_not_null',
+        'test_reversal_restores_null_when_there_was_no_prior_rebate_status',
     ];
 
     private function conditions(bool $freelook, bool $insurer, bool $customer): void
@@ -434,6 +437,46 @@ class CommissionPayoutV2Test extends TestCase
             (float) $uplineReferral['columnTotals']['wht'],
             0.01,
         );
+    }
+
+    public function test_reversing_a_paid_batch_restores_the_original_rebate_status_not_null(): void
+    {
+        $seller = $this->payoutAgent(1);
+        $policy = $this->sellAndPay($seller);
+        // Pre-existing (e.g. migrated) rebate status on the policy.
+        \App\Models\PolicyRebate::updateOrCreate(
+            ['policy_id' => $policy->id],
+            ['tenant_id' => (int) $this->tenant->id, 'agent_rebate_status' => '11'],
+        );
+
+        $batch = $this->payBatch($this->service->createBatch((int) $this->tenant->id, null, null, $this->admin->id));
+
+        // After payment the status is 'paid', and the item captured the original.
+        $this->assertSame('paid', \App\Models\PolicyRebate::where('policy_id', $policy->id)->value('agent_rebate_status'));
+        $item = CommissionPayoutBatchItem::query()->where('batch_id', $batch->id)->where('policy_id', $policy->id)->first();
+        $this->assertSame('11', $item->original_agent_rebate_status);
+
+        // Reversal restores the ORIGINAL status, not null.
+        $this->service->reverseBatch($batch->fresh(), 'wrong amount', $this->admin->id);
+        $this->assertSame('11', \App\Models\PolicyRebate::where('policy_id', $policy->id)->value('agent_rebate_status'));
+
+        // And the policy is eligible again for a corrected re-pay (same amount).
+        $again = collect($this->service->byAgent((int) $this->tenant->id)['agents'])->firstWhere('agentCode', $seller->agent_code);
+        $this->assertNotNull($again);
+        $this->assertEquals(2000, (float) $again['amount']);
+    }
+
+    public function test_reversal_restores_null_when_there_was_no_prior_rebate_status(): void
+    {
+        $seller = $this->payoutAgent(1);
+        $policy = $this->sellAndPay($seller); // no prior rebate row → null
+
+        $batch = $this->payBatch($this->service->createBatch((int) $this->tenant->id, null, null, $this->admin->id));
+        $item = CommissionPayoutBatchItem::query()->where('batch_id', $batch->id)->where('policy_id', $policy->id)->first();
+        $this->assertNull($item->original_agent_rebate_status);
+
+        $this->service->reverseBatch($batch->fresh(), 'oops', $this->admin->id);
+        $this->assertNull(\App\Models\PolicyRebate::where('policy_id', $policy->id)->value('agent_rebate_status'));
     }
 
 }
