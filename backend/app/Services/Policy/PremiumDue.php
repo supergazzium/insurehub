@@ -18,6 +18,21 @@ final class PremiumDue
 
     public const PAID_COUNT_SQL = '(SELECT COUNT(*) FROM policy_payments pp WHERE pp.policy_id = p.id AND pp.voided_at IS NULL)';
 
+    /**
+     * SQL form of due() for the NON-installment branch only — mirrors the PHP
+     * `$gross = (total>0 ? total : base) + endorsement; return max(base, gross)`.
+     * `$e` is the endorsement-total expression to fold in (pass '0' when none).
+     * Callers that reference this on an aliased `policies p` must keep that alias.
+     * Do NOT use for installment policies — their due = Σ amount_due instead.
+     */
+    public static function dueNonInstallmentSql(string $endorsementExpr): string
+    {
+        $base = '(COALESCE(p.main_premium,0) + COALESCE(p.compulsory_premium,0))';
+        $gross = "((CASE WHEN COALESCE(p.total_premium_paid,0) > 0 THEN p.total_premium_paid ELSE {$base} END) + ({$endorsementExpr}))";
+
+        return "GREATEST({$base}, {$gross})";
+    }
+
     public static function due(float $main, float $compulsory, float $totalPremiumPaid, Collection $installments, float $endorsementTotal): float
     {
         if ($installments->isNotEmpty()) {
