@@ -2771,8 +2771,12 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
             :input-class="'w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400'" />
         </FormField>
         <FormField :label="t('policyCreate.totalPremiumPaid')" :class="needsConfirm('totalPremiumPaid') ? confirmRing : ''">
-          <MoneyInput v-model="form.totalPremiumPaid" @update:model-value="touched.totalPremiumPaid = true"
-            :input-class="'w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400'" />
+          <!-- Derived output: รวมเบี้ยที่ต้องชำระ = เบี้ยสุทธิ + อากร + VAT. Not an
+               input — a สูตร button (or editing เบี้ยสุทธิ) fills it. Disabled so a
+               value typed here can't be silently discarded by the next formula
+               click, which recomputes it from เบี้ยรวม (grossPremiumInput). -->
+          <MoneyInput v-model="form.totalPremiumPaid" disabled
+            :input-class="'w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-slate-50 text-slate-700 focus:outline-none'" />
         </FormField>
       </div>
 
