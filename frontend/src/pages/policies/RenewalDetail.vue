@@ -521,7 +521,7 @@ onMounted(load)
           <label class="mt-3 block text-[11px] text-slate-500">บันทึกการคุย
             <textarea v-model="actions.followupForm.value.note" rows="3" maxlength="2000" data-testid="followup-note"
               placeholder="เช่น ลูกค้าขอเทียบราคากับบริษัทอื่น จะแจ้งกลับวันศุกร์"
-              class="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"></textarea>
+              class="mt-0.5 block min-h-[4.5rem] w-full resize-y rounded border border-slate-300 bg-white px-2 py-1 text-xs focus:border-sky-400 focus:outline-none"></textarea>
           </label>
           <div v-if="actions.followupForm.value.result !== 'not_renewing'" class="mt-2">
             <div class="mb-0.5 text-[11px] text-slate-500">นัดติดตามครั้งถัดไป</div>
@@ -556,32 +556,36 @@ onMounted(load)
             <div v-if="actions.quoteContactsLoading.value" class="text-[11px] text-slate-400">กำลังโหลด…</div>
             <div class="flex flex-wrap gap-1.5">
               <button v-for="c in actions.quoteContacts.value" :key="c.id" type="button"
-                :class="['group inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px]',
+                :class="['group inline-flex max-w-full min-w-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[11px]',
                   actions.quoteForm.value.to === c.email ? 'border-sky-500 bg-sky-50 text-sky-700' : 'border-slate-200 bg-white text-slate-600']"
                 @click="actions.quoteForm.value.to = c.email">
-                {{ c.email }}
-                <i class="pi pi-pencil text-[9px] opacity-0 group-hover:opacity-60" @click.stop="actions.startEditContact(c)" />
-                <i class="pi pi-times text-[9px] opacity-0 group-hover:opacity-60" @click.stop="actions.removeContact(c)" />
+                <span class="truncate">{{ c.email }}</span>
+                <!-- Edit/remove: faint by default, clearer on hover. Kept visible
+                     (not opacity-0) so they're reachable on touch devices too. -->
+                <i class="pi pi-pencil shrink-0 cursor-pointer text-[9px] opacity-40 hover:opacity-80" @click.stop="actions.startEditContact(c)" />
+                <i class="pi pi-times shrink-0 cursor-pointer text-[9px] opacity-40 hover:opacity-80" @click.stop="actions.removeContact(c)" />
               </button>
               <button type="button" class="rounded border border-dashed border-slate-300 px-1.5 py-0.5 text-[11px] text-slate-500"
                 @click="actions.startAddContact()"><i class="pi pi-plus text-[9px]" /> เพิ่มอีเมล</button>
             </div>
-            <!-- inline add/edit -->
-            <div v-if="actions.quoteContactEdit.value" class="mt-1.5 flex gap-1.5">
+            <!-- inline add/edit — wraps on narrow widths; inputs flex to fill -->
+            <div v-if="actions.quoteContactEdit.value" class="mt-1.5 flex flex-wrap items-center gap-1.5">
               <input v-model="actions.quoteContactEdit.value.email" placeholder="อีเมล"
-                class="rounded border border-slate-300 px-2 py-1 text-[11px]" />
+                type="email" inputmode="email" autocomplete="email"
+                class="min-w-0 flex-1 basis-40 rounded border border-slate-300 px-2 py-1 text-[11px] focus:border-sky-400 focus:outline-none" />
               <input v-model="actions.quoteContactEdit.value.name" placeholder="ชื่อผู้ติดต่อ (ไม่บังคับ)"
-                class="rounded border border-slate-300 px-2 py-1 text-[11px]" />
+                class="min-w-0 flex-1 basis-40 rounded border border-slate-300 px-2 py-1 text-[11px] focus:border-sky-400 focus:outline-none" />
               <button type="button" class="rounded bg-sky-600 px-2 py-1 text-[11px] text-white" @click="actions.saveContactEdit()">บันทึก</button>
               <button type="button" class="rounded px-2 py-1 text-[11px] text-slate-500" @click="actions.quoteContactEdit.value = null">ยกเลิก</button>
             </div>
           </div>
           <input v-model="actions.quoteForm.value.to" placeholder="หรือพิมพ์อีเมลเอง"
-            class="mb-2 w-full rounded border border-slate-300 px-2 py-1 text-xs" />
+            type="email" inputmode="email" autocomplete="email"
+            class="mb-2 w-full rounded border border-slate-300 px-2 py-1 text-xs focus:border-sky-400 focus:outline-none" />
           <input v-model="actions.quoteForm.value.subject"
-            class="mb-2 w-full rounded border border-slate-300 px-2 py-1 text-xs" />
+            class="mb-2 w-full rounded border border-slate-300 px-2 py-1 text-xs focus:border-sky-400 focus:outline-none" />
           <textarea v-model="actions.quoteForm.value.message" rows="5"
-            class="mb-2 w-full rounded border border-slate-300 px-2 py-1 text-xs"></textarea>
+            class="mb-2 block min-h-[7rem] w-full resize-y rounded border border-slate-300 px-2 py-1 text-xs leading-relaxed focus:border-sky-400 focus:outline-none"></textarea>
           <div class="flex flex-wrap gap-2">
             <button type="button" class="rounded bg-sky-600 px-3 py-1.5 text-xs text-white disabled:opacity-50"
               :disabled="actions.saving.value" @click="doRequest('system')">ส่งอีเมลจากระบบ</button>
@@ -681,7 +685,7 @@ onMounted(load)
           <label class="mt-2 block text-[11px] text-slate-500">หมายเหตุบนใบเตือน
             <textarea v-model="actions.prepareForm.value.note" rows="2" maxlength="2000"
               placeholder="เช่น เบี้ยปรับขึ้นตามอัตราใหม่ของบริษัท / มีส่วนลดประวัติดี"
-              class="mt-0.5 w-full rounded border border-slate-300 px-2 py-1 text-xs"></textarea></label>
+              class="mt-0.5 block min-h-[3.5rem] w-full resize-y rounded border border-slate-300 px-2 py-1 text-xs focus:border-sky-400 focus:outline-none"></textarea></label>
           <div v-if="Object.keys(actions.prepareErrors.value).length" class="mt-2 rounded bg-rose-50 px-2 py-1 text-[11px] text-rose-700">
             <div v-for="(m, k) in actions.prepareErrors.value" :key="k">{{ m[0] }}</div>
           </div>
@@ -708,7 +712,7 @@ onMounted(load)
           <label class="mb-2 block">
             <span class="mb-1 block text-[11px] text-slate-500">ข้อความถึงลูกค้า</span>
             <textarea v-model="actions.sendForm.value.message" rows="6"
-              class="w-full rounded border border-slate-300 px-2 py-1.5 text-xs leading-relaxed focus:border-sky-400 focus:outline-none"></textarea>
+              class="block min-h-[8rem] w-full resize-y rounded border border-slate-300 px-2 py-1.5 text-xs leading-relaxed focus:border-sky-400 focus:outline-none"></textarea>
           </label>
           <div class="flex flex-wrap gap-2">
             <button type="button" class="rounded bg-sky-600 px-3 py-1.5 text-xs text-white hover:bg-sky-700 disabled:opacity-50"
