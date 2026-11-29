@@ -85,7 +85,14 @@ const displayName = computed(() => {
 })
 const approvalStatus = computed(() => str('approvalStatus') || 'approved')
 const active = computed(() => agent.value.active !== false)
-const currentLevel = computed(() => (typeof agent.value.rankLevel === 'number' ? (agent.value.rankLevel as number) : null))
+// Prefer the formal rank's level (rank_id → ranks.level); fall back to the
+// agent's own `level` field (e.g. 'l1' → 1) so the header matches the list,
+// which shows the level badge even when no formal rank is assigned.
+const currentLevel = computed<number | null>(() => {
+  if (typeof agent.value.rankLevel === 'number') return agent.value.rankLevel
+  const m = /^l(\d+)$/.exec(String(agent.value.level ?? ''))
+  return m ? Number(m[1]) : null
+})
 const licenseValid = computed(() => agent.value.licenseValid === true)
 const documents = computed<AgentDocumentPresence>(() => (agent.value.documents as AgentDocumentPresence) ?? {
   id: false, bank: false, licenseLife: false, licenseNonLife: false, profile: false,

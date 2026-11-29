@@ -704,7 +704,9 @@ class InsureHubImporter
                 'license_non_life_no' => $nonLifeLicense->license_no ?? null,
                 'license_non_life_expiry' => isset($nonLifeLicense->expiry_date) ? $this->parseDate($nonLifeLicense->expiry_date) : null,
                 'team_no' => $row->team_code,
-                'level' => 'l5',
+                // Default to L1 (เริ่มต้น, the entry tier) for agents with no
+                // agent_hierarchy row — not L5 (ผู้บริหารระดับสูง, the TOP tier).
+                'level' => 'l1',
                 'active' => true,
                 'updated_at' => $this->now,
             ];
