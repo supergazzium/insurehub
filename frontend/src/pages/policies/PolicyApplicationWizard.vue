@@ -963,7 +963,10 @@ watch(() => form.netPremium, (net) => {
   if (!touched.vat) form.vat = Math.round((net + (form.dutyStamp ?? 0)) * 0.07 * 100) / 100
   if (!touched.totalPremiumPaid) form.totalPremiumPaid = Math.round((net + form.dutyStamp + form.vat) * 100) / 100
   if (!touched.mainPremium) form.mainPremium = net
-  if (!form.annualPremium) form.annualPremium = net
+  // annual_premium is NOT derived from net here. The authoritative per-period
+  // gross is main_premium + Σ riders (see BackfillPremiumGross / EndorsementController),
+  // and net excludes the riders — so annual is kept in sync with mainPlusRiderTotal
+  // by the dedicated watcher below, not with the (possibly-partial) net on each keystroke.
 })
 
 // ── ยอดหัก ณ ที่จ่าย (WHT) = (เบี้ยสุทธิ + อากรแสตมป์) × 1%. Auto unless the
@@ -1037,6 +1040,20 @@ const hasRiders = computed<boolean>(() => riderPremiumTotal.value > 0 || riderRo
 const mainPlusRiderTotal = computed<number>(() =>
   round2((Number(form.grossPremiumInput) || 0) + riderPremiumTotal.value),
 )
+
+// annual_premium = the per-period GROSS (main_premium + Σ riders), matching the
+// server-side definition in BackfillPremiumGross and EndorsementController. Keep
+// it in sync with mainPlusRiderTotal whenever the operator edits the main premium
+// or a rider. Guarded by `hydrating` so loading an existing policy preserves its
+// stored annual_premium until the operator actually changes the premium — and
+// the EntityPicker-driven renewal flow keeps the carried value. Replaces the old
+// `if (!form.annualPremium) form.annualPremium = net` default, which (a) froze on
+// the first net keystroke via MoneyInput's per-keystroke @input, and (b) used net
+// (rider-excluding) instead of the gross.
+watch(mainPlusRiderTotal, (gross) => {
+  if (hydrating.value) return
+  form.annualPremium = gross
+})
 
 
 /** Which formula buttons show. ประกันชีวิต (Life) uses only สูตร 2; every
