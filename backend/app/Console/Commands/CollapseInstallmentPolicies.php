@@ -67,13 +67,13 @@ class CollapseInstallmentPolicies extends Command
         {--tenant=1 : tenant id}
         {--dry-run : report only, write nothing}
         {--force : skip the destructive-write confirmation}
-        {--cleanup-orphans : remove rebate/installment/rider rows that point at soft-deleted policies (soft-delete where supported), then exit}';
+        {--cleanup-orphans : remove rebate/installment/rider/beneficiary rows that point at soft-deleted policies (soft-delete where supported), then exit}';
 
     protected $description = 'Collapse legacy per-payment duplicate policies into 1 policy + many payments (manifest-driven).';
 
     /** Child tables whose rows belong to ONE policy and must follow a soft-deleted member.
-     *  All three now carry deleted_at, so members' child rows are soft-deleted (recoverable). */
-    private const FOLLOW_SOFT_DELETE = ['policy_rebates', 'policy_installments', 'policy_riders'];
+     *  All now carry deleted_at, so members' child rows are soft-deleted (recoverable). */
+    private const FOLLOW_SOFT_DELETE = ['policy_rebates', 'policy_installments', 'policy_riders', 'policy_beneficiaries'];
 
     public function handle(): int
     {
@@ -109,6 +109,7 @@ class CollapseInstallmentPolicies extends Command
             'policies_softdeleted' => 0, 'payments_moved' => 0,
             'endorsements_folded' => 0, 'child_rows_softdeleted' => 0,
             'members_unmapped' => 0,
+            'beneficiaries_moved_to_keeper' => 0,
         ];
 
         $now = Carbon::now();
@@ -239,6 +240,39 @@ class CollapseInstallmentPolicies extends Command
                     DB::table('policies')->where('id', $keeper->id)->update($covUpd);
                 }
 
+                // 1c. Beneficiary preservation: beneficiaries are per-insured
+                //     data, normally identical across a policy's installment/
+                //     endorsement rows, so the keeper's own copy is kept and the
+                //     members' duplicates are dropped in step 2. BUT if the keeper
+                //     has NO beneficiaries while a member does (e.g. an endorsement
+                //     base row carried none but a later row did), moving one
+                //     member's beneficiaries to the keeper avoids leaving the
+                //     surviving policy with no beneficiary at all. Raw update, no
+                //     observer. Only runs when the keeper is actually empty.
+                $keeperHasBenef = DB::table('policy_beneficiaries')
+                    ->where('policy_id', $keeper->id)
+                    ->when(
+                        DB::getSchemaBuilder()->hasColumn('policy_beneficiaries', 'deleted_at'),
+                        fn ($q) => $q->whereNull('deleted_at')
+                    )->exists();
+                if (! $keeperHasBenef) {
+                    // pick the member with the most beneficiaries as the donor
+                    $donor = DB::table('policy_beneficiaries')
+                        ->whereIn('policy_id', $memberIds)
+                        ->when(
+                            DB::getSchemaBuilder()->hasColumn('policy_beneficiaries', 'deleted_at'),
+                            fn ($q) => $q->whereNull('deleted_at')
+                        )
+                        ->select('policy_id', DB::raw('COUNT(*) c'))
+                        ->groupBy('policy_id')->orderByDesc('c')->first();
+                    if ($donor !== null) {
+                        $moved = DB::table('policy_beneficiaries')
+                            ->where('policy_id', $donor->policy_id)
+                            ->update(['policy_id' => $keeper->id, 'updated_at' => $now]);
+                        $stats['beneficiaries_moved_to_keeper'] += $moved;
+                    }
+                }
+
                 // 2. remove member policies' per-policy children (they belong to a
                 //    policy that is going away; the keeper keeps its own). These
                 //    tables have no deleted_at, so soft-delete if available else
@@ -344,6 +378,7 @@ class CollapseInstallmentPolicies extends Command
             ['endorsements folded ($N)', $stats['endorsements_folded']],
             ['child rows soft-deleted', $stats['child_rows_softdeleted']],
             ['members unmapped (dropped shells)', $stats['members_unmapped']],
+            ['beneficiaries moved to keeper', $stats['beneficiaries_moved_to_keeper']],
             ['product-fixes applied', $pfApplied],
             ['policy_year renumbered', $yearsFixed],
             ['customer counts refreshed', $countsFixed],
