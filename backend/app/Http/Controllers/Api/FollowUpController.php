@@ -418,18 +418,17 @@ class FollowUpController extends Controller
                 ->whereNotNull('p.policy_no')->where('p.policy_no', '!=', '')
                 ->whereRaw('COALESCE(p.shipped_date, p.mailing_date) IS NOT NULL')
                 ->where('p.effective_date', '>=', now()->subDays((int) ($tenant?->no_commission_window_days ?? 180))->toDateString())
-                // Flag only UNSET commission (NULL RATE), not an explicit 0. The
-                // RATE is the source of truth for "is there commission" — the
-                // amount is derived on demand and is often NULL even on a policy
-                // that has a rate, so we must key the warning on the rate. A 0
-                // rate means "intentionally zero commission" (resolved — e.g.
-                // พรบ / ต่อภาษี, or an operator who deliberately set zero); a NULL
-                // rate means it was never filled in and needs attention. The
-                // legacy import zero-fills blank source commission, so migrated
-                // zero-commission policies don't warn; a new policy the wizard
-                // leaves NULL still does.
-                ->where(fn ($w) => $w->whereNull('p.comm_carrier_to_hub_rate')
-                    ->orWhereNull('p.comm_hub_to_agent_rate')),
+                // Flag any policy whose commission is MISSING OR ZERO on either
+                // leg. We can't rely on a NULL rate alone: the legacy import
+                // zero-fills blank source commission, so a genuinely-unset
+                // commission arrives as 0, not NULL. Flagging 0 too surfaces
+                // those (incl. Life/general policies that should carry a rate but
+                // show ฿0). Legitimately-zero lines (พรบ / ต่อภาษี) also appear —
+                // staff dismiss them — which is the accepted trade-off for not
+                // silently hiding a real missing-commission policy.
+                ->where(fn ($w) => $w
+                    ->where(fn ($c) => $c->whereNull('p.comm_carrier_to_hub_rate')->orWhere('p.comm_carrier_to_hub_rate', '<=', 0))
+                    ->orWhere(fn ($c) => $c->whereNull('p.comm_hub_to_agent_rate')->orWhere('p.comm_hub_to_agent_rate', '<=', 0))),
             'cancelled' => $reviewed
                 ? $q->where('p.status', 'cancelled')->whereNotNull('p.cancellation_reviewed_at')
                 : $q->where('p.status', 'cancelled')->whereNull('p.cancellation_reviewed_at'),
