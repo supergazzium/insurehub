@@ -67,12 +67,13 @@ class CollapseInstallmentPolicies extends Command
         {--tenant=1 : tenant id}
         {--dry-run : report only, write nothing}
         {--force : skip the destructive-write confirmation}
-        {--cleanup-orphans : delete rebate/installment rows that point at soft-deleted policies, then exit}';
+        {--cleanup-orphans : remove rebate/installment/rider rows that point at soft-deleted policies (soft-delete where supported), then exit}';
 
     protected $description = 'Collapse legacy per-payment duplicate policies into 1 policy + many payments (manifest-driven).';
 
-    /** Child tables whose rows belong to ONE policy and must follow a soft-deleted member. */
-    private const FOLLOW_SOFT_DELETE = ['policy_rebates', 'policy_installments'];
+    /** Child tables whose rows belong to ONE policy and must follow a soft-deleted member.
+     *  All three now carry deleted_at, so members' child rows are soft-deleted (recoverable). */
+    private const FOLLOW_SOFT_DELETE = ['policy_rebates', 'policy_installments', 'policy_riders'];
 
     public function handle(): int
     {
@@ -370,31 +371,44 @@ class CollapseInstallmentPolicies extends Command
      */
     private function cleanupOrphans(int $tenant, bool $dry): int
     {
-        $tables = ['policy_rebates', 'policy_installments'];
+        // Per-policy child rows that must not outlive a soft-deleted policy.
+        // For deleted_at-bearing tables we SOFT-delete the orphans (recoverable,
+        // and keeps them out of the model's default scope); for the rest we
+        // HARD-delete (no money lost — real amounts live on the keeper).
+        // This is both the forward path and the one-off backfill for datasets
+        // migrated before a table gained its deleted_at column (e.g. the 884
+        // orphan policy_riders left dangling before this fix).
+        $tables = self::FOLLOW_SOFT_DELETE;
+        $now = Carbon::now();
         $rows = [];
         $total = 0;
         foreach ($tables as $t) {
-            if (DB::getSchemaBuilder()->hasColumn($t, 'deleted_at')) {
-                // soft-deletable: would have been handled in the main pass; skip.
-                $rows[] = [$t, 'has deleted_at — skipped'];
-
-                continue;
-            }
+            $soft = DB::getSchemaBuilder()->hasColumn($t, 'deleted_at');
+            // orphan = child row whose owning policy is soft-deleted; for a
+            // soft-deletable child table, only ones not already soft-deleted.
             $q = DB::table($t)
                 ->join('policies as p', 'p.id', '=', $t.'.policy_id')
                 ->where('p.tenant_id', $tenant)
                 ->whereNotNull('p.deleted_at');
+            if ($soft) {
+                $q->whereNull($t.'.deleted_at');
+            }
             $n = (clone $q)->count();
             $total += $n;
-            $rows[] = [$t, ($dry ? 'would delete ' : 'deleted ').$n];
+            $verb = $soft ? 'soft-delete' : 'delete';
+            $rows[] = [$t, ($dry ? "would $verb " : ($soft ? 'soft-deleted ' : 'deleted ')).$n];
             if (! $dry && $n > 0) {
-                // delete() on a join builder is unsafe across drivers; use whereIn on ids.
+                // delete()/update() on a join builder is unsafe across drivers; use whereIn on ids.
                 $ids = (clone $q)->pluck($t.'.id');
-                DB::table($t)->whereIn('id', $ids)->delete();
+                if ($soft) {
+                    DB::table($t)->whereIn('id', $ids)->update(['deleted_at' => $now]);
+                } else {
+                    DB::table($t)->whereIn('id', $ids)->delete();
+                }
             }
         }
         $this->table(['table', 'result'], $rows);
-        $this->info($dry ? "[dry-run] orphan rows that would be deleted: $total" : "Orphan child rows deleted: $total");
+        $this->info($dry ? "[dry-run] orphan child rows that would be removed: $total" : "Orphan child rows removed: $total");
 
         return self::SUCCESS;
     }

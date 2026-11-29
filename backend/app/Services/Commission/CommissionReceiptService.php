@@ -931,7 +931,7 @@ class CommissionReceiptService
             ->whereNull('p.deleted_at')
             ->whereIn('p.status', ['active', 'issued']));
         $agentPayable = (float) (clone $payQ)->sum('p.comm_hub_to_agent_amount')
-            + (float) DB::table('policy_riders as pr')->whereIn('pr.policy_id', (clone $payQ)->select('p.id'))->sum('pr.com_amt_ag');
+            + (float) DB::table('policy_riders as pr')->whereNull('pr.deleted_at')->whereIn('pr.policy_id', (clone $payQ)->select('p.id'))->sum('pr.com_amt_ag');
         $potentialExpected = (float) (clone $payQ)->sum('p.comm_carrier_to_hub_amount');
 
         $materialised = (int) $policyScope(DB::table('commission_receivables as cr')
