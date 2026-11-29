@@ -26,7 +26,7 @@
 // The legacy modal PolicyCreateWizard.vue stays available for rollback;
 // removed in C-20.
 
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
@@ -405,6 +405,12 @@ const agentPicked = ref<AgentListRow | null>(null)
 const productDetail = ref<ProductDetail | null>(null)
 // True while hydrateFromDraft is restoring a saved policy — see there.
 const hydrating = ref(false)
+// Set while a สูตร (formula) button programmatically writes net/duty/vat/total.
+// The netPremium watcher below must NOT clear the touched flags or recompute in
+// that window — applyFormula already set the authoritative values, and letting
+// the (async) watcher re-derive total from net would re-add tax on top of net
+// and inflate เบี้ยรวม above the gross (the "wrong on first click" bug).
+const applyingFormula = ref(false)
 const productDetailLoading = ref(false)
 
 /** C-20: commission frozen onto an existing policy (edit mode). Null in
@@ -950,6 +956,7 @@ const hasInstallmentPlan = computed<boolean>(() =>
 // net + duty + vat. Rounded to 2dp. Operator overrides win via touched flags.
 watch(() => form.netPremium, (net) => {
   if (!net || net <= 0) return
+  if (applyingFormula.value) return
   // #52 — when the OPERATOR edits เบี้ยสุทธิ (i.e. not during draft
   // hydration), net becomes the source of truth again: clear the derived
   // fields' `touched` flags so อากร / VAT / เบี้ยรวม recompute. Without this,
@@ -1309,6 +1316,7 @@ function pickRider(idx: number, row: ProductListRow | null): void {
 /** @param gross the VAT/duty-inclusive amount the formula back-solved from;
  *  it becomes รวมเบี้ยที่ต้องชำระ (may include rider premiums for life). */
 function applyFormula(net: number, duty: number, vat: number, gross: number) {
+  applyingFormula.value = true
   form.netPremium = round2(net)
   form.dutyStamp = round2(duty)
   form.vat = round2(vat)
@@ -1320,6 +1328,9 @@ function applyFormula(net: number, duty: number, vat: number, gross: number) {
   // (unless the operator has pinned them).
   recomputeWht()
   recomputeNetCustomerPaid()
+  // Release the guard only AFTER the netPremium watcher's tick has run, so this
+  // formula's values aren't clobbered by the watcher re-deriving from net.
+  void nextTick(() => { applyingFormula.value = false })
 }
 
 function runFormula(n: 1 | 2 | 3 | 4) {
