@@ -87,6 +87,12 @@ class PolicyPaymentService
                 if ($installmentId !== null && array_key_exists($installmentId, $installmentIds)) {
                     $installmentId = $installmentIds[$installmentId];
                 }
+                // วันครบกำหนด — set/correct the linked installment's due date from
+                // the payment screen (operator-supplied, scoped to this policy).
+                if ($installmentId !== null && ! empty($p['dueDate'])) {
+                    $policy->installments()->whereKey($installmentId)
+                        ->update(['due_date' => $p['dueDate']]);
+                }
                 $method = self::normalizeMethod($p['method']);
                 $rowAdjustment = $index === 0 ? $adjustment : 0.0;
 

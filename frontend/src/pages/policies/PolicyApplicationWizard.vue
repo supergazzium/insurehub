@@ -41,7 +41,7 @@ import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
 import RenewalSourceSearchModal from '../../components/RenewalSourceSearchModal.vue'
 import CustomerCreateModal from '../customers/CustomerCreateModal.vue'
 import { splitCustomerQuery } from '../../utils/genderFromTitle'
-import { INSTALLMENT_MODES } from '../../utils/installmentCalc'
+import { INSTALLMENT_MODES, calcInstallment } from '../../utils/installmentCalc'
 import PolicyPaymentPanel from './PolicyPaymentPanel.vue'
 import type { ExpectedPremium } from './PolicyPaymentModal.vue'
 import PolicyEndorsementModal, { type EndorsementInitial, type EndorsementSubmit } from './PolicyEndorsementModal.vue'
@@ -964,6 +964,67 @@ const hasInstallmentPlan = computed<boolean>(() =>
   (form.premiumMode !== 'annual' && form.premiumMode !== 'single') ||
   (Number(form.installmentCount) || 1) > 1,
 )
+
+// วันครบกำหนดรายงวด — mirror the backend InstallmentSchedule::plan() so the
+// operator SEES (and can steer) the due dates at creation time instead of
+// discovering them later in the payment screen. Due dates step from
+// "วันครบกำหนดงวดแรก" (form.firstDueInstDate) else the effective date, monthly
+// for an InsureHub A/B/C plan, otherwise by the chosen frequency (1/3/6 เดือน).
+const INSTALLMENTS_PER_MODE: Record<string, number> = {
+  monthly: 12, quarterly: 4, semiannual: 2, annual: 1, single: 1,
+}
+const MONTHS_BETWEEN_FREQ: Record<string, number> = {
+  monthly: 1, quarterly: 3, semiannual: 6,
+}
+function addMonthsNoOverflow(iso: string, months: number): string | null {
+  const d = new Date(`${iso}T00:00:00`)
+  if (Number.isNaN(d.getTime())) return null
+  const targetMonth = d.getMonth() + months
+  const day = d.getDate()
+  d.setDate(1)
+  d.setMonth(targetMonth)
+  // clamp to the last day of the target month (no rollover into the next month)
+  const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()
+  d.setDate(Math.min(day, lastDay))
+  return d.toLocaleDateString('sv-SE')
+}
+const installmentPreview = computed<{ no: number; dueDate: string | null; amount: number }[]>(() => {
+  if (!hasInstallmentPlan.value) return []
+  const main = Number(form.mainPremium) || Number(form.netPremium) || Number(form.annualPremium) || 0
+  const compulsory = Number(form.compulsoryPremium) || 0
+  const total = Math.round((main + compulsory) * 100) / 100
+  if (total <= 0) return []
+
+  const term = Number(form.installmentTerm) || 0
+  const count = term >= 2 ? term : (INSTALLMENTS_PER_MODE[form.premiumMode] ?? 1)
+  if (count < 2) return []
+  const mode = form.installmentMode
+
+  let amounts: number[]
+  let step: number
+  if ((mode === 'A' || mode === 'B' || mode === 'C') && count >= 2 && count <= 10 && main > 0) {
+    try {
+      amounts = calcInstallment(main, compulsory, count, mode).installments.map((l) => l.amount)
+    } catch {
+      return []
+    }
+    step = 1
+  } else {
+    // even split, satang-floored, remainder on the last งวด
+    const cents = Math.round(total * 100)
+    const per = Math.floor(cents / count)
+    amounts = Array.from({ length: count }, (_, i) =>
+      i === count - 1 ? (cents - per * (count - 1)) / 100 : per / 100)
+    step = MONTHS_BETWEEN_FREQ[form.premiumMode] ?? 1
+  }
+
+  const baseDate = form.firstDueInstDate || form.effectiveDate
+  return amounts.map((amount, i) => ({
+    no: i + 1,
+    dueDate: baseDate ? addMonthsNoOverflow(baseDate, i * step) : null,
+    amount,
+  }))
+})
 
 // ── Premium recalc watchers (KEEP verbatim per B3 §9) ────────────────────
 // The Access-parity math: duty = 0.4% net, vat = 7% (net + duty), total =
@@ -2883,12 +2944,53 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
             <option v-for="m in INSTALLMENT_MODES" :key="m.value" :value="m.value">{{ m.label }}</option>
           </select>
         </FormField>
+        <!-- วันครบกำหนดงวดแรก — sets when งวด 1 is due; every later งวด steps
+             from it by the payment frequency. Blank = ใช้วันเริ่มคุ้มครอง. -->
+        <FormField v-if="hasInstallmentPlan" label="วันครบกำหนดงวดแรก"
+          hint="เว้นว่าง = ใช้วันเริ่มคุ้มครอง · งวดถัดไปจะนับต่อตามความถี่">
+          <input v-model="form.firstDueInstDate" type="date"
+            class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+        </FormField>
         <!-- พ.ร.บ. — motor products only (compulsory motor insurance); billed
              in full on งวด 1. Hidden for non-motor where it doesn't apply. -->
         <FormField v-if="kind === 'motor'" label="พ.ร.บ. (compulsory)">
           <MoneyInput v-model="form.compulsoryPremium"
             :input-class="'w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400'" />
         </FormField>
+      </div>
+
+      <!-- ตารางงวดชำระ (ตัวอย่าง) — live preview of every งวด's วันครบกำหนด +
+           ยอด, computed the same way the backend will on save. Gives the
+           operator the due dates up front; change วันครบกำหนดงวดแรก above and
+           the whole schedule shifts. -->
+      <div v-if="installmentPreview.length" class="mt-4 rounded-lg border border-slate-200 overflow-hidden">
+        <div class="flex items-center justify-between bg-slate-50 px-3 py-2">
+          <span class="text-xs font-medium text-slate-600">
+            ตารางงวดชำระ (ตัวอย่าง) · {{ installmentPreview.length }} งวด
+          </span>
+          <span class="text-[11px] text-slate-400">แก้วันครบกำหนดงวดแรกเพื่อเลื่อนทั้งตาราง</span>
+        </div>
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="text-left text-[11px] text-slate-400 border-b border-slate-100">
+              <th class="px-3 py-1.5 font-medium">งวด</th>
+              <th class="px-3 py-1.5 font-medium">วันครบกำหนด</th>
+              <th class="px-3 py-1.5 font-medium text-right">ยอดที่ต้องชำระ</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in installmentPreview" :key="row.no" class="border-b border-slate-50 last:border-0">
+              <td class="px-3 py-1.5 text-slate-500">{{ row.no }}/{{ installmentPreview.length }}</td>
+              <td class="px-3 py-1.5 text-slate-700">{{ row.dueDate ? fmtDate(row.dueDate) : '—' }}</td>
+              <td class="px-3 py-1.5 text-right tabular-nums text-slate-700">
+                ฿{{ new Intl.NumberFormat('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(row.amount) }}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="px-3 py-1.5 text-[10px] text-slate-400 bg-slate-50/60">
+          <i class="pi pi-info-circle mr-1" />ปรับวันครบกำหนดรายงวดเพิ่มเติมได้ในหน้าบันทึกการชำระเงินของแต่ละงวด
+        </p>
       </div>
 
       <!-- C-21: editable commission, both directions. Defaults from the

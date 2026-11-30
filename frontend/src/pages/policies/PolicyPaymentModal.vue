@@ -400,6 +400,9 @@ async function submitPayments(): Promise<void> {
           dutyAmount: b.duty,
           vatAmount: b.vat,
           ...(isInstallment.value && r.installmentId ? { installmentId: Number(r.installmentId) } : {}),
+          // วันครบกำหนด — persisted onto the linked installment so the schedule's
+          // due date can be set/corrected right from the payment screen.
+          ...(isInstallment.value && r.dueDate ? { dueDate: r.dueDate } : {}),
         }
       }),
     }
@@ -641,7 +644,7 @@ async function submitPayments(): Promise<void> {
                 <div class="flex items-center gap-2 flex-wrap">
                   <span class="text-xs font-medium text-slate-600">งวดที่ {{ idx + 1 }}/{{ rows.length }}</span>
                   <PolicyPeriodBadge v-if="schedule[idx]?.periodLabel" :label="schedule[idx]?.periodLabel" />
-                  <span v-if="row.dueDate" class="text-[11px] text-slate-400">ครบกำหนด {{ row.dueDate }}</span>
+                  <span v-if="row.locked && row.dueDate" class="text-[11px] text-slate-400">ครบกำหนด {{ row.dueDate }}</span>
                   <span v-if="row.locked" class="inline-flex items-center gap-1 text-xs text-emerald-700">
                     <i class="pi pi-check-circle" /> ชำระแล้ว ฿{{ fmt(row.paidAmount || 0) }}
                   </span>
@@ -677,6 +680,11 @@ async function submitPayments(): Promise<void> {
                 <div>
                   <label class="block text-[10px] text-slate-400 mb-0.5">เงินที่ได้รับจริง</label>
                   <input v-model.number="row.amount" type="number" min="0" step="0.01" placeholder="0.00"
+                    class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-400 mb-0.5">วันครบกำหนด</label>
+                  <input v-model="row.dueDate" type="date"
                     class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
                 </div>
                 <div>

@@ -78,6 +78,8 @@ class PolicyPaymentController extends ApiController
             'payments.*.reference' => ['sometimes', 'nullable', 'string', 'max:255'],
             'payments.*.installmentId' => ['sometimes', 'nullable', 'integer',
                 Rule::exists('policy_installments', 'id')->where('policy_id', $policy->id)],
+            // วันครบกำหนด — optional per-row due date applied to the linked installment.
+            'payments.*.dueDate' => ['sometimes', 'nullable', 'date', 'after_or_equal:2000-01-01'],
             'payments.*.note' => ['sometimes', 'nullable', 'string', 'max:255'],
             'payments.*.proofDocumentId' => ['sometimes', 'nullable', 'integer',
                 Rule::exists('policy_documents', 'id')->where('policy_id', $policy->id)->where('type', 'receipt')],
