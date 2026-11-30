@@ -6,6 +6,7 @@ import {
 } from '../../api/policies'
 import { ApiError } from '../../api/client'
 import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
+import DateInput from '../../components/DateInput.vue'
 import { decomposeByFormula, type PremiumParts, type TaxFormula } from '../../utils/premiumBreakdown'
 import { calcInstallment, INSTALLMENT_MODES, type InstallmentMode, type InstallmentResult } from '../../utils/installmentCalc'
 
@@ -422,7 +423,9 @@ async function submitPayments(): Promise<void> {
 </script>
 
 <template>
-  <div v-if="open" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" @click.self="emit('close')">
+  <!-- No outside-click close: a stray click/drag onto the backdrop must not
+       discard half-entered payment rows. Close only via the X or ปิด button. -->
+  <div v-if="open" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
     <div class="bg-white rounded-xl shadow-xl w-full max-w-4xl max-h-[90vh] overflow-y-auto flex flex-col">
       <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between sticky top-0 bg-white z-10">
         <div class="text-lg font-semibold text-slate-900">บันทึกการชำระเงิน</div>
@@ -597,9 +600,9 @@ async function submitPayments(): Promise<void> {
                   class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
               </div>
               <div>
-                <label class="block text-[10px] text-slate-400 mb-0.5">วันที่ชำระ</label>
-                <input v-model="rows[0].date" type="date" :max="today"
-                  class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
+                <label class="block text-[10px] text-slate-400 mb-0.5">วันที่ชำระจริง</label>
+                <DateInput v-model="rows[0].date" :max="today" placeholder="วว/ดด/ปปปป"
+                  input-class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
               </div>
               <div>
                 <label class="block text-[10px] text-slate-400 mb-0.5">ช่องทาง</label>
@@ -684,13 +687,13 @@ async function submitPayments(): Promise<void> {
                 </div>
                 <div>
                   <label class="block text-[10px] text-slate-400 mb-0.5">วันครบกำหนด</label>
-                  <input v-model="row.dueDate" type="date"
-                    class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
+                  <DateInput v-model="row.dueDate" placeholder="วว/ดด/ปปปป"
+                    input-class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
                 </div>
                 <div>
-                  <label class="block text-[10px] text-slate-400 mb-0.5">วันที่ชำระ</label>
-                  <input v-model="row.date" type="date" :max="today"
-                    class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
+                  <label class="block text-[10px] text-slate-400 mb-0.5">วันที่ชำระจริง</label>
+                  <DateInput v-model="row.date" :max="today" placeholder="วว/ดด/ปปปป"
+                    input-class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
                 </div>
                 <div>
                   <label class="block text-[10px] text-slate-400 mb-0.5">ช่องทาง</label>

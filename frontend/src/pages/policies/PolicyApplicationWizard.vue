@@ -2948,8 +2948,8 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
              from it by the payment frequency. Blank = ใช้วันเริ่มคุ้มครอง. -->
         <FormField v-if="hasInstallmentPlan" label="วันครบกำหนดงวดแรก"
           hint="เว้นว่าง = ใช้วันเริ่มคุ้มครอง · งวดถัดไปจะนับต่อตามความถี่">
-          <input v-model="form.firstDueInstDate" type="date"
-            class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+          <DateInput v-model="form.firstDueInstDate" placeholder="วว/ดด/ปปปป"
+            input-class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
         </FormField>
         <!-- พ.ร.บ. — motor products only (compulsory motor insurance); billed
              in full on งวด 1. Hidden for non-motor where it doesn't apply. -->
