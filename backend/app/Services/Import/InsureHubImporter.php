@@ -997,7 +997,17 @@ class InsureHubImporter
                 'mailing_date' => $this->parseDate($row->mailing_date),
                 'policy_year' => (int) ($row->policy_year ?? 1),
                 'act_year' => (int) ($row->act_year ?? 1),
-                'new_or_renew' => $row->new_or_renew ? (string) $row->new_or_renew : 'new',
+                // Map the legacy lu_new_or_renew code (1=New, 2=Renew,
+                // 3=Other) to the app enum. The form validates in:new,renew,
+                // so the raw code must never reach the policies table. Code 3
+                // (Other) has no source renewal ref — fall back to policy_year
+                // (>1 reads as a renewal). NULL → new (unchanged default).
+                'new_or_renew' => match ((string) ($row->new_or_renew ?? '')) {
+                    '1' => 'new',
+                    '2' => 'renew',
+                    '3' => ((int) ($row->policy_year ?? 0)) > 1 ? 'renew' : 'new',
+                    default => 'new',
+                },
                 'coverage' => (float) ($row->coverage_amount ?? 0),
                 // Annual GROSS premium = main coverage + all rider premiums.
                 // (See $riderSumByApp above — main_premium alone understates the
