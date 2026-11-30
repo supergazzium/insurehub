@@ -52,3 +52,29 @@ Application.xlsx`) + staging `insurehub_legacy.stg_application`.
 ## Dump
 Data changed → dump re-cut: `insurehub_migrated_full_20261130.sql.gz`
 sha256 `28db9014bac4ff08cd2dd6b45ddf4a83ad697d9e7127631c715bb602aa31d891` (runbook updated).
+
+## Issue 3 — effective_date not matching source Coverage_start
+
+- **Per Tae:** App_date = วันที่อนุมัติ (approval, separate). The coverage period is
+  Coverage_start → Coverage_end, and effective_date MUST equal Coverage_start —
+  kept source-faithful even when it looks odd (likely human error in source; keep
+  as-is). A short coverage window on an installment policy is correct: non-payment
+  cancels coverage, so e.g. A2511240012 is genuinely 5 Nov → 5 Dec 2026 while the
+  installment plan is still 12 งวด.
+- **Root cause:** FixRenewalCoverageDates (D8) recomputed effective_date for
+  renewal-chain sequencing and also touched 16 STANDALONE policies (single live
+  record per policy_no), pulling their effective off Coverage_start (A2511240012:
+  source 2026-11-05 but stored 2025-12-05 = expiry − 1yr).
+- **Fix:** `php artisan policies:fix-effective-from-source [--dry-run] [--resync-schedule]`
+  — for standalone policies whose effective_date disagrees with source
+  Coverage_start (DD/MM/YYYY), set effective = Coverage_start and re-anchor the
+  installment schedule cleanly (งวด N = effective + N·step months; count/amounts/
+  paid status unchanged). Guards: skip renewal CHAINS (left to D8 — resetting them
+  re-introduces the overlaps D8 fixes), skip source sentinel dates (1/1/9000),
+  skip when target >= expiry. `--resync-schedule` re-anchors a drifted schedule on
+  an already-correct effective (used to repair an earlier delta-shift).
+- **Applied:** 16 standalone policies; 61 installment rows (16 schedules) re-dated
+  (verified by diff against the pre-change dump). Fleet effective-vs-source match
+  21,399 → 21,415. Chains (68) left for D8.
+- **A2511240012 verified:** effective 2026-11-05 (= source); clean monthly schedule
+  งวด1 2026-11-05 … งวด12 2027-10-05; 11 paid + งวด12 pending.
