@@ -36,6 +36,7 @@ import DateInput from '../../components/DateInput.vue'
 import DurationChip from '../../components/DurationChip.vue'
 import RiskFieldRenderer from '../../components/RiskFieldRenderer.vue'
 import EntityPicker from '../../components/EntityPicker.vue'
+import SearchableSelect from '../../components/SearchableSelect.vue'
 import ProductSearchSelect from '../../components/ProductSearchSelect.vue'
 import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
 import RenewalSourceSearchModal from '../../components/RenewalSourceSearchModal.vue'
@@ -2536,15 +2537,14 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
         </FormField>
 
         <FormField :label="t('policyCreate.carrier')" required>
-          <select v-model="form.carrierId"
-            class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:border-brand-400">
-            <option value="">
-              {{ carriersLoading ? t('policyCreate.carrierLoading') : t('policyCreate.carrierPlaceholder') }}
-            </option>
-            <option v-for="c in carriers" :key="c.id" :value="c.id">
-              {{ c.code }} · {{ c.name }}
-            </option>
-          </select>
+          <!-- C15 — searchable insurer dropdown (type to filter ~46 carriers). -->
+          <SearchableSelect
+            v-model="form.carrierId"
+            :options="carriers.map((c) => ({ id: c.id, code: c.code, name: c.name }))"
+            :loading="carriersLoading"
+            :loading-text="t('policyCreate.carrierLoading')"
+            :placeholder="t('policyCreate.carrierPlaceholder')"
+          />
         </FormField>
 
         <FormField :label="t('policyCreate.product')" required>
@@ -2689,7 +2689,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
                          Falls back to the picked name so existing free-text
                          rows still render; emits the full product row. -->
                     <ProductSearchSelect
-                      :model-value="riderCode(idx) || (riderField(idx, 'name') as string)"
+                      :model-value="(riderField(idx, 'name') as string) || riderCode(idx)"
                       :carrier-id="form.carrierId || null"
                       insure-type="life"
                       main-rider="Rider"
