@@ -11,7 +11,7 @@ step here.** Verify with `docs/REDEPLOY-TEST-PLAN.html` at the end.
 | Item | Value |
 |---|---|
 | **Dump** | `insurehub_migrated_full_20261130.sql.gz` (repo root, **gitignored — PII**) |
-| **Dump sha256** | `19311ed5b64a57940b1414d357d41c0c32f808916a00867dc10ddd207af4e50b` |
+| **Dump sha256** | `9eb45909507c96238e22d8392445a09facf5240d37e26b58c535043a28354dda` |
 | **Code** | `main` @ PR #87 merged (through #53–#87; incl. premium/payout/follow-up fixes #78–#84, renewal + sidebar UX #85–#87) |
 | Rows the dump contains | 20,436 live policies (21,807 incl. soft-deleted), 11,313 customers, 703 agents |
 | Money | payment sum **฿263,870,196.18** (incl. synthesized legacy rows) |
@@ -93,7 +93,7 @@ Verify the file arrived intact:
 
 ```bash
 sha256sum insurehub_migrated_full_20261130.sql.gz
-# must equal: 19311ed5b64a57940b1414d357d41c0c32f808916a00867dc10ddd207af4e50b
+# must equal: 9eb45909507c96238e22d8392445a09facf5240d37e26b58c535043a28354dda
 ```
 
 If the sha256 doesn't match, the upload corrupted — re-upload. Do not restore a
