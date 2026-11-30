@@ -1247,18 +1247,22 @@ const riderRows = computed<Record<string, unknown>[]>(() => {
   return Array.isArray(rows) ? (rows as Record<string, unknown>[]) : []
 })
 
-/** Read a rider's rate_inh / rate_ag as a display number (or ''). */
+/** Read a rider's rate_inh / rate_ag as a PERCENT for display (stored as a
+ *  fraction, same convention as the main commission rate — 0.12 → "12"). */
 function riderRate(idx: number, key: 'rate_inh' | 'rate_ag'): number | '' {
   const v = riderRows.value[idx]?.[key]
-  return v === null || v === undefined || v === '' ? '' : Number(v)
+  if (v === null || v === undefined || v === '') return ''
+  return +(Number(v) * 100).toFixed(3)
 }
 
-/** Write a rider's rate_inh / rate_ag back into the risk bag immutably. */
+/** Write a rider's rate_inh / rate_ag back into the risk bag immutably. The
+ *  input is a PERCENT (e.g. 12) and is stored as a fraction (0.12). */
 function setRiderRate(idx: number, key: 'rate_inh' | 'rate_ag', raw: string): void {
   const rows = riderRows.value.slice()
   if (!rows[idx]) return
-  const n = raw === '' ? null : Number(raw)
-  rows[idx] = { ...rows[idx], [key]: Number.isFinite(n as number) ? n : null }
+  const pct = raw === '' ? null : Number(raw)
+  const frac = pct === null || !Number.isFinite(pct) ? null : +(pct / 100).toFixed(6)
+  rows[idx] = { ...rows[idx], [key]: frac }
   form.risk = { ...form.risk, 'riders.rows': rows }
 }
 
