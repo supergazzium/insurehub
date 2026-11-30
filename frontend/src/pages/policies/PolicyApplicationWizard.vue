@@ -687,7 +687,15 @@ function onVectorInput(direction: 'carrierToHub' | 'hubToAgent', year: string, r
 /** Read a cell as a percent for display (0..100). */
 function vectorPct(direction: 'carrierToHub' | 'hubToAgent', year: string): number | null {
   const v = form.commOverride?.[direction]?.[year]
-  return v != null ? +(v * 100).toFixed(3) : null
+  if (v != null) return +(v * 100).toFixed(3)
+  // No per-year override vector (common for migrated life policies that still
+  // carry a single flat rate). Fall back to the policy's flat rate for the
+  // current year so the real commission isn't hidden behind an empty grid.
+  if (year === currentVectorYear.value) {
+    const flat = direction === 'carrierToHub' ? form.commCarrierToHubRate : form.commHubToAgentRate
+    if (flat != null) return +(flat * 100).toFixed(3)
+  }
+  return null
 }
 
 /** The baht amount for a vector cell: rate x net premium. Computed for
