@@ -875,6 +875,44 @@ watch(() => form.expiryDate, (v) => {
 
 const priorAssets = ref<PriorAsset[]>([])
 const priorAssetsLoading = ref(false)
+// C13 — which prior-asset card is expanded to show its details inline, so
+// staff can CHECK the car before deciding to reuse it (no trip back to the
+// original policy). Keyed by dedupeKey; one open at a time.
+const expandedPriorKey = ref<string | null>(null)
+function togglePriorAsset(key: string): void {
+  expandedPriorKey.value = expandedPriorKey.value === key ? null : key
+}
+// Human labels for the prior-asset detail rows. Known motor + common keys
+// get a Thai label; anything else falls back to the raw key.
+const PRIOR_FIELD_LABELS: Record<string, string> = {
+  vehicle_brand: 'ยี่ห้อรถ', vehicle_model: 'รุ่น', type_vehicle: 'ประเภทรถ',
+  license_no: 'ทะเบียนรถ', register_year: 'ปีจดทะเบียน', chassis_no: 'เลขตัวถัง',
+  engine_no: 'เลขเครื่องยนต์', no_passenger: 'จำนวนที่นั่ง', type_driver: 'ประเภทผู้ขับ',
+  name: 'ชื่อ', id_card: 'เลขบัตรประชาชน', passport: 'พาสปอร์ต',
+  insured_address: 'ที่อยู่ที่เอาประกัน', notes: 'หมายเหตุ',
+}
+// Expand a scientific-notation number (or its string form) to a plain integer
+// string; pass anything else through unchanged.
+function deExp(v: unknown): string {
+  const s = String(v)
+  if (/^-?\d+(\.\d+)?e[+-]?\d+$/i.test(s)) {
+    const n = Number(s)
+    if (Number.isFinite(n) && Number.isInteger(n)) return n.toLocaleString('en-US', { useGrouping: false })
+    if (Number.isFinite(n)) return n.toFixed(0)
+  }
+  return s
+}
+function priorFieldRows(asset: PriorAsset): { label: string; value: string }[] {
+  const out: { label: string; value: string }[] = []
+  for (const [k, v] of Object.entries(asset.fields)) {
+    if (v === null || v === undefined || v === '' || Array.isArray(v) || typeof v === 'object') continue
+    // Some legacy engine/chassis numbers were ingested as floats and reach us
+    // in scientific notation (number 6.51e+13, or the string "6.5192430814e+13").
+    // Render those as a plain integer so the full number is readable.
+    out.push({ label: PRIOR_FIELD_LABELS[k] ?? k, value: deExp(v) })
+  }
+  return out
+}
 
 async function loadPriorAssets(): Promise<void> {
   priorAssets.value = []
@@ -2735,14 +2773,35 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
           <div class="text-xs font-medium text-brand-800 flex items-center gap-1">
             <i class="pi pi-history text-[10px]" /> {{ t('policyCreate.reuseFromPrior.label') }}
           </div>
-          <div class="flex flex-wrap gap-1.5">
-            <button v-for="a in priorAssets" :key="a.dedupeKey" type="button"
-              @click="applyPriorAsset(a)"
-              class="px-2.5 py-1 rounded-md text-xs bg-white border border-brand-300 text-brand-700 hover:bg-brand-100">
-              {{ a.fields.vehicle_brand ?? a.fields.name ?? a.dedupeKey.split('|')[0] }}
-              <span v-if="a.fields.vehicle_model" class="text-brand-500"> · {{ a.fields.vehicle_model }}</span>
-              <span v-if="a.lastUsedApplicationNo" class="text-[10px] text-brand-400 ml-1">({{ a.lastUsedApplicationNo }})</span>
-            </button>
+          <!-- C13 — each card opens its details inline (click to toggle), so
+               staff can check the car here instead of opening the old policy.
+               "ใช้ข้อมูลนี้" autofills Step 3 from the selected asset. -->
+          <div class="space-y-1.5">
+            <div v-for="a in priorAssets" :key="a.dedupeKey"
+              class="rounded-md bg-white border border-brand-300 overflow-hidden">
+              <button type="button" @click="togglePriorAsset(a.dedupeKey)"
+                class="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-brand-700 hover:bg-brand-100 text-left">
+                <span class="truncate">
+                  <i :class="['pi text-[10px] mr-1', expandedPriorKey === a.dedupeKey ? 'pi-chevron-down' : 'pi-chevron-right']" />
+                  {{ a.fields.vehicle_brand ?? a.fields.name ?? a.dedupeKey.split('|')[0] }}
+                  <span v-if="a.fields.vehicle_model" class="text-brand-500"> · {{ a.fields.vehicle_model }}</span>
+                  <span v-if="a.lastUsedApplicationNo" class="text-[10px] text-brand-400 ml-1">({{ a.lastUsedApplicationNo }})</span>
+                </span>
+                <span v-if="a.lastUsedPolicyNo" class="text-[10px] text-slate-400 shrink-0">กธ. {{ a.lastUsedPolicyNo }}</span>
+              </button>
+              <div v-if="expandedPriorKey === a.dedupeKey" class="border-t border-brand-200 bg-brand-50/40 px-2.5 py-2">
+                <dl class="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+                  <div v-for="row in priorFieldRows(a)" :key="row.label" class="flex gap-1 min-w-0">
+                    <dt class="text-slate-400 shrink-0">{{ row.label }}:</dt>
+                    <dd class="text-slate-700 truncate" :title="row.value">{{ row.value }}</dd>
+                  </div>
+                </dl>
+                <button type="button" @click="applyPriorAsset(a)"
+                  class="mt-2 px-2.5 py-1 rounded-md text-[11px] bg-brand-600 text-white hover:bg-brand-700">
+                  <i class="pi pi-copy text-[10px] mr-1" />ใช้ข้อมูลนี้
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 
