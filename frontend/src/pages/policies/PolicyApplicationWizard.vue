@@ -390,6 +390,12 @@ const touched = reactive({
   commHubToAgentAmount: false,
 })
 
+// Set true once the OPERATOR hand-keys อากร / VAT in this session (distinct from
+// the hydration `touched`, which protects a saved value but should NOT survive a
+// net edit — see #52). A user-keyed อากร/VAT — including an explicit 0 — is a
+// hard override that the net watcher must not auto-recalc away.
+const userKeyed = reactive({ dutyStamp: false, vat: false })
+
 // ── Picker cascades ──────────────────────────────────────────────────────
 
 const carriers = ref<CarrierListRow[]>([])
@@ -971,18 +977,36 @@ watch(() => form.netPremium, (net) => {
   // a hydrated draft (which marks everything touched to protect saved values)
   // would never recalc on edit — the "auto-cal ใช้ไม่ได้ ในหน้า Edit" bug.
   if (!hydrating.value) {
-    touched.dutyStamp = false
-    touched.vat = false
+    // Re-enable auto-cal on a net edit — but NOT for อากร/VAT the operator
+    // hand-keyed this session (#Tae: keying อากร 0 / VAT 0 must stick even when
+    // net changes later). Those stay put; only hydration-touched flags clear.
+    if (!userKeyed.dutyStamp) touched.dutyStamp = false
+    if (!userKeyed.vat) touched.vat = false
     touched.totalPremiumPaid = false
   }
   if (!touched.dutyStamp) form.dutyStamp = Math.round(net * 0.004 * 100) / 100
   if (!touched.vat) form.vat = Math.round((net + (form.dutyStamp ?? 0)) * 0.07 * 100) / 100
-  if (!touched.totalPremiumPaid) form.totalPremiumPaid = Math.round((net + form.dutyStamp + form.vat) * 100) / 100
+  // รวมเบี้ยที่ต้องชำระ is a derived total (the field is disabled) = net + อากร +
+  // VAT — kept in sync by the dedicated watcher below, which fires on ANY of the
+  // three so keying อากร 0 / VAT 0 by hand re-sums it. Not recomputed here.
   if (!touched.mainPremium) form.mainPremium = net
   // annual_premium is NOT derived from net here. The authoritative per-period
   // gross is main_premium + Σ riders (see BackfillPremiumGross / EndorsementController),
   // and net excludes the riders — so annual is kept in sync with mainPlusRiderTotal
   // by the dedicated watcher below, not with the (possibly-partial) net on each keystroke.
+})
+
+// รวมเบี้ยที่ต้องชำระ = เบี้ยสุทธิ + อากรแสตมป์ + VAT, always. The field is a
+// disabled output, so it tracks the three editable inputs live — keying อากร 0
+// / VAT 0 by hand re-sums it immediately (you don't have to press a สูตร). A
+// สูตร still fills all three + the total via applyFormula; this watcher just
+// keeps them consistent afterwards. Skipped during hydration + while a formula
+// is writing, so a saved/derived total isn't clobbered mid-update.
+watch(() => [form.netPremium, form.dutyStamp, form.vat], () => {
+  if (hydrating.value || applyingFormula.value) return
+  form.totalPremiumPaid = Math.round(
+    ((Number(form.netPremium) || 0) + (Number(form.dutyStamp) || 0) + (Number(form.vat) || 0)) * 100,
+  ) / 100
 })
 
 // ── ยอดหัก ณ ที่จ่าย (WHT) = (เบี้ยสุทธิ + อากรแสตมป์) × 1%. Auto unless the
@@ -1336,6 +1360,10 @@ function applyFormula(net: number, duty: number, vat: number, gross: number) {
   touched.dutyStamp = true
   touched.vat = true
   touched.totalPremiumPaid = true
+  // A สูตร supersedes any hand-keyed อากร/VAT: clear the user-keyed override so a
+  // later net edit re-derives from the formula basis, not the old manual value.
+  userKeyed.dutyStamp = false
+  userKeyed.vat = false
   // Re-derive WHT + net-customer-paid from the freshly-computed net/duty
   // (unless the operator has pinned them).
   recomputeWht()
@@ -2775,11 +2803,11 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
             :input-class="'w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400'" />
         </FormField>
         <FormField :label="t('policyCreate.dutyStamp')" :class="needsConfirm('dutyStamp') ? confirmRing : ''">
-          <MoneyInput v-model="form.dutyStamp" @update:model-value="touched.dutyStamp = true"
+          <MoneyInput v-model="form.dutyStamp" @update:model-value="touched.dutyStamp = true; userKeyed.dutyStamp = true"
             :input-class="'w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400'" />
         </FormField>
         <FormField :label="t('policyCreate.vat')" :class="needsConfirm('vat') ? confirmRing : ''">
-          <MoneyInput v-model="form.vat" @update:model-value="touched.vat = true"
+          <MoneyInput v-model="form.vat" @update:model-value="touched.vat = true; userKeyed.vat = true"
             :input-class="'w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400'" />
         </FormField>
         <FormField :label="t('policyCreate.totalPremiumPaid')" :class="needsConfirm('totalPremiumPaid') ? confirmRing : ''">
