@@ -2689,7 +2689,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
                          Falls back to the picked name so existing free-text
                          rows still render; emits the full product row. -->
                     <ProductSearchSelect
-                      :model-value="riderCode(idx) || (riderField(idx, 'name') as string)"
+                      :model-value="(riderField(idx, 'name') as string) || riderCode(idx)"
                       :carrier-id="form.carrierId || null"
                       insure-type="life"
                       main-rider="Rider"

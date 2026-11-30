@@ -7,7 +7,7 @@
 //
 // Kept generic (props drive the filters) so it can back any "pick a product"
 // field, not just riders.
-import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { fetchProductList, type ProductListRow, type ProductListFilters } from '../api/products'
 
 const props = defineProps<{
@@ -31,6 +31,22 @@ const options = ref<ProductListRow[]>([])
 const loading = ref(false)
 let timer: number | undefined
 const root = ref<HTMLElement | null>(null)
+
+// The dropdown is teleported to <body> and fixed-positioned under the input so
+// it escapes the riders table's `overflow-x-auto` clip (UAT C16 — "hard to
+// scroll"). menuStyle anchors it to the input's live bounding rect.
+const menuStyle = ref<Record<string, string>>({})
+function positionMenu(): void {
+  const el = root.value
+  if (!el) return
+  const r = el.getBoundingClientRect()
+  const vh = window.innerHeight
+  const below = vh - r.bottom
+  const openUp = below < 240 && r.top > below
+  menuStyle.value = openUp
+    ? { left: `${r.left}px`, bottom: `${vh - r.top + 4}px`, minWidth: `${r.width}px` }
+    : { left: `${r.left}px`, top: `${r.bottom + 4}px`, minWidth: `${r.width}px` }
+}
 
 function filters(q: string): ProductListFilters {
   const f: ProductListFilters = { activeOnly: true, perPage: 50 }
@@ -57,6 +73,7 @@ async function load(q: string): Promise<void> {
 function onInput(v: string): void {
   query.value = v
   open.value = true
+  void nextTick(positionMenu)
   if (timer) window.clearTimeout(timer)
   timer = window.setTimeout(() => void load(v), 250)
 }
@@ -71,6 +88,7 @@ function choose(row: ProductListRow): void {
 function focusOpen(): void {
   if (props.disabled) return
   open.value = true
+  void nextTick(positionMenu)
   if (options.value.length === 0) void load('')
 }
 
@@ -82,10 +100,21 @@ watch(() => [props.carrierId, props.insureType, props.mainRider], () => {
 })
 
 function onDocClick(e: MouseEvent): void {
-  if (root.value && !root.value.contains(e.target as Node)) open.value = false
+  const t = e.target as Node
+  if (root.value && !root.value.contains(t) && !menuEl.value?.contains(t)) open.value = false
 }
-onMounted(() => document.addEventListener('click', onDocClick))
-onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
+const menuEl = ref<HTMLElement | null>(null)
+function onReposition(): void { if (open.value) positionMenu() }
+onMounted(() => {
+  document.addEventListener('click', onDocClick)
+  window.addEventListener('scroll', onReposition, true)
+  window.addEventListener('resize', onReposition)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocClick)
+  window.removeEventListener('scroll', onReposition, true)
+  window.removeEventListener('resize', onReposition)
+})
 </script>
 
 <template>
@@ -99,19 +128,27 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
       @input="onInput(($event.target as HTMLInputElement).value)"
       class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400 disabled:bg-slate-50 disabled:text-slate-400"
     />
-    <ul
-      v-if="open && !disabled"
-      class="absolute z-20 mt-1 w-full max-h-56 overflow-auto rounded-md border border-slate-200 bg-white shadow-lg text-sm"
-    >
-      <li v-if="loading" class="px-3 py-2 text-slate-400">กำลังค้นหา…</li>
-      <li v-else-if="options.length === 0" class="px-3 py-2 text-slate-400">ไม่พบสัญญาเพิ่มเติม</li>
-      <li
-        v-for="row in options" :key="row.id"
-        @click="choose(row)"
-        class="px-3 py-2 hover:bg-brand-50 cursor-pointer"
+    <!-- Teleported to <body> + fixed-positioned so the list escapes the riders
+         table's overflow clip and stays easy to scan/scroll (UAT C16). Widened
+         past the (often narrow, in-table) input so long rider names fit. -->
+    <Teleport to="body">
+      <ul
+        v-if="open && !disabled"
+        ref="menuEl"
+        :style="menuStyle"
+        class="fixed z-[60] w-max max-w-[min(32rem,90vw)] max-h-72 overflow-y-auto overflow-x-hidden rounded-md border border-slate-200 bg-white shadow-lg text-sm"
       >
-        <span class="text-slate-400 text-xs mr-1">{{ row.code }}</span>{{ row.name }}
-      </li>
-    </ul>
+        <li v-if="loading" class="px-3 py-2 text-slate-400">กำลังค้นหา…</li>
+        <li v-else-if="options.length === 0" class="px-3 py-2 text-slate-400">ไม่พบสัญญาเพิ่มเติม</li>
+        <li
+          v-for="row in options" :key="row.id"
+          @click="choose(row)"
+          class="px-3 py-2 hover:bg-brand-50 cursor-pointer leading-snug"
+        >
+          <div class="text-slate-800">{{ row.name }}</div>
+          <div class="text-slate-400 text-xs">{{ row.code }}</div>
+        </li>
+      </ul>
+    </Teleport>
   </div>
 </template>
