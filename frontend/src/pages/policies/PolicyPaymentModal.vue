@@ -6,6 +6,7 @@ import {
 } from '../../api/policies'
 import { ApiError } from '../../api/client'
 import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
+import DateInput from '../../components/DateInput.vue'
 import { decomposeByFormula, type PremiumParts, type TaxFormula } from '../../utils/premiumBreakdown'
 import { calcInstallment, INSTALLMENT_MODES, type InstallmentMode, type InstallmentResult } from '../../utils/installmentCalc'
 
@@ -47,10 +48,12 @@ function inferFormula(): TaxFormula {
   if (Math.round(duty) === 150) return 4
   if (Math.round(duty) === 20) return 3
   if (duty === 0 && vat > 0) return 2
+  if (duty === 0 && vat === 0) return 0 // no อากร, no VAT — whole amount is net
   return 1
 }
 const taxFormula = ref<TaxFormula>(inferFormula())
 const TAX_FORMULAS: { value: TaxFormula; label: string }[] = [
+  { value: 0, label: 'ไม่มีภาษี' },
   { value: 1, label: 'สูตร 1' },
   { value: 2, label: 'สูตร 2' },
   { value: 3, label: 'สูตร 3' },
@@ -400,6 +403,9 @@ async function submitPayments(): Promise<void> {
           dutyAmount: b.duty,
           vatAmount: b.vat,
           ...(isInstallment.value && r.installmentId ? { installmentId: Number(r.installmentId) } : {}),
+          // วันครบกำหนด — persisted onto the linked installment so the schedule's
+          // due date can be set/corrected right from the payment screen.
+          ...(isInstallment.value && r.dueDate ? { dueDate: r.dueDate } : {}),
         }
       }),
     }
@@ -419,7 +425,9 @@ async function submitPayments(): Promise<void> {
 </script>
 
 <template>
-  <div v-if="open" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" @click.self="emit('close')">
+  <!-- No outside-click close: a stray click/drag onto the backdrop must not
+       discard half-entered payment rows. Close only via the X or ปิด button. -->
+  <div v-if="open" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
     <div class="bg-white rounded-xl shadow-xl w-full max-w-4xl max-h-[90vh] overflow-y-auto flex flex-col">
       <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between sticky top-0 bg-white z-10">
         <div class="text-lg font-semibold text-slate-900">บันทึกการชำระเงิน</div>
@@ -524,7 +532,7 @@ async function submitPayments(): Promise<void> {
             </button>
           </div>
           <span class="text-[10px] text-slate-400">
-            <i class="pi pi-info-circle mr-0.5" />สูตร1=อากร0.4%+VAT7% · สูตร2=VAT7% · สูตร3=อากร20 · สูตร4=อากร150
+            <i class="pi pi-info-circle mr-0.5" />ไม่มีภาษี=ทั้งจำนวนเป็นเบี้ยสุทธิ · สูตร1=อากร0.4%+VAT7% · สูตร2=VAT7% · สูตร3=อากร20 · สูตร4=อากร150
           </span>
         </div>
 
@@ -594,9 +602,9 @@ async function submitPayments(): Promise<void> {
                   class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
               </div>
               <div>
-                <label class="block text-[10px] text-slate-400 mb-0.5">วันที่ชำระ</label>
-                <input v-model="rows[0].date" type="date" :max="today"
-                  class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
+                <label class="block text-[10px] text-slate-400 mb-0.5">วันที่ชำระจริง</label>
+                <DateInput v-model="rows[0].date" :max="today" placeholder="วว/ดด/ปปปป"
+                  input-class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
               </div>
               <div>
                 <label class="block text-[10px] text-slate-400 mb-0.5">ช่องทาง</label>
@@ -641,7 +649,7 @@ async function submitPayments(): Promise<void> {
                 <div class="flex items-center gap-2 flex-wrap">
                   <span class="text-xs font-medium text-slate-600">งวดที่ {{ idx + 1 }}/{{ rows.length }}</span>
                   <PolicyPeriodBadge v-if="schedule[idx]?.periodLabel" :label="schedule[idx]?.periodLabel" />
-                  <span v-if="row.dueDate" class="text-[11px] text-slate-400">ครบกำหนด {{ row.dueDate }}</span>
+                  <span v-if="row.locked && row.dueDate" class="text-[11px] text-slate-400">ครบกำหนด {{ row.dueDate }}</span>
                   <span v-if="row.locked" class="inline-flex items-center gap-1 text-xs text-emerald-700">
                     <i class="pi pi-check-circle" /> ชำระแล้ว ฿{{ fmt(row.paidAmount || 0) }}
                   </span>
@@ -680,9 +688,14 @@ async function submitPayments(): Promise<void> {
                     class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
                 </div>
                 <div>
-                  <label class="block text-[10px] text-slate-400 mb-0.5">วันที่ชำระ</label>
-                  <input v-model="row.date" type="date" :max="today"
-                    class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
+                  <label class="block text-[10px] text-slate-400 mb-0.5">วันครบกำหนด</label>
+                  <DateInput v-model="row.dueDate" placeholder="วว/ดด/ปปปป"
+                    input-class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-400 mb-0.5">วันที่ชำระจริง</label>
+                  <DateInput v-model="row.date" :max="today" placeholder="วว/ดด/ปปปป"
+                    input-class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
                 </div>
                 <div>
                   <label class="block text-[10px] text-slate-400 mb-0.5">ช่องทาง</label>
