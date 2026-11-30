@@ -48,10 +48,12 @@ function inferFormula(): TaxFormula {
   if (Math.round(duty) === 150) return 4
   if (Math.round(duty) === 20) return 3
   if (duty === 0 && vat > 0) return 2
+  if (duty === 0 && vat === 0) return 0 // no อากร, no VAT — whole amount is net
   return 1
 }
 const taxFormula = ref<TaxFormula>(inferFormula())
 const TAX_FORMULAS: { value: TaxFormula; label: string }[] = [
+  { value: 0, label: 'ไม่มีภาษี' },
   { value: 1, label: 'สูตร 1' },
   { value: 2, label: 'สูตร 2' },
   { value: 3, label: 'สูตร 3' },
@@ -530,7 +532,7 @@ async function submitPayments(): Promise<void> {
             </button>
           </div>
           <span class="text-[10px] text-slate-400">
-            <i class="pi pi-info-circle mr-0.5" />สูตร1=อากร0.4%+VAT7% · สูตร2=VAT7% · สูตร3=อากร20 · สูตร4=อากร150
+            <i class="pi pi-info-circle mr-0.5" />ไม่มีภาษี=ทั้งจำนวนเป็นเบี้ยสุทธิ · สูตร1=อากร0.4%+VAT7% · สูตร2=VAT7% · สูตร3=อากร20 · สูตร4=อากร150
           </span>
         </div>
 

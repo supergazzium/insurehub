@@ -83,7 +83,7 @@ class PolicyPaymentController extends ApiController
             'payments.*.note' => ['sometimes', 'nullable', 'string', 'max:255'],
             'payments.*.proofDocumentId' => ['sometimes', 'nullable', 'integer',
                 Rule::exists('policy_documents', 'id')->where('policy_id', $policy->id)->where('type', 'receipt')],
-            'payments.*.taxFormula' => ['sometimes', 'nullable', 'integer', 'in:1,2,3,4'],
+            'payments.*.taxFormula' => ['sometimes', 'nullable', 'integer', 'in:0,1,2,3,4'],
             'payments.*.netAmount' => ['sometimes', 'nullable', 'numeric'],
             'payments.*.dutyAmount' => ['sometimes', 'nullable', 'numeric'],
             'payments.*.vatAmount' => ['sometimes', 'nullable', 'numeric'],

@@ -7,7 +7,9 @@
 // paid amount using the chosen formula. This makes the tax split independent of
 // the annual figure, so overpayments (interest / fees) still decompose sensibly.
 
-export type TaxFormula = 1 | 2 | 3 | 4
+// 0 — no tax: the whole paid amount is net (duty = vat = 0). For cases with
+// no อากร and no VAT where the operator does not want a formula applied.
+export type TaxFormula = 0 | 1 | 2 | 3 | 4
 
 export interface PremiumParts {
   net: number
@@ -30,6 +32,10 @@ export function decomposeByFormula(gross: number, formula: TaxFormula): PremiumP
   const g = round2(Number(gross) || 0)
   if (g <= 0) return { net: 0, duty: 0, vat: 0 }
 
+  if (formula === 0) {
+    // No tax — the whole amount is net (no อากร, no VAT).
+    return { net: g, duty: 0, vat: 0 }
+  }
   if (formula === 2) {
     const net = round2(g / 1.07)
     return { net, duty: 0, vat: round2(g - net) }
