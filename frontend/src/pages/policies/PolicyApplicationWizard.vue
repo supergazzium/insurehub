@@ -1960,7 +1960,12 @@ async function hydrateFromDraft(id: string, renewMode = false, preset?: Record<s
     form.writingAgentId = String(p.writingAgentId ?? '')
     form.productId = String(p.productId ?? '')
     form.carrierId = String(p.carrierId ?? '')
-    form.newOrRenew = renewMode ? 'renew' : ((p.newOrRenew as 'new' | 'renew' | null) ?? 'new')
+    // Coerce to the enum: legacy rows may still carry a numeric code
+    // (1=new, 2=renew, 3=other) the migration hasn't mapped. Loading one as-is
+    // would re-submit an invalid value and fail the save (UAT B6). 'renew' only
+    // for an explicit renew code; everything else is 'new'.
+    const rawNewOrRenew = renewMode ? 'renew' : String(p.newOrRenew ?? 'new')
+    form.newOrRenew = (rawNewOrRenew === 'renew' || rawNewOrRenew === '2') ? 'renew' : 'new'
     form.refAppToId = String(p.refAppToId ?? (renewMode ? id : ''))
     form.applicationNo = keepExistingDraft ? form.applicationNo : String(p.applicationNo ?? '')
     form.jobNo = keepExistingDraft ? form.jobNo : String(p.jobNo ?? '')
