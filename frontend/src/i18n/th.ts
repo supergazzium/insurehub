@@ -1601,10 +1601,10 @@ export default {
     empty: 'ยังไม่มีระดับค่าคอมมิชชั่น',
     color: 'สี',
     notes: 'หมายเหตุ',
-    rank: 'Rank',
-    mgmtFee: 'Management Fee',
-    referralFee: 'Referral Fee',
-    hint: 'คลิกที่ช่องเพื่อแก้ไข — การเปลี่ยนแปลงจะบันทึกอัตโนมัติเมื่อ blur',
+    rank: 'ระดับ (Rank)',
+    mgmtFee: 'ค่าบริหารจัดการ (%)',
+    referralFee: 'ค่าแนะนำ (%)',
+    hint: 'พิมพ์เป็นเปอร์เซ็นต์ (เช่น 6.75) — ระบบบันทึกให้อัตโนมัติเมื่อออกจากช่อง',
   },
 
   // ── MGM product types admin (Phase A5) ──────────────────────────────
