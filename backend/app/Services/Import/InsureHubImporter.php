@@ -502,7 +502,10 @@ class InsureHubImporter
                 'code' => $code,
                 'commission_code' => $row->commission_code,
                 'name' => (string) $row->name,
-                'type' => $this->mapProductType((string) ($row->insure_type ?? ''), (string) ($row->motor_flag ?? ''), (string) ($row->insure_category ?? ''), (string) ($row->name ?? '')),
+                'type' => ($__type = $this->mapProductType((string) ($row->insure_type ?? ''), (string) ($row->motor_flag ?? ''), (string) ($row->insure_category ?? ''), (string) ($row->name ?? ''))),
+                // Link to a product_type of the matching kind so the risk schema
+                // (รายละเอียด fields) renders (UAT C14). Mirrors LinkProductTypes.
+                'product_type_id' => $this->productTypeId($__type, (string) ($row->tier ?? ''), (string) ($row->insure_category ?? ''), $primary),
                 'category' => $row->insure_category,
                 'sub_category' => $row->insure_subcategory,
                 'sub_category_2' => $row->motor_flag,
@@ -623,6 +626,36 @@ class InsureHubImporter
 
         return 'other';
     }
+
+    /**
+     * Resolve the product_type id for a product so its risk schema renders
+     * (UAT C14). The schema is identical across subtypes of a kind, so a
+     * product only needs a type of the right KIND. Mirrors LinkProductTypes.
+     * Returns null if the product_types seed is absent (the standalone
+     * products:link-types command then fills it post-import).
+     */
+    private function productTypeId(string $type, string $tier, string $category, ConnectionInterface $primary): ?int
+    {
+        if ($this->productTypeIdByCode === null) {
+            $this->productTypeIdByCode = $primary->table('product_types')
+                ->pluck('id', 'code')->map(fn ($id) => (int) $id)->all();
+        }
+        $code = match ($type) {
+            'motor' => $category === 'การประกันรถโดยข้อบังคับแห่งกฏหมาย' ? 'PORROR_CAR' : 'MOTOR_CLASS23',
+            'life' => $tier === 'Rider' ? 'LIFE_RIDER' : 'WHOLE_LIFE_STANDARD',
+            'health' => 'HEALTH_ADULT',
+            'accident' => 'GROUP_ACCIDENT',
+            'group' => 'GROUP_HEALTH',
+            'home' => 'FIRE_HOUSE_BASIC',
+            'travel' => 'TA_INDIVIDUAL',
+            default => 'MISC',
+        };
+
+        return $this->productTypeIdByCode[$code] ?? null;
+    }
+
+    /** @var array<string,int>|null cache of product_types code → id */
+    private ?array $productTypeIdByCode = null;
 
     /** @return array<string, int> */
     private function stepAgentsPass1(ConnectionInterface $legacy, ConnectionInterface $primary): array
@@ -988,6 +1021,14 @@ class InsureHubImporter
                 'ref_app_to_id' => null, // set in pass 2
                 'create_date' => $this->parseDate($row->create_date),
                 'app_date' => $this->parseDate($row->app_date),
+                // approved_date drives the "อนุมัติแล้ว" checkbox on the delivery
+                // screen. In Access approval was a dropdown (Policy_Status =
+                // อนุมัติแล้ว, legacy id 5); app_date IS วันที่อนุมัติ. Copy it so
+                // the checkbox ticks for approved policies (UAT A1). Drafts
+                // never read as approved.
+                'approved_date' => ((int) ($row->policy_status_id ?? 0) === 5 && $frontendStatus !== 'draft')
+                    ? $this->parseDate($row->app_date)
+                    : null,
                 'effective_date' => $this->parseDate($row->coverage_start),
                 'expiry_date' => $this->parseDate($row->coverage_end),
                 'period_paid_end' => $this->parseDate($row->period_paid_end),
