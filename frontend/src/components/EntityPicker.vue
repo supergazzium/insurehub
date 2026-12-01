@@ -100,7 +100,14 @@ function onFocus(): void {
 }
 function onBlur(): void {
   // 150ms so a mousedown on a suggestion has time to fire pick().
-  window.setTimeout(() => { open.value = false }, 150)
+  window.setTimeout(() => {
+    open.value = false
+    // H2 — if the operator typed a query but never picked a result, nothing is
+    // bound (modelValue stays empty) yet the input keeps the text, so the field
+    // LOOKS filled but isn't — and the form silently won't save with no hint
+    // why. Clear the orphan text so the field honestly reads "empty".
+    if (props.modelValue === '' && q.value !== '') q.value = ''
+  }, 150)
 }
 
 function pick(row: T | null): void {

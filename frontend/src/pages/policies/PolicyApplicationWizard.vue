@@ -215,6 +215,17 @@ const canEditYears = computed(() => auth.user?.role === 'super_admin' || auth.us
 const canSavePolicy = computed(() =>
   auth.hasPermission(draftId.value ? 'policies.update' : 'policies.create'),
 )
+
+// H1 — when the save buttons are disabled, say exactly WHICH required fields
+// are still missing (the footer previously showed only a vague "fill
+// everything" line, leaving the operator stuck). Lists the fields that
+// actually gate the save, in form order, so they can jump to them.
+const missingForSave = computed<string[]>(() => {
+  const miss: string[] = []
+  if (!form.customerId) miss.push('ลูกค้า')
+  if (!form.productId) miss.push('สินค้า')
+  return miss
+})
 // #13 — view-mode by default when opening an EXISTING policy; a brand-new
 // policy (/policies/new, no props.id) is editable immediately. The operator
 // clicks "แก้ไข" to unlock the form; users without save permission can never
@@ -3362,7 +3373,13 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
     <!-- Bottom action bar — the primary (and only) save location. ปุ่มบันทึกย้าย
          มาไว้ท้ายฟอร์ม เพื่อให้พนักงานกรอกข้อมูลให้ครบก่อนจึงค่อยกดบันทึก. -->
     <div v-if="canSavePolicy && editing" class="mt-4 border-t border-slate-200 pt-4 flex items-center justify-end gap-2 pb-4">
-      <span class="mr-auto text-xs text-slate-400"><i class="pi pi-info-circle mr-1" />กรอกข้อมูลให้ครบแล้วจึงกดบันทึก</span>
+      <!-- H1 — name the fields that still block the save, instead of a vague hint. -->
+      <span v-if="missingForSave.length" class="mr-auto text-xs text-amber-700" data-testid="save-missing">
+        <i class="pi pi-exclamation-circle mr-1" />ยังกรอกไม่ครบ: {{ missingForSave.join(' · ') }}
+      </span>
+      <span v-else class="mr-auto text-xs text-emerald-600">
+        <i class="pi pi-check-circle mr-1" />ข้อมูลครบแล้ว กดบันทึกได้
+      </span>
       <template v-if="isDraftMode">
         <button v-if="canSavePolicy && editing" type="button" @click="saveDraftNow" :disabled="saving || !form.customerId"
           class="px-3 py-1.5 rounded-lg text-sm text-slate-700 border border-slate-200 hover:bg-slate-50 disabled:opacity-50">
