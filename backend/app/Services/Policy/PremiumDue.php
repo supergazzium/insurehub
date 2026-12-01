@@ -14,7 +14,13 @@ final class PremiumDue
 {
     public const ENDORSEMENT_TOTAL_SQL = "(SELECT COALESCE(SUM(CAST(JSON_UNQUOTE(JSON_EXTRACT(e.payload, '$.additionalTotal')) AS DECIMAL(15,2))), 0) FROM policy_events e WHERE e.policy_id = p.id AND e.type = 'endorsement.premium_change' AND e.voided_at IS NULL)";
 
-    public const PAID_TOTAL_SQL = '(SELECT COALESCE(SUM(pp.amount + pp.adjustment_amount),0) FROM policy_payments pp WHERE pp.policy_id = p.id AND pp.voided_at IS NULL)';
+    /**
+     * Paid = payment credits + the WHT-1 withheld tax (ภาษีหัก ณ ที่จ่าย), which
+     * is money the customer paid toward the premium via withholding at source.
+     * Mirrors PremiumDue::paid() so the collections/follow-up lists agree with
+     * the policy payment panel (UAT A-wht).
+     */
+    public const PAID_TOTAL_SQL = "((SELECT COALESCE(SUM(pp.amount + pp.adjustment_amount),0) FROM policy_payments pp WHERE pp.policy_id = p.id AND pp.voided_at IS NULL) + (CASE WHEN p.wht_status = 'WHT 1' THEN COALESCE(p.wht_amt,0) ELSE 0 END))";
 
     public const PAID_COUNT_SQL = '(SELECT COUNT(*) FROM policy_payments pp WHERE pp.policy_id = p.id AND pp.voided_at IS NULL)';
 
@@ -52,18 +58,37 @@ final class PremiumDue
         return round(max($base, $gross), 2);
     }
 
-    public static function paid(float $paymentsSum, int $paymentCount, bool $legacy, float $due): float
+    public static function paid(float $paymentsSum, int $paymentCount, bool $legacy, float $due, float $whtCredit = 0.0): float
     {
         if ($legacy && $paymentCount === 0) {
             return round($due, 2);
         }
 
-        return round($paymentsSum, 2);
+        // ภาษีหัก ณ ที่จ่าย (WHT 1): the 1% withheld at source is money the
+        // customer paid toward the premium — it went to the revenue department,
+        // not into the transfer — so it counts as paid. Without this a fully-
+        // settled WHT policy reads as short by the withheld amount (UAT A-wht).
+        return round($paymentsSum + max(0.0, $whtCredit), 2);
     }
 
     public static function legacySettled(bool $legacy, int $paymentCount): bool
     {
         return $legacy && $paymentCount === 0;
+    }
+
+    /**
+     * The withheld-tax amount that counts as paid. Only "WHT 1" policies have
+     * tax actually withheld at source (≈1% of net); "WHT 2" (and no-WHT) carry
+     * no withholding, so nothing is credited. A legacy-settled policy (0
+     * payments) already reads as fully paid, so no WHT credit is needed there.
+     */
+    public static function whtCredit(Policy $policy): float
+    {
+        if ((string) ($policy->wht_status ?? '') !== 'WHT 1') {
+            return 0.0;
+        }
+
+        return max(0.0, (float) ($policy->wht_amt ?? 0));
     }
 
     public static function forPolicy(Policy $policy): array
@@ -92,11 +117,13 @@ final class PremiumDue
             $endorse,
         );
         $legacy = (bool) $policy->imported_from_legacy;
-        $paid = self::paid($sum, $count, $legacy, $due);
+        $wht = self::whtCredit($policy);
+        $paid = self::paid($sum, $count, $legacy, $due, $wht);
 
         return [
             'due' => $due,
             'paid' => $paid,
+            'whtCredit' => round($wht, 2),
             'outstanding' => round($due - $paid, 2),
             'cashReceived' => round($cash, 2),
             'toCarrier' => round($toCarrier, 2),
