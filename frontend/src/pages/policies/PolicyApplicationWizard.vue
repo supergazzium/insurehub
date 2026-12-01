@@ -215,6 +215,17 @@ const canEditYears = computed(() => auth.user?.role === 'super_admin' || auth.us
 const canSavePolicy = computed(() =>
   auth.hasPermission(draftId.value ? 'policies.update' : 'policies.create'),
 )
+
+// H1 — when the save buttons are disabled, say exactly WHICH required fields
+// are still missing (the footer previously showed only a vague "fill
+// everything" line, leaving the operator stuck). Lists the fields that
+// actually gate the save, in form order, so they can jump to them.
+const missingForSave = computed<string[]>(() => {
+  const miss: string[] = []
+  if (!form.customerId) miss.push('ลูกค้า')
+  if (!form.productId) miss.push('สินค้า')
+  return miss
+})
 // #13 — view-mode by default when opening an EXISTING policy; a brand-new
 // policy (/policies/new, no props.id) is editable immediately. The operator
 // clicks "แก้ไข" to unlock the form; users without save permission can never
@@ -1135,6 +1146,15 @@ const editingEndorsementId = ref<string | null>(null)
 const endorsementInitial = ref<EndorsementInitial | null>(null)
 const canManageEndorsements = computed(() => auth.hasPermission('policies.update'))
 
+// P3 — a visible, self-dismissing confirmation shown IN the สลักหลัง section
+// (right where the action happens), not just a tiny flash in the far-away
+// header. Mirrors PolicyPaymentPanel's notify().
+const endorsementFlash = ref<{ kind: 'ok' | 'error'; text: string } | null>(null)
+function notifyEndorsement(kind: 'ok' | 'error', text: string): void {
+  endorsementFlash.value = { kind, text }
+  window.setTimeout(() => { endorsementFlash.value = null }, 4000)
+}
+
 function openNewEndorsement(): void {
   editingEndorsementId.value = null
   endorsementInitial.value = null
@@ -1185,7 +1205,7 @@ async function confirmVoidEndorsement(): Promise<void> {
     voidTarget.value = null
     await hydrateFromDraft(draftId.value)
     await loadEndorsements()
-    flash.value = t('endorsement.voided')
+    notifyEndorsement('ok', t('endorsement.voided'))
   } catch (e: unknown) {
     voidError.value = e instanceof ApiError
       ? (e.status === 403 ? t('endorsement.noPermission') : (e.body?.message ?? e.message))
@@ -1225,7 +1245,7 @@ async function submitEndorsement(payload: EndorsementSubmit): Promise<void> {
     additionalDutyStamp: payload.additionalDutyStamp,
     additionalVat: payload.additionalVat,
   }
-  const generalBody = { reason: payload.reason, effectiveDate: payload.effectiveDate, detail: payload.detail }
+  const generalBody = { reason: payload.reason, effectiveDate: payload.effectiveDate, detail: payload.detail, changes: payload.changes }
   try {
     if (editingEndorsementId.value) {
       if (isPremium) await updatePremiumEndorsement(draftId.value, editingEndorsementId.value, premiumBody)
@@ -1240,12 +1260,16 @@ async function submitEndorsement(payload: EndorsementSubmit): Promise<void> {
     // payment total reflect the new figures, then refresh the history list.
     await hydrateFromDraft(draftId.value)
     await loadEndorsements()
-    flash.value = editingEndorsementId.value ? t('endorsement.updated') : t('endorsement.saved')
+    const seq = endorsements.value.find((e) => !e.voidedAt)?.seq
+    notifyEndorsement('ok', editingEndorsementId.value
+      ? t('endorsement.updated')
+      : `${t('endorsement.saved')}${seq ? ` (ครั้งที่ ${endorsements.value.length})` : ''}`)
     editingEndorsementId.value = null
     endorsementInitial.value = null
   } catch (e: unknown) {
     if (e instanceof ApiError) {
       endorsementErrors.value = e.body?.errors ?? (e.body?.message ? { reason: [e.status === 403 ? t('endorsement.noPermission') : e.body.message] } : {})
+      notifyEndorsement('error', e.status === 403 ? t('endorsement.noPermission') : (e.body?.message ?? 'บันทึกสลักหลังไม่สำเร็จ'))
     }
   } finally {
     endorsementSaving.value = false
@@ -3098,6 +3122,16 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
         </button>
       </div>
 
+      <!-- P3 — a visible, self-dismissing confirmation right in the section. -->
+      <Transition name="fade">
+        <p v-if="endorsementFlash" data-testid="endorsement-flash"
+          :class="['mt-3 rounded-lg px-3 py-2 text-sm flex items-center gap-2',
+            endorsementFlash.kind === 'ok' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700']">
+          <i :class="['pi', endorsementFlash.kind === 'ok' ? 'pi-check-circle' : 'pi-exclamation-circle']" />
+          {{ endorsementFlash.text }}
+        </p>
+      </Transition>
+
       <div v-if="endorsements.length" class="mt-4 overflow-x-auto">
         <table class="w-full text-sm" data-testid="endorsement-table">
           <thead>
@@ -3339,7 +3373,13 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
     <!-- Bottom action bar — the primary (and only) save location. ปุ่มบันทึกย้าย
          มาไว้ท้ายฟอร์ม เพื่อให้พนักงานกรอกข้อมูลให้ครบก่อนจึงค่อยกดบันทึก. -->
     <div v-if="canSavePolicy && editing" class="mt-4 border-t border-slate-200 pt-4 flex items-center justify-end gap-2 pb-4">
-      <span class="mr-auto text-xs text-slate-400"><i class="pi pi-info-circle mr-1" />กรอกข้อมูลให้ครบแล้วจึงกดบันทึก</span>
+      <!-- H1 — name the fields that still block the save, instead of a vague hint. -->
+      <span v-if="missingForSave.length" class="mr-auto text-xs text-amber-700" data-testid="save-missing">
+        <i class="pi pi-exclamation-circle mr-1" />ยังกรอกไม่ครบ: {{ missingForSave.join(' · ') }}
+      </span>
+      <span v-else class="mr-auto text-xs text-emerald-600">
+        <i class="pi pi-check-circle mr-1" />ข้อมูลครบแล้ว กดบันทึกได้
+      </span>
       <template v-if="isDraftMode">
         <button v-if="canSavePolicy && editing" type="button" @click="saveDraftNow" :disabled="saving || !form.customerId"
           class="px-3 py-1.5 rounded-lg text-sm text-slate-700 border border-slate-200 hover:bg-slate-50 disabled:opacity-50">
@@ -3374,6 +3414,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       :expiry-date="form.expiryDate || null"
       :initial="endorsementInitial"
       :next-seq="endorsementNextSeq"
+      :installment-term="Number(form.installmentTerm) || null"
       :saving="endorsementSaving"
       :errors="endorsementErrors"
       @close="showEndorsementModal = false"
