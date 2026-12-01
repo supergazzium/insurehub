@@ -135,9 +135,11 @@ const groupedModules = MODULE_GROUPS.map((g) => ({
                   <i :class="m.icon" />
                 </div>
                 <div class="flex-1 min-w-0">
+                  <!-- B-2 — the internal module number was shown as "#N" and
+                       collided across grouped modules (policies + renewal both
+                       #8), reading as a bug. It's internal metadata, so drop it;
+                       keep the function count, which is useful. -->
                   <div class="flex items-center gap-2 text-xs text-slate-400 mb-0.5">
-                    <span>#{{ m.number }}</span>
-                    <span>·</span>
                     <span>{{ m.functions.length }} ฟังก์ชัน</span>
                   </div>
                   <div class="font-medium text-slate-900 group-hover:text-brand-700 transition">
