@@ -56,6 +56,9 @@ const props = defineProps<{
   /** When set, the modal opens in edit mode prefilled from this endorsement. */
   initial?: EndorsementInitial | null
   nextSeq?: number | null
+  /** Installment term — when ≥2, premium figures are annual and we show the
+   *  per-งวด equivalent so an installment policy isn't ambiguous (P4). */
+  installmentTerm?: number | null
   /** Disable the submit while the parent's request is in flight. */
   saving?: boolean
   /** Backend validation errors keyed by field. */
@@ -68,6 +71,17 @@ const baseAnnualPremium = computed<number>(() =>
   props.initial ? props.initial.beforeAnnualPremium : props.currentAnnualPremium)
 const baseCoverage = computed<number>(() =>
   props.initial ? props.initial.beforeCoverage : props.currentCoverage)
+
+// P4 — on an installment policy the premium figures are ANNUAL; show the
+// per-งวด equivalent (÷ term) so staff know what the yearly number means.
+const isInstallment = computed<boolean>(() => (Number(props.installmentTerm) || 0) >= 2)
+const perInstallmentHint = computed<string | null>(() => {
+  if (!isInstallment.value) return null
+  const term = Number(props.installmentTerm)
+  const newP = Number(newAnnualPremium.value) || 0
+  if (newP <= 0) return `แบ่งผ่อน ${term} งวด`
+  return `≈ ${fmt(newP / term)} ต่องวด (${term} งวด)`
+})
 
 const emit = defineEmits<{
   (e: 'close'): void
@@ -348,10 +362,18 @@ function typeKey(full: string): string {
                 <div class="w-full border border-slate-100 bg-slate-50 rounded-lg px-3 py-1.5 text-sm text-slate-600">
                   {{ fmt(baseAnnualPremium) }}
                 </div>
+                <p v-if="isInstallment" class="text-[10px] text-slate-400 mt-1">
+                  ≈ {{ fmt(baseAnnualPremium / Number(installmentTerm)) }} ต่องวด
+                </p>
               </FormField>
               <FormField :label="t('endorsement.newPremium')" required errorKey="newAnnualPremium" :errors="errors">
                 <input type="number" min="0" step="0.01" v-model.number="newAnnualPremium"
                   class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+                <!-- P4 — per-งวด equivalent for installment policies, so the
+                     "รายปี" figure isn't ambiguous on a monthly plan. -->
+                <p v-if="perInstallmentHint" class="text-[10px] text-slate-500 mt-1">
+                  <i class="pi pi-info-circle mr-0.5" />{{ perInstallmentHint }}
+                </p>
               </FormField>
               <FormField :label="t('endorsement.currentCoverage')">
                 <div class="w-full border border-slate-100 bg-slate-50 rounded-lg px-3 py-1.5 text-sm text-slate-600">
