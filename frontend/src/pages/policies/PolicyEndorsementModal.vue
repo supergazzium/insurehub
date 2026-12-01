@@ -40,6 +40,9 @@ export interface EndorsementSubmit {
   additionalPremium: number
   additionalDutyStamp: number | null
   additionalVat: number | null
+  // P1 — structured delta for the non-premium types (coverage / date change),
+  // sent to the general endorsement endpoint as `changes`.
+  changes?: Record<string, unknown>
 }
 
 const props = defineProps<{
@@ -73,6 +76,10 @@ const emit = defineEmits<{
 
 const type = ref<string>('endorsement.premium_change')
 const isPremium = computed(() => type.value === 'endorsement.premium_change')
+// P1 — each endorsement type gets the fields it actually changes, instead of
+// every non-premium type collapsing to a single free-text note.
+const isCoverage = computed(() => type.value === 'endorsement.coverage_change')
+const isDate = computed(() => type.value === 'endorsement.date_change')
 const seqLabel = computed<number | null>(() => (props.initial ? props.initial.seq : props.nextSeq ?? null))
 
 // ── Form state ───────────────────────────────────────────────────────────
@@ -84,6 +91,10 @@ const newCoverage = ref<number | null>(null)
 const additionalPremium = ref<number | null>(null)
 const additionalDutyStamp = ref<number | null>(null)
 const additionalVat = ref<number | null>(null)
+// coverage-change: the new สุม assured; date-change: the new coverage window.
+const changeCoverage = ref<number | null>(null)
+const changeNewStart = ref('')
+const changeNewEnd = ref('')
 // C12 — tax split for the additional premium, so อากร/VAT aren't hand-keyed.
 // 0 = ไม่มีภาษี (whole amount is net). Operator can still override any field.
 const taxFormula = ref<TaxFormula>(1)
@@ -129,6 +140,9 @@ watch(() => props.open, (open) => {
     additionalPremium.value = null
     additionalDutyStamp.value = null
     additionalVat.value = null
+    changeCoverage.value = props.currentCoverage || null
+    changeNewStart.value = props.effectiveDate ?? ''
+    changeNewEnd.value = props.expiryDate ?? ''
   }
 })
 
@@ -172,25 +186,46 @@ function applySuggestion(): void {
 // ── Validation ───────────────────────────────────────────────────────────
 const canSubmit = computed<boolean>(() => {
   if (props.saving || reason.value.trim().length === 0 || !endorsementDate.value) return false
-  if (!isPremium.value) return true
-  return Number(newAnnualPremium.value) > 0 &&
-    Number(newAnnualPremium.value) > Number(baseAnnualPremium.value) &&
-    additionalPremium.value !== null &&
-    Number(additionalPremium.value) >= 0
+  if (isPremium.value) {
+    return Number(newAnnualPremium.value) > 0 &&
+      Number(newAnnualPremium.value) > Number(baseAnnualPremium.value) &&
+      additionalPremium.value !== null &&
+      Number(additionalPremium.value) >= 0
+  }
+  // coverage-change needs a new สุม assured; date-change needs the new window.
+  if (isCoverage.value) return Number(changeCoverage.value) >= 0 && changeCoverage.value !== null
+  if (isDate.value) return !!changeNewStart.value && !!changeNewEnd.value
+  return true // cancel_reissue / other — reason + date are enough
 })
 
 function submit(): void {
   if (!canSubmit.value) return
+  // P1 — build the structured delta + a readable detail line for the two
+  // field-carrying non-premium types, so the history shows the actual change,
+  // not just a free-text note.
+  let changes: Record<string, unknown> | undefined
+  let autoDetail: string | null = detail.value.trim() || null
+  if (isCoverage.value) {
+    changes = { coverageBefore: baseCoverage.value, coverageAfter: Number(changeCoverage.value) }
+    autoDetail = `ทุนประกัน ${fmt(baseCoverage.value)} → ${fmt(Number(changeCoverage.value))}` + (detail.value.trim() ? ` · ${detail.value.trim()}` : '')
+  } else if (isDate.value) {
+    changes = {
+      startBefore: props.effectiveDate, startAfter: changeNewStart.value,
+      endBefore: props.expiryDate, endAfter: changeNewEnd.value,
+    }
+    autoDetail = `วันคุ้มครอง ${props.effectiveDate ?? '—'}→${changeNewStart.value} · สิ้นสุด ${props.expiryDate ?? '—'}→${changeNewEnd.value}` + (detail.value.trim() ? ` · ${detail.value.trim()}` : '')
+  }
   emit('submit', {
     type: type.value,
     reason: reason.value.trim(),
     effectiveDate: endorsementDate.value,
-    detail: detail.value.trim() || null,
+    detail: autoDetail,
     newAnnualPremium: Number(newAnnualPremium.value),
     newCoverage: newCoverage.value !== null ? Number(newCoverage.value) : null,
     additionalPremium: Number(additionalPremium.value),
     additionalDutyStamp: additionalDutyStamp.value !== null ? Number(additionalDutyStamp.value) : null,
     additionalVat: additionalVat.value !== null ? Number(additionalVat.value) : null,
+    changes,
   })
 }
 
@@ -271,7 +306,36 @@ function typeKey(full: string): string {
           </FormField>
         </div>
 
-        <FormField v-if="!isPremium" :label="t('endorsement.detail')" errorKey="detail" :errors="errors">
+        <!-- P1 — เปลี่ยนความคุ้มครอง: edit the sum-assured (เดิม → ใหม่). -->
+        <div v-if="isCoverage" class="rounded-lg border border-slate-200 p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <FormField label="ทุนประกันเดิม">
+            <div class="w-full border border-slate-100 bg-slate-50 rounded-lg px-3 py-1.5 text-sm text-slate-600">{{ fmt(baseCoverage) }}</div>
+          </FormField>
+          <FormField label="ทุนประกันใหม่" required>
+            <input type="number" min="0" step="1" v-model.number="changeCoverage" data-testid="endorsement-new-coverage"
+              class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+          </FormField>
+        </div>
+
+        <!-- P1 — เปลี่ยนวันที่คุ้มครอง: edit the coverage window (เดิม → ใหม่). -->
+        <div v-if="isDate" class="rounded-lg border border-slate-200 p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <FormField label="วันเริ่มคุ้มครองเดิม">
+            <div class="w-full border border-slate-100 bg-slate-50 rounded-lg px-3 py-1.5 text-sm text-slate-600">{{ props.effectiveDate ?? '—' }}</div>
+          </FormField>
+          <FormField label="วันเริ่มคุ้มครองใหม่" required>
+            <DateInput v-model="changeNewStart" placeholder="วว/ดด/ปปปป"
+              input-class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+          </FormField>
+          <FormField label="วันสิ้นสุดเดิม">
+            <div class="w-full border border-slate-100 bg-slate-50 rounded-lg px-3 py-1.5 text-sm text-slate-600">{{ props.expiryDate ?? '—' }}</div>
+          </FormField>
+          <FormField label="วันสิ้นสุดใหม่" required>
+            <DateInput v-model="changeNewEnd" placeholder="วว/ดด/ปปปป"
+              input-class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+          </FormField>
+        </div>
+
+        <FormField v-if="!isPremium" :label="isCoverage || isDate ? 'หมายเหตุเพิ่มเติม' : t('endorsement.detail')" errorKey="detail" :errors="errors">
           <textarea v-model="detail" rows="3" :placeholder="t('endorsement.detailPlaceholder')" data-testid="endorsement-detail"
             class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
         </FormField>

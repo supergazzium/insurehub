@@ -1225,7 +1225,7 @@ async function submitEndorsement(payload: EndorsementSubmit): Promise<void> {
     additionalDutyStamp: payload.additionalDutyStamp,
     additionalVat: payload.additionalVat,
   }
-  const generalBody = { reason: payload.reason, effectiveDate: payload.effectiveDate, detail: payload.detail }
+  const generalBody = { reason: payload.reason, effectiveDate: payload.effectiveDate, detail: payload.detail, changes: payload.changes }
   try {
     if (editingEndorsementId.value) {
       if (isPremium) await updatePremiumEndorsement(draftId.value, editingEndorsementId.value, premiumBody)
