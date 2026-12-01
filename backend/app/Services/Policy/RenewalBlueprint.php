@@ -28,6 +28,12 @@ final class RenewalBlueprint
         'legacy_policy_status_id', 'recorded_by_username',
         'commission_snapshot', 'comm_carrier_to_hub_rate', 'comm_carrier_to_hub_amount',
         'comm_hub_to_agent_rate', 'comm_hub_to_agent_amount',
+        // A renewal is a fresh year — nothing is paid yet. Without these in
+        // CLEAR, a renewal made WITHOUT a prepared quote inherited the prior
+        // year's paid amount (the quote branch below nulls them, but the
+        // no-quote path did not), so the new year's payment panel wrongly
+        // showed last year's premium as "already recorded" (UAT B7).
+        'total_premium_paid', 'net_customer_paid',
     ];
 
     public const MUST_CONFIRM = [
