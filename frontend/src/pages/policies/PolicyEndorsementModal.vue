@@ -4,6 +4,7 @@ import FormField from '../../components/FormField.vue'
 import DateInput from '../../components/DateInput.vue'
 import { useI18n } from 'vue-i18n'
 import { ENDORSEMENT_TYPES } from '../../api/endorsements'
+import { decomposeByFormula, type TaxFormula } from '../../utils/premiumBreakdown'
 
 const { t } = useI18n()
 
@@ -83,10 +84,28 @@ const newCoverage = ref<number | null>(null)
 const additionalPremium = ref<number | null>(null)
 const additionalDutyStamp = ref<number | null>(null)
 const additionalVat = ref<number | null>(null)
+// C12 — tax split for the additional premium, so อากร/VAT aren't hand-keyed.
+// 0 = ไม่มีภาษี (whole amount is net). Operator can still override any field.
+const taxFormula = ref<TaxFormula>(1)
+const TAX_FORMULAS: { value: TaxFormula; label: string }[] = [
+  { value: 0, label: 'ไม่มีภาษี' },
+  { value: 1, label: 'สูตร 1' },
+  { value: 2, label: 'สูตร 2' },
+  { value: 3, label: 'สูตร 3' },
+  { value: 4, label: 'สูตร 4' },
+]
+// Track whether the operator has hand-edited a field, so auto-fill never
+// clobbers a manual value.
+const touchedAddPremium = ref(false)
+const touchedTax = ref(false)
 
 // Reset (or prefill, when editing) the form each time the modal opens.
 watch(() => props.open, (open) => {
   if (!open) return
+  // On every open, treat values as system-provided until the operator edits.
+  touchedAddPremium.value = false
+  touchedTax.value = false
+  taxFormula.value = 1
   if (props.initial) {
     type.value = props.initial.type
     reason.value = props.initial.reason
@@ -97,6 +116,9 @@ watch(() => props.open, (open) => {
     additionalPremium.value = props.initial.additionalPremium
     additionalDutyStamp.value = props.initial.additionalDutyStamp || null
     additionalVat.value = props.initial.additionalVat || null
+    // Editing: keep the stored figures — don't let the auto-fill overwrite them.
+    touchedAddPremium.value = true
+    touchedTax.value = true
   } else {
     type.value = 'endorsement.premium_change'
     reason.value = ''
@@ -134,7 +156,7 @@ const totalDays = computed<number | null>(() => {
 })
 /** ส่วนต่างเบี้ยรายปี = ใหม่ − เดิม (annual). */
 const annualDelta = computed<number>(() =>
-  Math.max(0, (Number(newAnnualPremium.value) || 0) - (Number(baseAnnualPremium.value) || 0)),
+  Math.round(Math.max(0, (Number(newAnnualPremium.value) || 0) - (Number(baseAnnualPremium.value) || 0)) * 100) / 100,
 )
 /** Suggested pro-rata additional premium (reference only). */
 const suggestedProrata = computed<number | null>(() => {
@@ -177,6 +199,25 @@ const additionalTotal = computed<number>(() =>
     + (Number(additionalDutyStamp.value) || 0)
     + (Number(additionalVat.value) || 0)) * 100) / 100,
 )
+
+// C12 auto-fill #1 — when เบี้ยใหม่ changes, default เบี้ยเพิ่มที่ต้องเก็บ to the
+// annual increase (ใหม่ − เดิม) unless the operator has typed their own value.
+// This removes the "why is เบี้ยเพิ่ม blank / do I compute it myself?" confusion.
+watch(() => newAnnualPremium.value, () => {
+  if (!isPremium.value || touchedAddPremium.value) return
+  additionalPremium.value = annualDelta.value > 0 ? annualDelta.value : null
+})
+// C12 auto-fill #2 — derive อากร/VAT from เบี้ยเพิ่ม via the chosen สูตร, so they
+// aren't hand-keyed. decomposeByFormula back-solves net/duty/vat from a gross;
+// here เบี้ยเพิ่ม is treated as the gross, and we surface its duty + vat.
+watch([() => additionalPremium.value, () => taxFormula.value], () => {
+  if (!isPremium.value || touchedTax.value) return
+  const gross = Number(additionalPremium.value) || 0
+  if (gross <= 0) { additionalDutyStamp.value = null; additionalVat.value = null; return }
+  const parts = decomposeByFormula(gross, taxFormula.value)
+  additionalDutyStamp.value = parts.duty || null
+  additionalVat.value = parts.vat || null
+})
 
 function typeKey(full: string): string {
   return full.replace('endorsement.', '')
@@ -279,18 +320,30 @@ function typeKey(full: string): string {
           </div>
 
           <div class="rounded-lg border border-slate-200 p-4 space-y-3">
-            <div class="text-sm font-medium text-slate-700">{{ t('endorsement.additionalSection') }}</div>
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <div class="text-sm font-medium text-slate-700">{{ t('endorsement.additionalSection') }}</div>
+              <!-- C12 — tax split auto-computes from เบี้ยเพิ่ม via the chosen
+                   สูตร so อากร/VAT aren't hand-keyed. Changing a field by hand
+                   stops the auto-fill for that field. -->
+              <div class="inline-flex rounded-lg border border-slate-200 overflow-hidden">
+                <button v-for="f in TAX_FORMULAS" :key="f.value" type="button"
+                  @click="taxFormula = f.value; touchedTax = false"
+                  :class="['px-2.5 py-1 text-xs', taxFormula === f.value && !touchedTax ? 'bg-brand-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50']">
+                  {{ f.label }}
+                </button>
+              </div>
+            </div>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
               <FormField :label="t('endorsement.additionalPremium')" required errorKey="additionalPremium" :errors="errors">
-                <input type="number" min="0" step="0.01" v-model.number="additionalPremium"
+                <input type="number" min="0" step="0.01" v-model.number="additionalPremium" @input="touchedAddPremium = true"
                   class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
               </FormField>
               <FormField :label="t('endorsement.additionalDuty')">
-                <input type="number" min="0" step="0.01" v-model.number="additionalDutyStamp"
+                <input type="number" min="0" step="0.01" v-model.number="additionalDutyStamp" @input="touchedTax = true"
                   class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
               </FormField>
               <FormField :label="t('endorsement.additionalVat')">
-                <input type="number" min="0" step="0.01" v-model.number="additionalVat"
+                <input type="number" min="0" step="0.01" v-model.number="additionalVat" @input="touchedTax = true"
                   class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
               </FormField>
             </div>
