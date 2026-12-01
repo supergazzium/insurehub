@@ -166,7 +166,7 @@ const stats = computed(() => ({
 const masterDataLinks: MasterDataLink[] = [
   {
     key: 'carriers',
-    title: 'Configure Carrier Profiles',
+    title: 'ตั้งค่าบริษัทประกัน',
     desc: 'จัดการบริษัทประกันภัยทั้งหมดในแค็ตตาล็อกกลาง',
     icon: 'pi pi-building',
     iconBg: 'bg-sky-50', iconColor: 'text-sky-600',
@@ -176,7 +176,7 @@ const masterDataLinks: MasterDataLink[] = [
   },
   {
     key: 'premium',
-    title: 'Update Premium Rate Matrices',
+    title: 'ปรับตารางเบี้ยประกัน',
     desc: 'ตารางเบี้ยประกันต่อผลิตภัณฑ์ ช่วงอายุ และระยะเวลา',
     icon: 'pi pi-table',
     iconBg: 'bg-violet-50', iconColor: 'text-violet-600',
@@ -188,7 +188,7 @@ const masterDataLinks: MasterDataLink[] = [
   // by the tier / matrix admin surface when PR-A2/A4 land.
   {
     key: 'audit',
-    title: 'View System Audit Logs',
+    title: 'ดูบันทึกการใช้งานระบบ',
     desc: 'บันทึกการดำเนินการทั้งหมดในระบบ พร้อมตัวกรองช่วงเวลา',
     icon: 'pi pi-history',
     iconBg: 'bg-slate-100', iconColor: 'text-slate-600',
@@ -281,7 +281,7 @@ function relativeDays(thaiDate: string): string {
     <!-- ─── Header ─────────────────────────────────────────────────────── -->
     <header class="flex flex-wrap items-start justify-between gap-4">
       <div>
-        <h1 class="text-2xl font-semibold text-slate-900">Agent Operation Support</h1>
+        <h1 class="text-2xl font-semibold text-slate-900">ศูนย์สนับสนุนงานตัวแทน</h1>
         <p class="text-slate-500 text-sm mt-1">แดชบอร์ดสำหรับทีมหลังบ้าน — อนุมัติตัวแทน จัดการข้อมูลกลาง และตรวจสอบระบบ</p>
       </div>
       <div class="flex items-center gap-2">
@@ -308,7 +308,7 @@ function relativeDays(thaiDate: string): string {
         </div>
         <div class="mt-4">
           <div class="text-3xl font-semibold text-slate-900">{{ stats.pendingRegistrations }}</div>
-          <div class="text-sm text-slate-500 mt-0.5">Pending Registrations</div>
+          <div class="text-sm text-slate-500 mt-0.5">รอลงทะเบียน</div>
           <div class="text-xs text-slate-400 mt-1">รอตรวจสอบประวัติและเอกสาร</div>
         </div>
       </div>
@@ -324,7 +324,7 @@ function relativeDays(thaiDate: string): string {
         </div>
         <div class="mt-4">
           <div class="text-3xl font-semibold text-slate-900">{{ stats.expiringLicenses }}</div>
-          <div class="text-sm text-slate-500 mt-0.5">Expiring Licenses</div>
+          <div class="text-sm text-slate-500 mt-0.5">ใบอนุญาตใกล้หมดอายุ</div>
           <div class="text-xs text-slate-400 mt-1">ใบอนุญาตใกล้หมดอายุ</div>
         </div>
       </div>
@@ -339,7 +339,7 @@ function relativeDays(thaiDate: string): string {
         </div>
         <div class="mt-4">
           <div class="text-3xl font-semibold text-slate-900">{{ stats.carrierUpdates }}</div>
-          <div class="text-sm text-slate-500 mt-0.5">Carrier Updates Due</div>
+          <div class="text-sm text-slate-500 mt-0.5">อัปเดตจากบริษัทประกัน</div>
           <div class="text-xs text-slate-400 mt-1">การเปลี่ยนแปลงเรท/ผลิตภัณฑ์</div>
         </div>
       </div>
@@ -355,7 +355,7 @@ function relativeDays(thaiDate: string): string {
         </div>
         <div class="mt-4">
           <div class="text-3xl font-semibold text-slate-900">{{ stats.systemAlerts }}</div>
-          <div class="text-sm text-slate-500 mt-0.5">System Alerts</div>
+          <div class="text-sm text-slate-500 mt-0.5">การแจ้งเตือนระบบ</div>
           <div class="text-xs text-slate-400 mt-1">sync ผิดพลาด/API หยุด</div>
         </div>
       </div>
@@ -385,7 +385,7 @@ function relativeDays(thaiDate: string): string {
       <section class="lg:col-span-3 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
         <header class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
           <div>
-            <h2 class="font-semibold text-slate-900">Agent Approval Queue</h2>
+            <h2 class="font-semibold text-slate-900">คิวอนุมัติตัวแทน</h2>
             <p class="text-xs text-slate-500 mt-0.5">ตัวแทนที่ลงทะเบียนใหม่ รอการอนุมัติ</p>
           </div>
           <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 text-xs font-medium">
@@ -434,7 +434,7 @@ function relativeDays(thaiDate: string): string {
                 </div>
 
                 <div class="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-x-3">
-                  <span>upline: <span class="text-slate-700 font-medium">{{ agent.uplineName }}</span></span>
+                  <span>สายงานบน: <span class="text-slate-700 font-medium">{{ agent.uplineName }}</span></span>
                   <span class="text-slate-300">·</span>
                   <span>{{ agent.region }}</span>
                   <span class="text-slate-300">·</span>
@@ -445,10 +445,10 @@ function relativeDays(thaiDate: string): string {
                 <div class="mt-2.5 flex flex-wrap items-center gap-1.5">
                   <span
                     v-for="(checked, idx) in [
-                      { label: 'ID', val: agent.hasIdCard },
-                      { label: 'License', val: agent.hasLicense },
-                      { label: 'Contract', val: agent.hasContract },
-                      { label: 'BG Check', val: agent.hasBgCheck },
+                      { label: 'บัตร ปชช.', val: agent.hasIdCard },
+                      { label: 'ใบอนุญาต', val: agent.hasLicense },
+                      { label: 'สัญญา', val: agent.hasContract },
+                      { label: 'ตรวจประวัติ', val: agent.hasBgCheck },
                     ]"
                     :key="idx"
                     :class="[
@@ -477,14 +477,14 @@ function relativeDays(thaiDate: string): string {
                   class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 text-white text-xs font-medium rounded-md hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed transition"
                 >
                   <i class="pi pi-check text-[10px]" />
-                  Approve
+                  อนุมัติ
                 </button>
                 <button
                   @click="openReview(agent)"
                   class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white text-xs font-medium rounded-md hover:bg-blue-700 transition"
                 >
                   <i class="pi pi-file-edit text-[10px]" />
-                  Review Documents
+                  ตรวจเอกสาร
                 </button>
               </div>
             </div>
@@ -497,7 +497,7 @@ function relativeDays(thaiDate: string): string {
         <!-- Master data console -->
         <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
           <header class="px-5 py-4 border-b border-slate-100">
-            <h2 class="font-semibold text-slate-900">Master Data Management</h2>
+            <h2 class="font-semibold text-slate-900">จัดการข้อมูลหลัก</h2>
             <p class="text-xs text-slate-500 mt-0.5">เครื่องมือจัดการข้อมูลกลางของระบบ</p>
           </header>
 
@@ -623,7 +623,7 @@ function relativeDays(thaiDate: string): string {
               <div>
                 <div class="font-semibold text-slate-900">{{ reviewTarget.firstName }} {{ reviewTarget.lastName }} <span class="text-slate-400 font-normal">({{ reviewTarget.nickname }})</span></div>
                 <div class="text-xs text-slate-500 font-mono mt-0.5">{{ reviewTarget.agentCode }} · ลงทะเบียน {{ relativeDays(reviewTarget.submittedAt) }}</div>
-                <div class="text-xs text-slate-600 mt-1">upline: {{ reviewTarget.uplineName }} · {{ reviewTarget.region }}</div>
+                <div class="text-xs text-slate-600 mt-1">สายงานบน: {{ reviewTarget.uplineName }} · {{ reviewTarget.region }}</div>
               </div>
             </div>
 

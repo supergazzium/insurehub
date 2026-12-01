@@ -376,9 +376,9 @@ export default {
     color: 'Color',
     notes: 'Notes',
     rank: 'Rank',
-    mgmtFee: 'Management Fee',
-    referralFee: 'Referral Fee',
-    hint: 'Click a cell to edit — changes save automatically on blur.',
+    mgmtFee: 'Management Fee (%)',
+    referralFee: 'Referral Fee (%)',
+    hint: 'Enter as a percent (e.g. 6.75) — saves automatically when you leave the cell.',
   },
 
   adminProductTypes: {

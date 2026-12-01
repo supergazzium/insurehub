@@ -81,6 +81,18 @@ async function saveRateCell(
   }
 }
 
+// B-5 — the fee cells are stored as fractions (0.0675) but every other
+// commission field in the app is entered as a PERCENT (6.75 = 6.75%). Edit as
+// a percent here too (store the fraction on change) so an admin can't key
+// "6.75" and accidentally get 675%.
+function pctOf(rate: TierRankRate, field: 'mgmtFeeRate' | 'referralFeeRate'): number | null {
+  const v = rate[field]
+  return v === null || v === undefined ? null : Math.round(v * 100 * 10000) / 10000
+}
+function setPct(rate: TierRankRate, field: 'mgmtFeeRate' | 'referralFeeRate', pct: number | null): void {
+  rate[field] = pct === null || Number.isNaN(pct) ? 0 : Math.round((pct / 100) * 1e6) / 1e6
+}
+
 // Sort tier.rankRates by rank_level DESC so Lv10 is on top (matches Excel).
 function sortedRates(tier: CommissionTier): TierRankRate[] {
   return [...(tier.rankRates ?? [])].sort((a, b) => b.rankLevel - a.rankLevel)
@@ -171,37 +183,41 @@ const hasTiers = computed(() => tiers.value.length > 0)
             <tr v-for="rate in sortedRates(tier)" :key="rate.id">
               <td class="px-4 py-2 font-medium text-slate-800">Lv{{ rate.rankLevel }}</td>
               <td class="px-4 py-2 text-right">
-                <div class="inline-flex items-center gap-1">
+                <!-- B-5 — edit as a percent (store the fraction) so it matches
+                     the rest of the app's % convention. -->
+                <div class="relative inline-block w-24">
                   <input
-                    v-model.number="rate.mgmtFeeRate"
+                    :value="pctOf(rate, 'mgmtFeeRate')"
+                    @input="setPct(rate, 'mgmtFeeRate', ($event.target as HTMLInputElement).valueAsNumber)"
                     type="number"
-                    step="0.0001"
+                    step="0.01"
                     min="0"
-                    max="1"
+                    max="100"
                     :class="[
-                      'w-24 border border-slate-200 rounded px-2 py-1 text-right text-sm font-mono focus:outline-none focus:border-brand-400',
+                      'w-full border border-slate-200 rounded pl-2 pr-6 py-1 text-right text-sm font-mono focus:outline-none focus:border-brand-400',
                       savingCellKey === `${tier.id}:${rate.id}:mgmtFeeRate` ? 'opacity-60' : '',
                     ]"
                     @change="saveRateCell(tier, rate, 'mgmtFeeRate')"
                   />
-                  <span class="text-xs text-slate-400">({{ (rate.mgmtFeeRate * 100).toFixed(2) }}%)</span>
+                  <span class="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-slate-400 pointer-events-none">%</span>
                 </div>
               </td>
               <td class="px-4 py-2 text-right">
-                <div class="inline-flex items-center gap-1">
+                <div class="relative inline-block w-24">
                   <input
-                    v-model.number="rate.referralFeeRate"
+                    :value="pctOf(rate, 'referralFeeRate')"
+                    @input="setPct(rate, 'referralFeeRate', ($event.target as HTMLInputElement).valueAsNumber)"
                     type="number"
-                    step="0.0001"
+                    step="0.01"
                     min="0"
-                    max="1"
+                    max="100"
                     :class="[
-                      'w-24 border border-slate-200 rounded px-2 py-1 text-right text-sm font-mono focus:outline-none focus:border-brand-400',
+                      'w-full border border-slate-200 rounded pl-2 pr-6 py-1 text-right text-sm font-mono focus:outline-none focus:border-brand-400',
                       savingCellKey === `${tier.id}:${rate.id}:referralFeeRate` ? 'opacity-60' : '',
                     ]"
                     @change="saveRateCell(tier, rate, 'referralFeeRate')"
                   />
-                  <span class="text-xs text-slate-400">({{ (rate.referralFeeRate * 100).toFixed(2) }}%)</span>
+                  <span class="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-slate-400 pointer-events-none">%</span>
                 </div>
               </td>
             </tr>
