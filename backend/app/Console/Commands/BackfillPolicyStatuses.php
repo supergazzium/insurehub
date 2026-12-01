@@ -53,7 +53,7 @@ class BackfillPolicyStatuses extends Command
         1 => 'cancelled-stays',
         2 => 'submitted-no-policy',
         3 => 'submitted-with-policy-no-becomes-issued',
-        4 => 'active-no-policy-downgrade-to-submitted',
+        4 => 'active-no-policy-becomes-approved',
         5 => 'active-future-effective-becomes-issued',
         6 => 'active-in-window-stays-active',
         7 => 'active-past-expiry-becomes-expired',
@@ -241,12 +241,16 @@ class BackfillPolicyStatuses extends Command
         // by policy_no presence + date windows.
         if ($from === 'active' || $from === 'application') {
             if (! $hasPolicyNo) {
-                // Rule 4 — active without policy_no is a data-quality error.
+                // Rule 4 — approved (legacy อนุมัติแล้ว → active) but no policy_no
+                // yet: this is "approved, awaiting policy number", which the new
+                // model has a dedicated status for (อนุมัติ รอเลขกรมธรรม์). It
+                // belongs in the ยังไม่บันทึกเลขกรมธรรม์ งานค้าง queue, not lumped
+                // in with รอพิจารณา (submitted). (UAT C17 / A1.)
                 return [
                     'from' => $from,
-                    'to' => 'submitted',
+                    'to' => 'approved',
                     'rule' => self::RULES[4],
-                    'import_note' => 'Row had status=active without policy_no; downgraded to submitted.',
+                    'import_note' => 'Row was อนุมัติแล้ว (approved) without policy_no; set to approved (awaiting policy number).',
                 ];
             }
 
