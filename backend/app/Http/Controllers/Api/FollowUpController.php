@@ -400,7 +400,10 @@ class FollowUpController extends Controller
 
         return match ($category) {
             'approval' => $q->where('p.status', 'submitted'),
-            'no_policy_no' => $q->whereIn('p.status', ['active', 'issued'])
+            // อนุมัติ/มีผลแล้วแต่ยังไม่มีเลขกรมธรรม์ — includes 'approved'
+            // (อนุมัติ รอเลขกรมธรรม์), the dedicated status for an approved policy
+            // still awaiting its number (UAT C17).
+            'no_policy_no' => $q->whereIn('p.status', ['approved', 'active', 'issued'])
                 ->where(fn ($w) => $w->whereNull('p.policy_no')->orWhere('p.policy_no', '')),
             'not_delivered' => $stage === 'in_transit'
                 ? $q->whereIn('p.status', ['issued', 'active'])->whereRaw('COALESCE(p.shipped_date, p.mailing_date) IS NOT NULL')->whereNull('p.delivered_date')
