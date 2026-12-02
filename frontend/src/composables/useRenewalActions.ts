@@ -165,6 +165,10 @@ export function useRenewalActions(policy: Ref<ExpiringPolicy | null>, detail?: R
   // ── Renewal notice email ─────────────────────────────────────────────────
   async function submitNotice(): Promise<boolean> {
     const r = policy.value; if (!r) return false
+    // Tier-2 #6 — this sends a real renewal-notice email to the customer (or the
+    // agent if the customer has no email). Confirm first so a stray click on the
+    // ส่งแจ้งเตือน button can't fire an email with no preview or undo.
+    if (!window.confirm('ส่งอีเมลแจ้งเตือนต่ออายุถึงลูกค้าตอนนี้? (หากลูกค้าไม่มีอีเมล จะส่งถึงตัวแทนแทน)')) return false
     saving.value = true
     try {
       const res = await sendRenewalNotice(r.policyId)
