@@ -405,7 +405,7 @@ class FollowUpController extends Controller
 
         return match ($category) {
             'approval' => $q->where('p.status', 'submitted'),
-            'no_policy_no' => $q->whereIn('p.status', ['active', 'issued'])
+            'no_policy_no' => $q->whereIn('p.status', ['approved', 'active', 'issued'])
                 ->where(fn ($w) => $w->whereNull('p.policy_no')->orWhere('p.policy_no', '')),
             'not_delivered' => $stage === 'in_transit'
                 ? $q->whereIn('p.status', ['issued', 'active'])->whereRaw('COALESCE(p.shipped_date, p.mailing_date) IS NOT NULL')->whereNull('p.delivered_date')
@@ -457,6 +457,7 @@ class FollowUpController extends Controller
         $hits = [];
         $status = (string) $r->status;
         $inForce = in_array($status, ['active', 'issued'], true);
+        $awaitingNumber = in_array($status, ['approved', 'active', 'issued'], true);
         $noPolicyNo = ($r->policy_no === null || $r->policy_no === '');
         $noComm = ($r->comm_carrier_to_hub_amount === null || (float) $r->comm_carrier_to_hub_amount == 0.0
             || $r->comm_hub_to_agent_amount === null || (float) $r->comm_hub_to_agent_amount == 0.0);
@@ -466,7 +467,7 @@ class FollowUpController extends Controller
         if ($status === 'submitted') {
             $hits['approval'] = true;
         }
-        if ($inForce && $noPolicyNo) {
+        if ($awaitingNumber && $noPolicyNo) {
             $hits['no_policy_no'] = true;
         }
         if ($inForce && $r->shipped_date === null && $r->mailing_date === null) {
