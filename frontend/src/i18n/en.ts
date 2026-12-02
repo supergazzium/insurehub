@@ -844,6 +844,7 @@ export default {
     modalSubtitle: 'Update the policy premium and record the additional premium to collect for the remaining period',
     generalSubtitle: 'Record a change issued by the carrier as an endorsement — the policy premium is not changed',
     typeLabel: 'Endorsement type',
+    auditOnlyNote: 'This endorsement type records a note only — it does not change the policy (only "Premium change" adjusts real values).',
     types: {
       premium_change: 'Additional premium',
       coverage_change: 'Coverage change',

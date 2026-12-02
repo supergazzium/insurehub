@@ -218,6 +218,12 @@ function typeKey(full: string): string {
               {{ t(`endorsement.types.${typeKey(tp)}`) }}
             </button>
           </div>
+          <!-- F-ENDO-2 — only premium_change actually mutates the policy; the
+               other types are audit-log only. Say so plainly so an operator
+               doesn't think selecting "เปลี่ยนความคุ้มครอง" changes the coverage. -->
+          <p v-if="!isPremium" class="mt-2 text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
+            <i class="pi pi-info-circle mr-1" />{{ t('endorsement.auditOnlyNote') }}
+          </p>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">

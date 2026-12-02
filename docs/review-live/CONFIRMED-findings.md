@@ -1,0 +1,83 @@
+# Live Review — Confirmed Findings (Opus-brain directed)
+_Orchestrator-verified against code + (where noted) live. Rolling list._
+
+## 🔴 F-ENDO-1 — Endorsement additional premium is LOST on installment (ผ่อน) policies
+**Severity: HIGH (money uncollectable).** Confirmed via code (live confirmation pending).
+- `PremiumDue::due()` (backend/app/Services/Policy/PremiumDue.php:36-41): for an installment policy
+  (`$installments->isNotEmpty()`), due = Σ `amount_due` and **`$endorsementTotal` is ignored**.
+  The non-installment branch (line 50) correctly folds `endorsementTotal` into gross.
+- `InstallmentSchedule` (line 56) builds `amount_due` only from main/net/annual/compulsory premium —
+  it never reads endorsement `additionalTotal`.
+- **Effect:** a premium-change endorsement on a ผ่อน policy increases NEITHER the งวด schedule NOR the
+  outstanding. The additional premium is silently uncollectable. On a non-installment policy the same
+  endorsement correctly raises `due`.
+- **Fix direction:** either (a) fold `endorsementTotal` into the installment due (add it as an extra due,
+  e.g. onto the next unpaid งวด or as a schedule top-up), or (b) block premium-change endorsements on
+  installment policies with a clear message. (a) is correct.
+
+## Candidate findings queued for live confirmation (from Opus brains)
+- F-ENDO-2 (P8): non-premium endorsement types (coverage_change, cancel_reissue, other) are AUDIT-ONLY —
+  the type names imply actions (change coverage, cancel+reissue) the system never performs. Clarity/trust bug.
+- F-ENDO-3 (P9 API): endorsement API lacks the UI's `new>base` guard — may accept Δ=0 premium change with
+  a positive additionalPremium (charge for a no-op). API-only.
+- F-PAY-1 (P7): installment payment reallocates oldest-first — paying งวด 2 can settle งวด 1; what the
+  employee paid ≠ what shows paid.
+- F-PAY-2 (P12): duplicate guard only spans 10 min + no idempotency key — doubles >10 min apart create two
+  payments silently.
+- F-CREATE-1 (P4): discount can drive ยอดสุทธิที่ต้องชำระ negative (recomputeNetCustomerPaid has no max(0,…)).
+- F-CREATE-2 (P19): navigating away mid-entry triggers location.reload() with no unsaved-changes guard → data loss.
+
+## 🔴 F-EDIT-1 — Editing เบี้ยสุทธิ on an existing policy saves the OLD main/annual premium (LIVE-CONFIRMED)
+**Severity: HIGH (wrong premium + commission persisted on edit).**
+**Live proof (policy 11638, save intercepted — NOT persisted):** hydrated net=2,005 gross=2,014. Edited net→5,000.
+On screen: total correctly recomputed to 5,371.4, but เบี้ยรวม(gross) stayed 2,014. The autosave PATCH body was:
+`{ netPremium:5000, totalPremiumPaid:5371.4, mainPremium:2014, annualPremium:2014 }`
+→ **main_premium and annual_premium persisted as the STALE old value (2014), not the edited premium.**
+
+**Root cause:** payload line 1730 `mainPremium: form.grossPremiumInput || form.mainPremium`. On edit, `grossPremiumInput`
+is hydrated to the old gross and the Tier-1 #1 mirror only fills it when it's 0/untouched — so on an edit it stays
+stale. `annualPremium` = `mainPlusRiderTotal` = grossPremiumInput + riders → also stale. The Tier-1 #2 fix cleared
+`touched.mainPremium` (fixing `form.mainPremium`) but the SAVE prefers `grossPremiumInput`, which #2 doesn't re-sync.
+
+**Impact:** on the EDIT screen, raising/lowering the net premium persists the OLD main_premium + annual_premium.
+annual_premium drives commission and in-force-premium reporting → wrong commission + wrong premium on any edited policy.
+
+**Fix direction:** on an operator net-edit in edit mode, also re-sync `grossPremiumInput` (mirror the computed gross)
+so the payload's mainPremium/annualPremium follow the edited net — OR change the payload to prefer the freshly-derived
+`mainPremium` over the stale `grossPremiumInput`. Must preserve the deliberate-gross-entry path (don't clobber a
+grossPremiumInput the operator typed directly).
+
+---
+## FIXES APPLIED (2026-12-02)
+- **F-EDIT-1 FIXED** (frontend PolicyApplicationWizard.vue): added syncingGross flag + onGrossInput handler;
+  the net→gross mirror now re-syncs grossPremiumInput on EDIT too (dropped the `>0` guard), guarding
+  programmatic writes so only a real keystroke marks gross "touched". LIVE-VERIFIED on policy 11638: net
+  2005→5000 now sends mainPremium/annualPremium 5371.4 (was stale 2014). Build green, no data persisted.
+- **F-ENDO-1 FIXED** (backend PremiumDue.php): installment branch of due() now adds $endorsementTotal on top
+  of Σ amount_due, so a premium-change endorsement raises outstanding on ผ่อน policies too. Added 2 unit
+  tests (test_installment_due_folds_in_endorsement_total + _without_endorsement); all 6 PremiumDue tests pass.
+  Deployed to container + restarted.
+  NOTE: the SQL due path (FollowUpController overdueSub / CollectionsController installment branch) has the
+  SAME gap for installment policies in the list/collections views — flagged as F-ENDO-1b follow-up (the
+  per-policy authority PremiumDue::due() is now correct; the bulk SQL still sums amount_due only).
+
+## 🟡 F-CREATE-1 (P4) — Discount can drive ยอดสุทธิที่ต้องชำระ negative (LIVE-CONFIRMED)
+**Severity: MEDIUM.** net=1,000 + discount=99,999 → ยอดสุทธิที่ต้องชำระ = **−98,934.76**. No clamp/warning.
+recomputeNetCustomerPaid() = total − discount − wht with no Math.max(0,…). A mistyped discount records a
+negative net_customer_paid (customer "owes" negative). Fix: clamp ≥0 or warn when discount > total.
+
+## 🟡 F-ENDO-2 (P8) — 4 of 5 endorsement types are audit-only; names imply actions never performed (CONFIRMED code)
+**Severity: MEDIUM (trust/correctness).** The modal (frontend/src/api/endorsements.ts) offers 5 types:
+premium_change, coverage_change, date_change, cancel_reissue, other. Per EndorsementController.php:22 the
+legacy store() is "pure audit record; DOES NOT mutate the policy row" — only premium_change actually changes
+the policy. So selecting "coverage_change" does NOT change coverage; "cancel_reissue" does NOT cancel. An
+employee thinks they performed the action; nothing changed. Fix: either implement the mutations, or relabel
+these as "บันทึกหมายเหตุ (ไม่เปลี่ยนกรมธรรม์)" and make clear they are log-only.
+
+- **F-CREATE-1 FIXED** (frontend): recomputeNetCustomerPaid clamps ยอดสุทธิ ≥0 via Math.max(0,…); added
+  discountExceedsTotal warning in the discount field. LIVE-VERIFIED: discount 99999 on net 1000 → ยอดสุทธิ 0 + warning.
+- **F-ENDO-2 FIXED** (frontend): added an amber audit-only notice when a non-premium endorsement type is
+  selected (auditOnlyNote i18n th+en) so operators know coverage_change/cancel_reissue/date_change/other are log-only.
+- **F-ENDO-1b FIXED** (backend FollowUpController): installment branch of the follow-up outstanding now folds in
+  ENDORSEMENT_TOTAL_SQL so collections/follow-up matches PremiumDue::due(). CollectionsController already used
+  PremiumDue::due() so it was fixed by F-ENDO-1 automatically. SQL smoke-tested valid against MySQL.

@@ -36,7 +36,17 @@ final class PremiumDue
     public static function due(float $main, float $compulsory, float $totalPremiumPaid, Collection $installments, float $endorsementTotal): float
     {
         if ($installments->isNotEmpty()) {
-            return round($installments->sum(fn (PolicyInstallment $i) => (float) $i->amount_due), 2);
+            // F-ENDO-1 — the งวด schedule covers the ORIGINAL premium only; it is
+            // never rebuilt to include mid-term premium-change endorsements. So a
+            // premium-change endorsement on an installment (ผ่อน) policy used to
+            // raise NOTHING — not the schedule, not `due` — leaving the extra
+            // premium silently uncollectable (the non-installment branch below
+            // always folded `endorsementTotal` in). Add it on top of the งวด sum
+            // so the endorsement increases outstanding on ผ่อน policies too.
+            return round(
+                $installments->sum(fn (PolicyInstallment $i) => (float) $i->amount_due) + $endorsementTotal,
+                2,
+            );
         }
 
         $base = $main + $compulsory;

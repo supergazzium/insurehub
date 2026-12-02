@@ -418,6 +418,14 @@ const hydrating = ref(false)
 // the (async) watcher re-derive total from net would re-add tax on top of net
 // and inflate เบี้ยรวม above the gross (the "wrong on first click" bug).
 const applyingFormula = ref(false)
+// F-EDIT-1 — set while a programmatic writer (hydration, net→gross mirror,
+// formula) updates grossPremiumInput, so the MoneyInput's @update handler does
+// NOT mis-mark it as operator-touched. Only a genuine keystroke marks it touched.
+const syncingGross = ref(false)
+function onGrossInput(): void {
+  if (syncingGross.value) return
+  touched.grossPremiumInput = true
+}
 const productDetailLoading = ref(false)
 
 /** C-20: commission frozen onto an existing policy (edit mode). Null in
@@ -998,6 +1006,12 @@ const saveBlockedReason = computed<string>(() => {
   return ''
 })
 
+// F-CREATE-1 — the discount exceeds the total payable, so ยอดสุทธิ was clamped to
+// 0. Surface a warning so the operator notices the likely typo.
+const discountExceedsTotal = computed<boolean>(() =>
+  (Number(form.discountAmount) || 0) > (Number(form.totalPremiumPaid) || 0) + (Number(form.whtAmt) || 0),
+)
+
 // ── Premium recalc watchers (KEEP verbatim per B3 §9) ────────────────────
 // The Access-parity math: duty = 0.4% net, vat = 7% (net + duty), total =
 // net + duty + vat. Rounded to 2dp. Operator overrides win via touched flags.
@@ -1041,10 +1055,19 @@ watch(() => form.netPremium, (net) => {
   // 0 as the gross. Mirror the computed gross (net + duty + vat, = รวมเบี้ยที่ต้อง
   // ชำระ) into grossPremiumInput ONLY while it is still untouched/empty, so a
   // deliberate เบี้ยรวม entry or a สูตร result is never overwritten.
-  if (!hydrating.value && !touched.grossPremiumInput && !(Number(form.grossPremiumInput) > 0)) {
+  // F-EDIT-1 — the SAVE payload persists grossPremiumInput as main_premium (and
+  // annual_premium derives from it), so a net edit that didn't re-sync gross used
+  // to save the STALE old premium on the edit screen. Re-sync on every operator
+  // net-edit — CREATE (was 0) and EDIT (hydrated >0) alike — UNLESS the operator
+  // typed a gross directly this session (touched.grossPremiumInput, set only by a
+  // real keystroke via onGrossInput). syncingGross stops this programmatic write
+  // from being mis-counted as that operator keystroke.
+  if (!hydrating.value && !touched.grossPremiumInput) {
+    syncingGross.value = true
     form.grossPremiumInput = Math.round(
       ((net ?? 0) + (Number(form.dutyStamp) || 0) + (Number(form.vat) || 0)) * 100,
     ) / 100
+    void nextTick(() => { syncingGross.value = false })
   }
 })
 
@@ -1091,9 +1114,13 @@ function recomputeNetCustomerPaid(): void {
   // recompute. Skip during hydration so the saved value loads intact.
   if (!hydrating.value) touched.netCustomerPaid = false
   if (touched.netCustomerPaid) return
-  form.netCustomerPaid = Math.round(
+  // F-CREATE-1 — ยอดสุทธิที่ต้องชำระ (what the customer owes) can never be
+  // negative; a discount larger than the premium is a data-entry error. Clamp at
+  // 0 so a mistyped discount can't persist a negative net_customer_paid. The
+  // template surfaces a warning (discountExceedsTotal) so the operator notices.
+  form.netCustomerPaid = Math.max(0, Math.round(
     ((Number(form.totalPremiumPaid) || 0) - (Number(form.discountAmount) || 0) - (Number(form.whtAmt) || 0)) * 100,
-  ) / 100
+  ) / 100)
 }
 watch(() => [form.totalPremiumPaid, form.discountAmount, form.whtAmt], recomputeNetCustomerPaid)
 
@@ -2030,7 +2057,12 @@ async function hydrateFromDraft(id: string, renewMode = false, preset?: Record<s
     form.netPremium = Number(premium.net ?? p.netPremium ?? 0)
     form.mainPremium = Number(premium.main ?? p.mainPremium ?? 0)
     // Restore เบี้ยรวม (grossPremiumInput) from the persisted main premium.
+    // F-EDIT-1 — guard with syncingGross so this programmatic restore is NOT
+    // mis-marked as an operator keystroke (which would freeze gross against later
+    // net edits and re-introduce the stale-premium-on-edit bug).
+    syncingGross.value = true
     form.grossPremiumInput = form.mainPremium
+    void nextTick(() => { syncingGross.value = false })
     form.dutyStamp = Number(premium.dutyStamp ?? p.dutyStamp ?? 0)
     form.vat = Number(premium.vat ?? p.vat ?? 0)
     form.compulsoryPremium = Number(premium.compulsory ?? p.compulsoryPremium ?? 0)
@@ -2691,7 +2723,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mt-4">
         <FormField :label="t('policyCreate.totalPremium')" :class="needsConfirm('grossPremiumInput') ? confirmRing : ''">
           <MoneyInput v-model="form.grossPremiumInput"
-            @update:modelValue="touched.grossPremiumInput = true"
+            @update:modelValue="onGrossInput"
             :input-class="'w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400'" />
           <p class="text-[10px] text-slate-500 mt-1">
             <i class="pi pi-info-circle mr-1" />{{ t('policyCreate.totalPremiumHint') }}
@@ -2916,6 +2948,11 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
         <FormField :label="t('policyCreate.discountAmount')" :class="needsConfirm('discountAmount') ? confirmRing : ''">
           <MoneyInput v-model="form.discountAmount"
             :input-class="'w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400'" />
+          <!-- F-CREATE-1 — warn when the discount is larger than the amount
+               payable (ยอดสุทธิ clamped to 0 to avoid a negative). -->
+          <p v-if="discountExceedsTotal" class="text-[10px] text-amber-600 mt-1">
+            <i class="pi pi-exclamation-triangle mr-1" />ส่วนลดมากกว่ายอดที่ต้องชำระ — ยอดสุทธิถูกปรับเป็น 0
+          </p>
         </FormField>
         <FormField :label="t('policyCreate.whtAmt')">
           <label class="flex items-center gap-1.5 text-xs text-slate-600 mb-1 cursor-pointer select-none">

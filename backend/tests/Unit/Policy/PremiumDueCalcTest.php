@@ -20,6 +20,19 @@ class PremiumDueCalcTest extends TestCase
         return new Collection();
     }
 
+    /**
+     * Build a PolicyInstallment carrying just `amount_due`, WITHOUT booting
+     * Eloquent against a DB (a pure unit test has no connection). `due()` only
+     * reads `$i->amount_due`, so a no-DB model with that attribute suffices.
+     */
+    private function installment(float $amountDue): \App\Models\PolicyInstallment
+    {
+        $m = new \App\Models\PolicyInstallment();
+        $m->setRawAttributes(['amount_due' => $amountDue], true);
+
+        return $m;
+    }
+
     public function test_due_is_base_when_no_total_and_no_endorsement(): void
     {
         // main 1000 + compulsory 0, no gross, no endorsement → base.
@@ -48,5 +61,27 @@ class PremiumDueCalcTest extends TestCase
 
     // The installments-override branch (due = Σ amount_due) is exercised by the
     // DB-backed InstallmentScheduleTest; it needs real PolicyInstallment models
-    // (the closure type-hints that class), so it isn't covered in this pure unit.
+    // (the closure type-hints that class).
+
+    /** F-ENDO-1 — a premium-change endorsement must raise the installment due too. */
+    public function test_installment_due_folds_in_endorsement_total(): void
+    {
+        $installments = new Collection([
+            $this->installment(1000),
+            $this->installment(1000),
+            $this->installment(1000),
+        ]);
+        // Σ amount_due = 3000; endorsement adds 500 → 3500 (was 3000 before the fix).
+        $this->assertSame(3500.0, PremiumDue::due(9000, 0, 0, $installments, 500));
+    }
+
+    /** No endorsement → installment due is just Σ amount_due (unchanged). */
+    public function test_installment_due_without_endorsement_is_schedule_sum(): void
+    {
+        $installments = new Collection([
+            $this->installment(1200.50),
+            $this->installment(1200.50),
+        ]);
+        $this->assertSame(2401.0, PremiumDue::due(9000, 0, 0, $installments, 0));
+    }
 }
