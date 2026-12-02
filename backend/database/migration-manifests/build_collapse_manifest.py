@@ -229,6 +229,10 @@ print(f"product-fixes -> {PFX} ({len(PRODUCT_FIXES)} rows)")
 GROUP_COLLAPSE_POLICY_NOS = {
     # Genuine GROUP policies — one Policy_Number, many DISTINCT insured members,
     # keeper annual = SUM(member payments). Verified against source.
+    # R-2: the source writes the SAME group master both with and without a space
+    # ('GM 64' AND 'GM64'), so the match below is space-insensitive — otherwise the
+    # no-space variant (group 483, GM64) slipped through as a plain 'collapse' and
+    # produced the false ชำระเกิน this guard exists to prevent.
     'GM 62', 'GM 63', 'GM 64', 'GM 65',
     # 23272215 — one insured's quarterly installments of a single annual contract
     # (same 205 main premium, 3-month coverage windows); sum is the year's premium.
@@ -241,8 +245,11 @@ GROUP_COLLAPSE_POLICY_NOS = {
     # (20967270 keeper annual became Σ=382,181.60 vs the true per-year 85,267.00).
 }
 _regrouped = 0
+# R-2 — match space-insensitively so 'GM64' matches the 'GM 64' entry (the source
+# uses both spellings for the same group master).
+_group_norm = {pn.replace(' ', '').upper() for pn in GROUP_COLLAPSE_POLICY_NOS}
 for m in manifest:
-    if m[7] == 'collapse' and m[2] in GROUP_COLLAPSE_POLICY_NOS:
+    if m[7] == 'collapse' and str(m[2]).replace(' ', '').upper() in _group_norm:
         m[7] = 'collapse-group'
         _regrouped += 1
 print(f"reclassified {_regrouped} group policies collapse -> collapse-group")
