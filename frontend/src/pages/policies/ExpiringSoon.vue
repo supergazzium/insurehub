@@ -32,16 +32,11 @@ const loading = ref(false)
 const error = ref<string | null>(null)
 
 // #48 — rows after the client-side renewal-stage filters (stage dropdown +
-// hide-renewed toggle). renewalStage is derived server-side per row, so the
-// filtering happens here. Both the table and the board read displayRows.
-const displayRows = computed<ExpiringPolicy[]>(() =>
-  rows.value.filter((r) => {
-    const stage = (r.renewalStage ?? 'not_started') as RenewalStage
-    if (filters.renewalStage && stage !== filters.renewalStage) return false
-    if (filters.hideRenewed && stage === 'renewed') return false
-    return true
-  }),
-)
+// A3 — renewalStage + hideRenewed are now applied SERVER-SIDE (sent in
+// queryParams), so the summary count, pagination and this view all agree.
+// displayRows is a straight pass-through; no client-side re-filtering (which
+// used to shrink only the loaded page while the headline count stayed full).
+const displayRows = computed<ExpiringPolicy[]>(() => rows.value)
 
 // ── View mode: table (default) or kanban board grouped by renewal stage ──
 const viewMode = ref<'table' | 'board'>('table')
@@ -106,6 +101,11 @@ const sortDir = ref<'asc' | 'desc'>('asc')
 // persisted to localStorage so the next session picks up where they left
 // off. Bumped version resets the schema on breaking changes.
 const STORAGE_KEY = 'renewal-pipeline:v2'
+
+// A2 — recently-lapsed but still-renewable policies (status 'expired', within the
+// backend's 30-day grace) must surface in the renewal queue. The window starts
+// this many days in the PAST so a policy that lapsed days ago still shows.
+const RENEWAL_GRACE_DAYS = 30
 interface PersistedState {
   filters: typeof filters
   preset: Preset
@@ -131,13 +131,13 @@ function restoreState(): boolean {
     if (!raw) return false
     const s = JSON.parse(raw) as Partial<PersistedState>
     if (s.filters) Object.assign(filters, s.filters)
-    // The renewal queue is forward-looking: never restore a window that starts in
-    // the past (a stale persisted preset could show already-expired policies).
-    // Pull fromDate forward to today when the persisted value is older.
-    const todayIso = localIso(new Date())
-    if (filters.fromDate && filters.fromDate < todayIso) {
-      filters.fromDate = todayIso
-      if (filters.toDate && filters.toDate < todayIso) filters.toDate = todayIso
+    // A2 — the renewal queue looks forward but keeps a 30-day lookback grace for
+    // recently-lapsed renewable policies (R-T2-3). Clamp a stale persisted window
+    // to today − grace (not today), so the grace tail isn't discarded on restore.
+    const graceIso = localIso(new Date(Date.now() - RENEWAL_GRACE_DAYS * 86_400_000))
+    if (filters.fromDate && filters.fromDate < graceIso) {
+      filters.fromDate = graceIso
+      if (filters.toDate && filters.toDate < graceIso) filters.toDate = graceIso
     }
     if (s.preset !== undefined) preset.value = s.preset
     if (s.sortBy) sortBy.value = s.sortBy
@@ -157,11 +157,15 @@ function localIso(d: Date): string {
   return `${y}-${m}-${day}`
 }
 
+// A2 — the rolling "N วัน" presets previously pinned from=today, so the grace
+// tail was never requested (R-T2-3 was dead on arrival). Start RENEWAL_GRACE_DAYS
+// in the past (declared above) so a recently-lapsed policy still shows.
 function applyPreset(days: 30 | 60 | 90 | 180): void {
   preset.value = days
   const today = new Date()
+  const from = new Date(today.getTime() - RENEWAL_GRACE_DAYS * 86_400_000)
   const to = new Date(today.getTime() + days * 86_400_000)
-  filters.fromDate = localIso(today)
+  filters.fromDate = localIso(from)
   filters.toDate = localIso(to)
 }
 
@@ -411,6 +415,10 @@ function queryParams(): ExpiringSoonQuery {
     productSubCategory: filters.productSubCategory || undefined,
     followupDue: filters.followupDue || undefined,
     insureType: filters.insureType || undefined,
+    // A3/A7 — stage + hide-renewed now filter server-side so the summary count,
+    // pagination AND the exports all match the on-screen view.
+    renewalStage: filters.renewalStage || undefined,
+    hideRenewed: filters.hideRenewed || undefined,
   }
 }
 
@@ -474,6 +482,8 @@ watch(
     filters.q, filters.fromDate, filters.toDate,
     filters.carrierId, filters.productId, filters.writingAgentId, filters.productCategory, filters.productSubCategory,
     filters.followupDue, filters.insureType,
+    // A3 — stage + hide-renewed now drive a server reload (were client-only).
+    filters.renewalStage, filters.hideRenewed,
     perPage.value,
   ],
   scheduleReload,
@@ -485,6 +495,7 @@ watch(
     filters.q, filters.fromDate, filters.toDate,
     filters.carrierId, filters.productId, filters.writingAgentId, filters.productCategory, filters.productSubCategory,
     filters.followupDue, filters.insureType,
+    filters.renewalStage, filters.hideRenewed,
     preset.value, sortBy.value, sortDir.value, perPage.value,
   ],
   saveState,
@@ -770,15 +781,19 @@ const windowLabel = computed(() => meta.value ? `${fmtDate(meta.value.from)} →
       </div>
     </header>
 
-    <!-- Workflow legend — the renewal steps in order, so a new worker sees the
-         whole flow at a glance and knows what each status means. -->
+    <!-- A5 — the renewal-stage strip is now a real FILTER, not a static legend:
+         click a stage to filter to it (click again to clear). The selected pill
+         is ringed. -->
     <div class="flex items-center gap-1 flex-wrap text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-      <span class="text-slate-400 mr-1">ขั้นตอน:</span>
+      <span class="text-slate-400 mr-1">กรองตามขั้นตอน:</span>
       <template v-for="(stage, i) in RENEWAL_PIPELINE" :key="stage">
-        <span :class="['inline-flex items-center gap-1 px-1.5 py-0.5 rounded', renewalStageMeta(stage).badgeClass]">
+        <button type="button"
+          @click="filters.renewalStage = filters.renewalStage === stage ? '' : stage"
+          :class="['inline-flex items-center gap-1 px-1.5 py-0.5 rounded cursor-pointer transition', renewalStageMeta(stage).badgeClass,
+            filters.renewalStage === stage ? 'ring-2 ring-brand-400 ring-offset-1' : 'hover:opacity-80']">
           <i :class="['pi', renewalStageMeta(stage).icon, 'text-[9px]']" />
           {{ renewalStageMeta(stage).label }}
-        </span>
+        </button>
         <i v-if="i < RENEWAL_PIPELINE.length - 1" class="pi pi-angle-right text-[9px] text-slate-300" />
       </template>
     </div>

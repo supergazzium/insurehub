@@ -287,6 +287,8 @@ export interface ExpiringSoonQuery {
   productSubCategory?: string
   followupDue?: boolean
   insureType?: string
+  renewalStage?: RenewalStage
+  hideRenewed?: boolean
   page?: number
   perPage?: number
   sortBy?: 'expiryDate' | 'annualPremium' | 'customerName'

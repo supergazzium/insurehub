@@ -54,7 +54,7 @@ export interface CollectionsMeta {
 }
 
 export function fetchCollections(
-  params: { kind?: CollectionKind | 'all'; q?: string; page?: number; perPage?: number } = {},
+  params: { kind?: CollectionKind | 'all'; q?: string; dueOnly?: boolean; page?: number; perPage?: number } = {},
 ) {
   return api.get<{ data: CollectionRow[]; meta: CollectionsMeta }>(
     `collections${buildQuery(params as Record<string, unknown>)}`,

@@ -63,7 +63,11 @@ class ReportController extends ApiController
         $summaryQ = clone $base;
         $summaryQ->columns = null;
         $summary = $summaryQ
-            ->selectRaw('COUNT(*) as total, SUM(CASE WHEN DATEDIFF(p.expiry_date, CURDATE()) <= 7 THEN 1 ELSE 0 END) as urgent')
+            // A1 — "ด่วน ≤7 วัน" = expiring within a week (call today). The old
+            // `DATEDIFF <= 7` had no lower bound, so every already-lapsed policy
+            // (negative days) counted as urgent — in the grace window the urgent
+            // count ballooned to 303 (229 of them long-expired). Bound to 0..7.
+            ->selectRaw('COUNT(*) as total, SUM(CASE WHEN DATEDIFF(p.expiry_date, CURDATE()) BETWEEN 0 AND 7 THEN 1 ELSE 0 END) as urgent')
             ->first();
 
         $dueQ = $this->expiringSoonBaseQuery($tenantId, $from, $to, false);
@@ -324,6 +328,27 @@ class ReportController extends ApiController
      *
      * @param  object  $r  a row from expiringSoonBaseQuery()
      */
+    /**
+     * A3 — SQL form of renewalStage(), expressed over the RAW joined columns
+     * (not the SELECT aliases, which a WHERE can't reference) so the queue can
+     * filter + count by stage server-side. Must stay in lock-step with
+     * renewalStage() below. days_remaining is DATEDIFF(p.expiry_date, CURDATE()).
+     */
+    private function renewalStageSql(): string
+    {
+        return "(CASE
+            WHEN rn.live_child_id IS NOT NULL OR COALESCE(rn.any_children,0) > 0 THEN 'renewed'
+            WHEN ev_dc.latest IS NOT NULL AND (ev_ro.latest_id IS NULL OR ev_dc.latest_id > ev_ro.latest_id) THEN 'declined'
+            WHEN ev_qs.latest IS NOT NULL THEN 'quote_sent'
+            WHEN ev_qp.latest IS NOT NULL THEN 'quote_prepared'
+            WHEN ev_qrc.latest IS NOT NULL THEN 'quote_received'
+            WHEN ev_qr.latest IS NOT NULL THEN 'quote_requested'
+            WHEN ev_n.latest IS NOT NULL OR ev_c.latest IS NOT NULL OR ev_r.latest IS NOT NULL THEN 'contacted'
+            WHEN DATEDIFF(p.expiry_date, CURDATE()) < 0 THEN 'expired'
+            ELSE 'not_started'
+        END)";
+    }
+
     private function renewalStage(object $r): string
     {
         // Renewed is the happy terminal — a new-term child policy EXISTS. Tier-2
@@ -429,6 +454,18 @@ class ReportController extends ApiController
                 // stored formats that already include separators).
                 $w->orWhere('c.phone', 'like', $like);
             });
+        }
+
+        // A3 — renewal-stage + hide-renewed now filter SERVER-SIDE (was client-
+        // side on the loaded page only, so the summary count + pagination didn't
+        // match the filtered view). Uses renewalStageSql() over the joined event
+        // columns so the predicate, the summary count, and the page all agree.
+        $stage = (string) $request->input('renewalStage', '');
+        if ($stage !== '') {
+            $q->whereRaw($this->renewalStageSql().' = ?', [$stage]);
+        }
+        if ($request->boolean('hideRenewed')) {
+            $q->whereRaw($this->renewalStageSql()." <> 'renewed'");
         }
     }
 
