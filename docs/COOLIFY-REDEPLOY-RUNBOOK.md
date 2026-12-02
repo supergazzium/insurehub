@@ -10,12 +10,12 @@ step here.** Verify with `docs/REDEPLOY-TEST-PLAN.html` at the end.
 
 | Item | Value |
 |---|---|
-| **Dump** | `insurehub_migrated_full_20261130.sql.gz` (repo root, **gitignored — PII**) |
-| **Dump sha256** | `9eb45909507c96238e22d8392445a09facf5240d37e26b58c535043a28354dda` |
-| **Code** | `main` @ PR #87 merged (through #53–#87; incl. premium/payout/follow-up fixes #78–#84, renewal + sidebar UX #85–#87) |
+| **Dump** | `insurehub_migrated_full_20261203.sql.gz` (repo root, **gitignored — PII**) |
+| **Dump sha256** | `333e650ad0f57d26f338a1741520bed29b7315376dfde59e6e6f89607617b4c7` |
+| **Code** | `main` @ PR #107 + #108 merged (policy lifecycle review — 15 create/edit/payments/endorsement/renew fixes; migration GM-overpay + travel trip dates) |
 | Rows the dump contains | 20,436 live policies (21,807 incl. soft-deleted), 11,313 customers, 703 agents |
 | Money | payment sum **฿263,870,196.18** (incl. synthesized legacy rows) |
-| Fixes baked in | license flags (72 agents), commission zero-fill (1,030 policies), collapse, fold, premium backfill, PII encryption, **annual_premium gross fix (468 policies)**, **stale installment-schedule cleanup (92 policies / 153 rows)**, **endorsement source notes (252 events)**, **endorsement re-sequencing to source $N order (22 policies / 199 events)**, **WHT include/exclude restored (5,102 policies)**, **policy_year restored from source (1,957 policies)**, **payment payee restored — InsureHub/Insurance Company (19,986 payments)**, **re-migrated from the 25/11 export (full pipeline via run_migration.sh)**, **same-national-ID customer dedup**, **payment payee re-fixed per-policy from source (104 payments / 44 policies the per-payment backfill missed)**, **installment_term restored from #N/M note (27 policies; A2511240012 11→12 งวด; 2 note-vs-paid conflicts flagged for review)** |
+| Fixes baked in | license flags (72 agents), commission zero-fill (1,030 policies), collapse, fold, premium backfill, PII encryption, **annual_premium gross fix (468 policies)**, **stale installment-schedule cleanup (92 policies / 153 rows)**, **endorsement source notes (252 events)**, **endorsement re-sequencing to source $N order (22 policies / 199 events)**, **WHT include/exclude restored (5,102 policies)**, **policy_year restored from source (1,957 policies)**, **payment payee restored — InsureHub/Insurance Company (19,986 payments)**, **re-migrated from the 25/11 export (full pipeline via run_migration.sh)**, **same-national-ID customer dedup**, **payment payee re-fixed per-policy from source (104 payments / 44 policies the per-payment backfill missed)**, **installment_term restored from #N/M note (27 policies; A2511240012 11→12 งวด; 2 note-vs-paid conflicts flagged for review)**, **R-1: Rider5 restored on A2608280001 (฿19,800 dropped in flattening)**, **R-2: GM group-master main_premium = group sum — fixes false ชำระเกิน on 5 masters (GM 62/63/64/65)**, **travel trip_start/trip_end seeded from coverage dates (2,066 policies)**, **session UI test policies removed (count 21,801)** |
 
 Because the dump was cut **after** every backfill ran locally, **you do NOT run
 any artisan backfill commands on prod.** Restore-and-go.
@@ -83,7 +83,7 @@ mysqldump -u root -p --default-character-set=utf8mb4 \
 
 ## 4. Upload the dump to Coolify
 
-Get `insurehub_migrated_full_20261130.sql.gz` onto the Coolify MySQL container. Options:
+Get `insurehub_migrated_full_20261203.sql.gz` onto the Coolify MySQL container. Options:
 
 - **scp** to the host, then `docker cp` into the MySQL container; or
 - Coolify file manager / a mounted volume; or
@@ -92,8 +92,8 @@ Get `insurehub_migrated_full_20261130.sql.gz` onto the Coolify MySQL container. 
 Verify the file arrived intact:
 
 ```bash
-sha256sum insurehub_migrated_full_20261130.sql.gz
-# must equal: 9eb45909507c96238e22d8392445a09facf5240d37e26b58c535043a28354dda
+sha256sum insurehub_migrated_full_20261203.sql.gz
+# must equal: 333e650ad0f57d26f338a1741520bed29b7315376dfde59e6e6f89607617b4c7
 ```
 
 If the sha256 doesn't match, the upload corrupted — re-upload. Do not restore a
@@ -116,7 +116,7 @@ mysql -u root -p -e "DROP DATABASE IF EXISTS insurehub;
   CREATE DATABASE insurehub CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 
 # 5b. restore
-gunzip -c insurehub_migrated_full_20261130.sql.gz | \
+gunzip -c insurehub_migrated_full_20261203.sql.gz | \
   mysql -u root -p --default-character-set=utf8mb4 insurehub
 ```
 
@@ -153,7 +153,7 @@ Open the app and confirm, in order:
    **11,312** customers, **703** agents.
 3. **Money** — in the backend container:
    `php artisan tinker --execute="echo \App\Models\PolicyPayment::whereNull('voided_at')->sum('amount');"`
-   → **253602089.30** exact.
+   → **263861196.18** exact.
 4. **PII decrypts (APP_KEY check)** — open agent `AG210001` → ข้อมูลส่วนตัว →
    bank account reads **กสิกรไทย 744-2-51287-0** (readable, not garbled). Garbled
    here = APP_KEY mismatch → fix step 1, re-restore.
