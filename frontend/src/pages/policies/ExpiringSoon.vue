@@ -32,16 +32,11 @@ const loading = ref(false)
 const error = ref<string | null>(null)
 
 // #48 — rows after the client-side renewal-stage filters (stage dropdown +
-// hide-renewed toggle). renewalStage is derived server-side per row, so the
-// filtering happens here. Both the table and the board read displayRows.
-const displayRows = computed<ExpiringPolicy[]>(() =>
-  rows.value.filter((r) => {
-    const stage = (r.renewalStage ?? 'not_started') as RenewalStage
-    if (filters.renewalStage && stage !== filters.renewalStage) return false
-    if (filters.hideRenewed && stage === 'renewed') return false
-    return true
-  }),
-)
+// A3 — renewalStage + hideRenewed are now applied SERVER-SIDE (sent in
+// queryParams), so the summary count, pagination and this view all agree.
+// displayRows is a straight pass-through; no client-side re-filtering (which
+// used to shrink only the loaded page while the headline count stayed full).
+const displayRows = computed<ExpiringPolicy[]>(() => rows.value)
 
 // ── View mode: table (default) or kanban board grouped by renewal stage ──
 const viewMode = ref<'table' | 'board'>('table')
@@ -420,6 +415,10 @@ function queryParams(): ExpiringSoonQuery {
     productSubCategory: filters.productSubCategory || undefined,
     followupDue: filters.followupDue || undefined,
     insureType: filters.insureType || undefined,
+    // A3/A7 — stage + hide-renewed now filter server-side so the summary count,
+    // pagination AND the exports all match the on-screen view.
+    renewalStage: filters.renewalStage || undefined,
+    hideRenewed: filters.hideRenewed || undefined,
   }
 }
 
@@ -483,6 +482,8 @@ watch(
     filters.q, filters.fromDate, filters.toDate,
     filters.carrierId, filters.productId, filters.writingAgentId, filters.productCategory, filters.productSubCategory,
     filters.followupDue, filters.insureType,
+    // A3 — stage + hide-renewed now drive a server reload (were client-only).
+    filters.renewalStage, filters.hideRenewed,
     perPage.value,
   ],
   scheduleReload,
@@ -494,6 +495,7 @@ watch(
     filters.q, filters.fromDate, filters.toDate,
     filters.carrierId, filters.productId, filters.writingAgentId, filters.productCategory, filters.productSubCategory,
     filters.followupDue, filters.insureType,
+    filters.renewalStage, filters.hideRenewed,
     preset.value, sortBy.value, sortDir.value, perPage.value,
   ],
   saveState,
@@ -779,15 +781,19 @@ const windowLabel = computed(() => meta.value ? `${fmtDate(meta.value.from)} →
       </div>
     </header>
 
-    <!-- Workflow legend — the renewal steps in order, so a new worker sees the
-         whole flow at a glance and knows what each status means. -->
+    <!-- A5 — the renewal-stage strip is now a real FILTER, not a static legend:
+         click a stage to filter to it (click again to clear). The selected pill
+         is ringed. -->
     <div class="flex items-center gap-1 flex-wrap text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-      <span class="text-slate-400 mr-1">ขั้นตอน:</span>
+      <span class="text-slate-400 mr-1">กรองตามขั้นตอน:</span>
       <template v-for="(stage, i) in RENEWAL_PIPELINE" :key="stage">
-        <span :class="['inline-flex items-center gap-1 px-1.5 py-0.5 rounded', renewalStageMeta(stage).badgeClass]">
+        <button type="button"
+          @click="filters.renewalStage = filters.renewalStage === stage ? '' : stage"
+          :class="['inline-flex items-center gap-1 px-1.5 py-0.5 rounded cursor-pointer transition', renewalStageMeta(stage).badgeClass,
+            filters.renewalStage === stage ? 'ring-2 ring-brand-400 ring-offset-1' : 'hover:opacity-80']">
           <i :class="['pi', renewalStageMeta(stage).icon, 'text-[9px]']" />
           {{ renewalStageMeta(stage).label }}
-        </span>
+        </button>
         <i v-if="i < RENEWAL_PIPELINE.length - 1" class="pi pi-angle-right text-[9px] text-slate-300" />
       </template>
     </div>

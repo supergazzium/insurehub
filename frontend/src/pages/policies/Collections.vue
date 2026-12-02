@@ -20,8 +20,11 @@ const kind = ref<CollectionKind | 'all'>('all')
 const q = ref('')
 const dueOnly = ref(false)
 const page = ref(1)
+const perPage = ref(100) // B3 — page-size selector (50/100/200)
 const meta = ref<import('../../api/collections').CollectionsMeta | null>(null)
-const visibleRows = computed(() => (dueOnly.value ? rows.value.filter((r) => r.dueToDate > 0) : rows.value))
+// B4 — dueOnly is now a SERVER filter (sent in load()), so visibleRows is a
+// straight pass-through; no client-side re-filter that contradicted the totals.
+const visibleRows = computed(() => rows.value)
 
 const money = (n: number) => n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
@@ -39,7 +42,7 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    const res = await fetchCollections({ kind: kind.value, q: q.value || undefined, page: page.value, perPage: 100 })
+    const res = await fetchCollections({ kind: kind.value, q: q.value || undefined, dueOnly: dueOnly.value || undefined, page: page.value, perPage: perPage.value })
     rows.value = res.data
     meta.value = res.meta
   } catch (e: unknown) {
@@ -163,7 +166,7 @@ onMounted(load)
       <div>
         <h1 class="text-lg font-semibold text-slate-800">ติดตามเงิน (ค้างชำระ)</h1>
         <p class="text-[11px] text-slate-400">
-          ทั้งหมด {{ summary.count }} กรมธรรม์ · ถึงกำหนดแล้ว ฿{{ money(summary.totalDueToDate) }} · ค้างชำระรวม ฿{{ money(summary.totalOutstanding) }}
+          ทั้งหมด {{ summary.count }} กรมธรรม์ · <span class="text-rose-600" title="ยอดที่เลยกำหนดและควรทวงตอนนี้">ถึงกำหนดแล้ว ฿{{ money(summary.totalDueToDate) }}</span> · <span title="ยอดคงเหลือทั้งสัญญา (รวมงวดอนาคต)">ค้างชำระรวม ฿{{ money(summary.totalOutstanding) }}</span>
           <span v-if="summary.overduePolicies" class="text-rose-600"> · เกินกำหนด {{ summary.overduePolicies }}</span>
         </p>
       </div>
@@ -191,8 +194,18 @@ onMounted(load)
       <input v-model="q" @input="reload" placeholder="ค้นหา ชื่อ/เลขกรมธรรม์"
         class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
       <label class="inline-flex items-center gap-1.5 text-xs text-slate-600">
-        <input v-model="dueOnly" type="checkbox" class="rounded border-slate-300 text-brand-600 focus:ring-brand-500" />
+        <input v-model="dueOnly" type="checkbox" @change="reload" class="rounded border-slate-300 text-brand-600 focus:ring-brand-500" />
         เฉพาะที่ถึงกำหนดแล้ว
+      </label>
+      <!-- B3 — page-size selector (server already accepts perPage up to 500). -->
+      <label class="inline-flex items-center gap-1.5 text-xs text-slate-500 ml-auto">
+        แสดง
+        <select v-model.number="perPage" @change="reload" class="rounded border border-slate-200 px-1.5 py-1 text-xs focus:outline-none focus:border-brand-400">
+          <option :value="50">50</option>
+          <option :value="100">100</option>
+          <option :value="200">200</option>
+        </select>
+        ต่อหน้า
       </label>
     </div>
 
@@ -210,10 +223,12 @@ onMounted(load)
           <tr>
             <th class="px-3 py-2 text-left">กรมธรรม์ / ลูกค้า</th>
             <th class="px-3 py-2 text-left">ประเภท</th>
-            <th class="px-3 py-2 text-right">ยอดที่ต้องจ่าย</th>
-            <th class="px-3 py-2 text-right">จ่ายแล้ว</th>
-            <th class="px-3 py-2 text-right">ถึงกำหนดแล้ว</th>
-            <th class="px-3 py-2 text-right">ค้างทั้งหมด</th>
+            <!-- B2 — four money columns read as interchangeable. Tooltips + emphasis
+                 make clear which is "collect now" vs "lifetime balance". -->
+            <th class="px-3 py-2 text-right text-slate-400" title="เบี้ยรวมทั้งสัญญา (ยอดเต็ม)">ยอดที่ต้องจ่าย</th>
+            <th class="px-3 py-2 text-right" title="ยอดที่ชำระมาแล้ว">จ่ายแล้ว</th>
+            <th class="px-3 py-2 text-right text-rose-600 font-medium" title="ยอดที่เลยกำหนดชำระและควรทวงตอนนี้">ถึงกำหนดแล้ว</th>
+            <th class="px-3 py-2 text-right" title="ยอดคงเหลือทั้งสัญญา (รวมงวดอนาคตที่ยังไม่ถึงกำหนด)">ค้างทั้งหมด</th>
             <th class="px-3 py-2 text-center">การทวง</th>
             <th class="px-3 py-2"></th>
           </tr>

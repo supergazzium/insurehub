@@ -149,3 +149,24 @@ Both pages share the **unbounded-DATEDIFF / single-row-schedule** family of issu
 - **B2/B3/B4, A5, A7** (UX/INEFFICIENT): collections bulk-action + page-size + export (B3), dueOnly
   server-side (B4), money-column tooltips (B2), expiring pipeline-strip as legend-or-shortcut (A5),
   export honours client filters (A7). All UX improvements, no data-wrong — batch after the bug fixes.
+
+---
+## FOLLOW-UP BATCH FIXED (2026-12-03) — A3 + UX
+- **A3 FIXED** (ReportController + ExpiringSoon.vue): renewalStage + hideRenewed now filter SERVER-SIDE via
+  renewalStageSql() (a CASE mirror of renewalStage() over the joined event cols). Sent in queryParams +
+  watched for reload; displayRows is now pass-through. VERIFIED: stage=contacted → total 707→2, all rows
+  match; hideRenewed → 0 renewed rows. Summary/pagination/view now agree.
+- **A5 FIXED** (ExpiringSoon.vue): the pipeline strip is now a real stage FILTER (click a pill to filter,
+  ring shows selection), not a dead legend. VERIFIED live: clicking ติดต่อแล้ว → 707→2.
+- **A7 FIXED** (auto): exports now honour stage/hideRenewed since they go through queryParams (server-side).
+- **B4 FIXED** (CollectionsController + Collections.vue): "เฉพาะที่ถึงกำหนดแล้ว" filters server-side (dueOnly
+  param). VERIFIED: total 1,180→1,159, all rows dueToDate≥1. No more page-only contradiction.
+- **B3 FIXED** (partial — page-size): added a 50/100/200 ต่อหน้า selector (server already capped perPage 500).
+  VERIFIED: perPage=200 returns 200. (Bulk multi-row reminder deferred — needs a modal redesign; single-row
+  บันทึกการทวง + the new page-size + dueOnly cover the main workflow pain.)
+- **B2 FIXED** (Collections.vue): the four money columns now carry tooltips + emphasis — ถึงกำหนดแล้ว (red,
+  "collect now") vs ค้างทั้งหมด ("lifetime balance incl. future งวด"); ยอดที่ต้องจ่าย de-emphasised.
+
+## Still deferred (lowest priority)
+- B3 bulk multi-row reminder + bulk CSV export for Collections (Expiring already has select-all+bulk+export).
+- B5 (N+1 classify query), B6 (paid-source consistency check) — perf/robustness, no user-visible bug.

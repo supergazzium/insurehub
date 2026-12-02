@@ -49,6 +49,11 @@ class CollectionsController extends Controller
         $tenantId = (int) $request->attributes->get('tenant_id', $request->user()->tenant_id);
         $kind = (string) $request->input('kind', 'all'); // all|cash|installment|split
         $search = trim((string) $request->input('q', ''));
+        // B4 — "เฉพาะที่ถึงกำหนดแล้ว" now filters SERVER-SIDE. It was client-side on
+        // the loaded page only, so it contradicted the server-wide header totals
+        // and let staff act on an accidental page subset. Applied in the chunk loop
+        // so pagination + totals + visible rows all agree.
+        $dueOnly = $request->boolean('dueOnly');
 
         $query = DB::table('policies as p')
             ->leftJoin('customers as c', 'c.id', '=', 'p.customer_id')
@@ -90,7 +95,7 @@ class CollectionsController extends Controller
         $totalOutstanding = 0.0;
         $totalDueToDate = 0.0;
         $overduePolicies = 0;
-        $query->chunkById(500, function (Collection $rows) use (&$all, &$totalOutstanding, &$totalDueToDate, &$overduePolicies, $today, $kind): void {
+        $query->chunkById(500, function (Collection $rows) use (&$all, &$totalOutstanding, &$totalDueToDate, &$overduePolicies, $today, $kind, $dueOnly): void {
             $installments = PolicyInstallment::query()
                 ->whereIn('policy_id', $rows->pluck('id'))
                 ->orderBy('installment_no')
@@ -102,6 +107,10 @@ class CollectionsController extends Controller
                     continue;
                 }
                 if ($kind !== 'all' && $row['kind'] !== $kind) {
+                    continue;
+                }
+                // B4 — only rows with an amount past its due date as of today.
+                if ($dueOnly && ($row['dueToDate'] ?? 0) < 1.0) {
                     continue;
                 }
                 $all[] = $row;
