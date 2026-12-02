@@ -558,6 +558,7 @@ export default {
       quoteUsed: 'Using the renewal quotation premium ฿{amount}',
       runFormula: 'Run a premium formula to split net / stamp duty / VAT from the gross',
       copiedFromSource: 'Premium, sum insured, discount and coverage dates were copied from last year — check the highlighted fields',
+      agentReassigned: 'The writing agent was reassigned to the customer\'s current caretaker — the renewal commission will go to this new agent. Change it before saving to keep the original agent.',
       confirmLabel: 'I confirm the premium, sum insured, discount and coverage dates are for the renewal term',
       confirmRequired: 'Please check and confirm the renewal premium / sum insured before submitting',
       checkVehicle: 'Check the plate and vehicle details — update them if the customer changed car',

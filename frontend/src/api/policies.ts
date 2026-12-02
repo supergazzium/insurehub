@@ -110,6 +110,11 @@ export interface RenewalDraftMeta {
   quoteUsed: boolean
   quote: { annualPremium: number; coverage: number | null; premiumMode: string | null; documentId: string; preparedAt: string | null } | null
   needsPremiumFormula: boolean
+  // Tier-2 #7 — true when the renewal's writing agent was reassigned to the
+  // customer's caretaker (differs from the source policy's writing agent). The
+  // wizard surfaces this so the reassignment (which changes who earns the
+  // renewal commission) is never silent.
+  agentFromCaretaker: boolean
   suggestedYears: { policyYear: number; customerYear: number }
   source: RenewalPolicySummary
 }

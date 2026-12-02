@@ -98,3 +98,28 @@ always reflects applied endorsements, so this collects the frozen delta (→ due
 no-op when the schedule was rebuilt (no double-count). F-ENDO-1b (FollowUpController SQL) reverted to the
 plain งวด sum to match — the SQL list view still has the frozen-schedule gap and is flagged as F-ENDO-1c
 (needs the same max() applied in SQL), lower priority since the authoritative per-policy due is now correct.
+
+---
+## RENEWAL TIER-2 FIXES (2026-12-02)
+- **R-T2-1 FIXED** (ReportController::renewalStage): "renewed" now requires a LIVE child
+  (renewed_policy_id OR renewal_children>0), not the append-only renewalStarted event. A renewal draft
+  started then DELETED no longer leaves the source stuck "renewed"/gone from the queue — it falls back to
+  "contacted" (renewal in progress, stays actionable).
+- **R-T2-3 FIXED** (ReportController queue): renewal queue now includes status='expired'
+  (Policy::RENEWABLE_STATUSES) + a 30-day grace window (resolveExpiryWindow from = today-30), so recently-
+  lapsed policies are renewable. LIVE-VERIFIED: 187 expired-within-30d now appear; total queue 711.
+  Also fixed the ORDERING regression this caused — default sort now ranks upcoming-or-today (days>=0)
+  ahead of lapsed, so the first page shows actionable upcoming renewals (74 soon + 126 upcoming) not the
+  most-expired. Explicit sortBy from the UI still honoured.
+- **R-T2-6 FIXED** (useRenewalActions::submitNotice): ส่งแจ้งเตือน now shows a window.confirm before
+  sending a real customer renewal-notice email (was one-click, no confirm/preview/undo).
+- **R-T2-7 FIXED** (RenewalBlueprint already set agentFromCaretaker in meta; now surfaced): the renewal
+  wizard shows an amber notice when the writing agent was reassigned to the customer's caretaker (changes
+  who earns the renewal commission), so the reassignment is no longer silent. i18n th+en.
+- **R-T2-5 ASSESSED (no change)**: ต่ออายุทันที and the full ต่ออายุ both route through goRenew→the
+  renewal wizard, which hydrates from RenewalBlueprint — it uses a prepared quote IF one exists, else last-
+  year premium, and surfaces that via the existing quoteUsed/copiedFromSource notice. So the premium source
+  IS correct and IS surfaced; the shortcut is not a bug. Noted, not changed.
+- **R-T2-4 (date overlap) — DEFERRED**: new effective = old expiry (same-day overlap) + the PDF uses a
+  different overflow helper than the backend. Lower-risk cosmetic/convention issue; needs a product decision
+  on the overlap convention before changing. Flagged for follow-up.

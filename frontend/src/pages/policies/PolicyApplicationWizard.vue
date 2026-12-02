@@ -2879,6 +2879,12 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
         <div v-else class="mb-2 text-amber-900 text-xs">
           <i class="pi pi-info-circle mr-1" />{{ t('policyCreate.renewal.copiedFromSource') }}
         </div>
+        <!-- Tier-2 #7 — the writing agent was reassigned to the customer's
+             caretaker; say so, since it changes who earns the renewal commission. -->
+        <div v-if="renewalMeta?.agentFromCaretaker" class="mb-2 text-amber-900 text-xs flex items-start gap-1.5">
+          <i class="pi pi-user-edit mt-0.5" />
+          <span>{{ t('policyCreate.renewal.agentReassigned') }}</span>
+        </div>
         <label class="flex items-start gap-2 cursor-pointer select-none">
           <input v-model="renewalConfirmed" type="checkbox" class="mt-0.5" data-testid="renewal-confirm-checkbox" />
           <span :class="renewalConfirmed ? 'text-emerald-800' : 'text-amber-900 font-medium'">{{ t('policyCreate.renewal.confirmLabel') }}</span>

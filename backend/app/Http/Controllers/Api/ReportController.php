@@ -81,10 +81,20 @@ class ReportController extends ApiController
         ];
         $sortBy = $sortMap[$request->input('sortBy', 'expiryDate')] ?? 'p.expiry_date';
         $sortDir = strtolower((string) $request->input('sortDir', 'asc')) === 'desc' ? 'desc' : 'asc';
+        $explicitSort = $request->filled('sortBy');
 
         $perPage = $this->perPage($request, 50, 500);
         $paginator = $base
-            ->orderBy($sortBy, $sortDir)
+            // Tier-2 #3 — now that recently-lapsed (expired) policies are in the
+            // queue, a plain expiry_date asc would float the MOST-expired to the top
+            // and bury the upcoming renewals (the primary task). On the default
+            // sort, rank upcoming-or-today (days_remaining >= 0) ahead of lapsed
+            // ones, then by nearest expiry within each band. An explicit sortBy
+            // from the UI is still honoured as-is.
+            ->when(! $explicitSort, fn ($q) => $q
+                ->orderByRaw('CASE WHEN DATEDIFF(p.expiry_date, CURDATE()) >= 0 THEN 0 ELSE 1 END')
+                ->orderBy('p.expiry_date', 'asc'))
+            ->when($explicitSort, fn ($q) => $q->orderBy($sortBy, $sortDir))
             ->orderBy('p.id') // deterministic tiebreak within equal sort values
             ->paginate($perPage);
 
@@ -242,7 +252,13 @@ class ReportController extends ApiController
             ->leftJoin('policies as rnp', 'rnp.id', '=', 'rn.live_child_id')
             ->where('p.tenant_id', $tenantId)
             ->whereNull('p.deleted_at')
-            ->where('p.status', 'active')
+            // Tier-2 #3 — the renewal queue hard-filtered status='active', so a
+            // policy that lapsed (status='expired') dropped out and could never be
+            // renewed from the queue, even though Policy::RENEWABLE_STATUSES and
+            // RenewalService both treat 'expired' as renewable. Include expired
+            // policies (the from-window is widened by a grace period in
+            // resolveExpiryWindow so recently-lapsed ones surface).
+            ->whereIn('p.status', \App\Models\Policy::RENEWABLE_STATUSES)
             ->select([
                 'p.id', 'p.application_no', 'p.policy_no',
                 'p.expiry_date', 'p.annual_premium',
@@ -310,9 +326,15 @@ class ReportController extends ApiController
      */
     private function renewalStage(object $r): string
     {
-        // Renewed is the happy terminal — a new-term draft/policy was started.
-        if ($r->renewed_policy_id !== null
-            || ($r->renewal_started_at !== null && (int) $r->renewal_children === 0)) {
+        // Renewed is the happy terminal — a new-term child policy EXISTS. Tier-2
+        // #1: the old second branch ("renewal_started_at set AND children === 0")
+        // marked a policy renewed off the append-only renewalStarted event, so a
+        // renewal draft that was started and then DELETED left the source stuck
+        // "renewed" forever — vanished from the queue with no live child. Require a
+        // live child (renewal_children > 0) or an explicit renewed_policy_id; a
+        // started-then-deleted draft falls through to "contacted" below (a renewal
+        // was attempted) so the policy stays actionable in the queue.
+        if ($r->renewed_policy_id !== null || (int) $r->renewal_children > 0) {
             return 'renewed';
         }
         // Declined is terminal unless renewed (handled above).
@@ -333,8 +355,11 @@ class ReportController extends ApiController
         if ($r->quote_requested_at !== null) {
             return 'quote_requested';
         }
-        // A sent notice or a logged contact both count as "contacted".
-        if ($r->last_notice_sent_at !== null || $r->last_contacted_at !== null) {
+        // A sent notice, a logged contact, or a started-but-no-longer-live renewal
+        // draft (Tier-2 #1) all count as "contacted" — the renewal is in progress /
+        // was attempted, so it stays actionable rather than resetting to not_started.
+        if ($r->last_notice_sent_at !== null || $r->last_contacted_at !== null
+            || $r->renewal_started_at !== null) {
             return 'contacted';
         }
         // Nothing done yet — flag as expired once the window has passed.
@@ -416,13 +441,18 @@ class ReportController extends ApiController
     {
         $from = (string) $request->input('from', '');
         $to = (string) $request->input('to', '');
+        // Tier-2 #3 — start the default window a grace period in the PAST so
+        // recently-lapsed (expired) policies still surface in the renewal queue
+        // (they're renewable per Policy::RENEWABLE_STATUSES). Only the implicit
+        // default is widened; an explicit from/to is honoured as given.
+        $graceDays = 30;
         if ($from === '' && $to === '') {
             $days = max(1, min(3650, (int) ($request->input('days') ?? 60)));
-            $from = Carbon::today()->toDateString();
+            $from = Carbon::today()->subDays($graceDays)->toDateString();
             $to = Carbon::today()->addDays($days)->toDateString();
         } else {
             if ($from === '') {
-                $from = Carbon::today()->toDateString();
+                $from = Carbon::today()->subDays($graceDays)->toDateString();
             }
             if ($to === '') {
                 $to = Carbon::parse($from)->addDays(60)->toDateString();
