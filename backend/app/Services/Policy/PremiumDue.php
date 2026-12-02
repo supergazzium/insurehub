@@ -36,17 +36,24 @@ final class PremiumDue
     public static function due(float $main, float $compulsory, float $totalPremiumPaid, Collection $installments, float $endorsementTotal): float
     {
         if ($installments->isNotEmpty()) {
-            // F-ENDO-1 — the งวด schedule covers the ORIGINAL premium only; it is
-            // never rebuilt to include mid-term premium-change endorsements. So a
-            // premium-change endorsement on an installment (ผ่อน) policy used to
-            // raise NOTHING — not the schedule, not `due` — leaving the extra
-            // premium silently uncollectable (the non-installment branch below
-            // always folded `endorsementTotal` in). Add it on top of the งวด sum
-            // so the endorsement increases outstanding on ผ่อน policies too.
-            return round(
-                $installments->sum(fn (PolicyInstallment $i) => (float) $i->amount_due) + $endorsementTotal,
-                2,
-            );
+            // Installment due = the งวด schedule sum, floored at the policy's own
+            // premium (main + compulsory).
+            //
+            // F-ENDO-1 — a premium-change endorsement updates main_premium/
+            // annual_premium, and the PolicyObserver REBUILDS the งวด schedule from
+            // the new premium — but ONLY while the schedule is unbilled
+            // (InstallmentSchedule::sync skips the rebuild once any งวด has a
+            // payment). So on an already-billed ผ่อน policy the schedule FREEZES and
+            // the endorsement delta is lost from Σ amount_due (verified live on
+            // policy 21810: after billing งวด 1 then endorsing +3,000, main rose to
+            // 17,000 but the schedule stayed 14,000 and due wrongly stayed 14,000).
+            // Since main_premium always reflects applied endorsements, flooring the
+            // schedule sum at (main + compulsory) collects the frozen delta while
+            // NEVER double-counting the unbilled case (there schedule == main, so
+            // the floor is a no-op).
+            $scheduleSum = $installments->sum(fn (PolicyInstallment $i) => (float) $i->amount_due);
+
+            return round(max($scheduleSum, $main + $compulsory), 2);
         }
 
         $base = $main + $compulsory;

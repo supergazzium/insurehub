@@ -63,25 +63,44 @@ class PremiumDueCalcTest extends TestCase
     // DB-backed InstallmentScheduleTest; it needs real PolicyInstallment models
     // (the closure type-hints that class).
 
-    /** F-ENDO-1 — a premium-change endorsement must raise the installment due too. */
-    public function test_installment_due_folds_in_endorsement_total(): void
+    /**
+     * F-ENDO-1 — installment due is floored at (main + compulsory) so an
+     * endorsement on an ALREADY-BILLED (frozen) schedule is still collected.
+     * Here Σ amount_due = 3000 (frozen) but main rose to 3500 via a +500
+     * endorsement → due = 3500, not the stale 3000.
+     */
+    public function test_installment_due_floors_at_main_when_schedule_frozen(): void
     {
         $installments = new Collection([
             $this->installment(1000),
             $this->installment(1000),
             $this->installment(1000),
         ]);
-        // Σ amount_due = 3000; endorsement adds 500 → 3500 (was 3000 before the fix).
-        $this->assertSame(3500.0, PremiumDue::due(9000, 0, 0, $installments, 500));
+        $this->assertSame(3500.0, PremiumDue::due(3500, 0, 0, $installments, 500));
     }
 
-    /** No endorsement → installment due is just Σ amount_due (unchanged). */
+    /**
+     * Unbilled schedule already reflects the endorsement (Σ amount_due == main),
+     * so the floor is a no-op and there is NO double-count: schedule 3500 +
+     * endorsementTotal 500 would be the bug; correct result is 3500.
+     */
+    public function test_installment_due_no_double_count_when_schedule_rebuilt(): void
+    {
+        $installments = new Collection([
+            $this->installment(1166.67),
+            $this->installment(1166.67),
+            $this->installment(1166.66),
+        ]); // Σ = 3500, same as main (endorsement already in the rebuilt schedule)
+        $this->assertSame(3500.0, PremiumDue::due(3500, 0, 0, $installments, 500));
+    }
+
+    /** No endorsement, schedule == main → installment due is the schedule sum. */
     public function test_installment_due_without_endorsement_is_schedule_sum(): void
     {
         $installments = new Collection([
             $this->installment(1200.50),
             $this->installment(1200.50),
         ]);
-        $this->assertSame(2401.0, PremiumDue::due(9000, 0, 0, $installments, 0));
+        $this->assertSame(2401.0, PremiumDue::due(2401, 0, 0, $installments, 0));
     }
 }

@@ -101,15 +101,12 @@ class FollowUpController extends Controller
             // policy shows its owed amount with a count of 1 and its effective date.
             DB::raw('COALESCE(ov.oldest_due, os.oldest_due) as oldest_due'),
             DB::raw('COALESCE(ov.overdue_count, CASE WHEN os.policy_id IS NOT NULL THEN 1 ELSE NULL END) as overdue_count'),
-            // F-ENDO-1b — the installment overdue sum (ov.overdue_amount) covers
-            // only the งวด schedule, which is never rebuilt for mid-term
-            // premium-change endorsements (same gap as PremiumDue::due()'s
-            // installment branch, now fixed there). Fold the non-voided
-            // endorsement total in on the installment branch so the ติดตามเงิน /
-            // collections outstanding matches the per-policy due. The
-            // non-installment branch (os.outstanding = dueNonInstallmentSql)
-            // already includes endorsements, so leave it untouched.
-            DB::raw('COALESCE(ov.overdue_amount + '.PremiumDue::ENDORSEMENT_TOTAL_SQL.', os.outstanding) as overdue_amount'),
+            // The installment overdue sum (ov.overdue_amount) is Σ amount_due of
+            // overdue งวด. A premium-change endorsement rebuilds the schedule while
+            // unbilled, so the งวด already reflect it; adding endorsementTotal here
+            // would double-count (see PremiumDue::due() note). Leave as the งวด sum
+            // so this stays in step with PremiumDue::due().
+            DB::raw('COALESCE(ov.overdue_amount, os.outstanding) as overdue_amount'),
             'pr.type as product_type', 'pr.sub_category_2 as product_sc2',
             'c.customer_code', DB::raw("COALESCE(NULLIF(c.phone, ''), c.tel_phone) as customer_phone"),
             DB::raw("CONCAT_WS(' ', c.first_name, c.last_name) as customer_name"),

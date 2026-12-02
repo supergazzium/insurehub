@@ -81,3 +81,20 @@ these as "บันทึกหมายเหตุ (ไม่เปลี่�
 - **F-ENDO-1b FIXED** (backend FollowUpController): installment branch of the follow-up outstanding now folds in
   ENDORSEMENT_TOTAL_SQL so collections/follow-up matches PremiumDue::due(). CollectionsController already used
   PremiumDue::due() so it was fixed by F-ENDO-1 automatically. SQL smoke-tested valid against MySQL.
+
+---
+## ⚠️ F-ENDO-1 CORRECTED (live end-to-end testing overturned the first fix)
+The original F-ENDO-1 fix (blanket `due = Σ amount_due + endorsementTotal`) was WRONG — live test on
+policy 21810 showed it DOUBLE-COUNTS: a premium endorsement rebuilds the งวด schedule (while unbilled),
+so the schedule already includes it; adding endorsementTotal gave 16,000 vs correct 14,000.
+
+TRUE bug (narrower): the schedule is frozen once any งวด is billed (InstallmentSchedule::sync skips rebuild
+when a payment exists). So a premium endorsement on an ALREADY-BILLED ผ่อน policy is lost from due.
+LIVE-PROVEN on 21810: billed งวด1, endorsed +3,000 → main rose 14,000→17,000 but schedule stayed 14,000
+and due wrongly stayed 14,000 (the +3,000 uncollectable).
+
+CORRECT fix (deployed, 7/7 tests): installment due = max(Σ amount_due, main_premium + compulsory). main
+always reflects applied endorsements, so this collects the frozen delta (→ due 17,000, verified) and is a
+no-op when the schedule was rebuilt (no double-count). F-ENDO-1b (FollowUpController SQL) reverted to the
+plain งวด sum to match — the SQL list view still has the frozen-schedule gap and is flagged as F-ENDO-1c
+(needs the same max() applied in SQL), lower priority since the authoritative per-policy due is now correct.
