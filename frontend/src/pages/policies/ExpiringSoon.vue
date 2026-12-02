@@ -106,6 +106,11 @@ const sortDir = ref<'asc' | 'desc'>('asc')
 // persisted to localStorage so the next session picks up where they left
 // off. Bumped version resets the schema on breaking changes.
 const STORAGE_KEY = 'renewal-pipeline:v2'
+
+// A2 — recently-lapsed but still-renewable policies (status 'expired', within the
+// backend's 30-day grace) must surface in the renewal queue. The window starts
+// this many days in the PAST so a policy that lapsed days ago still shows.
+const RENEWAL_GRACE_DAYS = 30
 interface PersistedState {
   filters: typeof filters
   preset: Preset
@@ -131,13 +136,13 @@ function restoreState(): boolean {
     if (!raw) return false
     const s = JSON.parse(raw) as Partial<PersistedState>
     if (s.filters) Object.assign(filters, s.filters)
-    // The renewal queue is forward-looking: never restore a window that starts in
-    // the past (a stale persisted preset could show already-expired policies).
-    // Pull fromDate forward to today when the persisted value is older.
-    const todayIso = localIso(new Date())
-    if (filters.fromDate && filters.fromDate < todayIso) {
-      filters.fromDate = todayIso
-      if (filters.toDate && filters.toDate < todayIso) filters.toDate = todayIso
+    // A2 — the renewal queue looks forward but keeps a 30-day lookback grace for
+    // recently-lapsed renewable policies (R-T2-3). Clamp a stale persisted window
+    // to today − grace (not today), so the grace tail isn't discarded on restore.
+    const graceIso = localIso(new Date(Date.now() - RENEWAL_GRACE_DAYS * 86_400_000))
+    if (filters.fromDate && filters.fromDate < graceIso) {
+      filters.fromDate = graceIso
+      if (filters.toDate && filters.toDate < graceIso) filters.toDate = graceIso
     }
     if (s.preset !== undefined) preset.value = s.preset
     if (s.sortBy) sortBy.value = s.sortBy
@@ -157,11 +162,15 @@ function localIso(d: Date): string {
   return `${y}-${m}-${day}`
 }
 
+// A2 — the rolling "N วัน" presets previously pinned from=today, so the grace
+// tail was never requested (R-T2-3 was dead on arrival). Start RENEWAL_GRACE_DAYS
+// in the past (declared above) so a recently-lapsed policy still shows.
 function applyPreset(days: 30 | 60 | 90 | 180): void {
   preset.value = days
   const today = new Date()
+  const from = new Date(today.getTime() - RENEWAL_GRACE_DAYS * 86_400_000)
   const to = new Date(today.getTime() + days * 86_400_000)
-  filters.fromDate = localIso(today)
+  filters.fromDate = localIso(from)
   filters.toDate = localIso(to)
 }
 

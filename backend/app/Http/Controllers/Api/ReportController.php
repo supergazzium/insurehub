@@ -63,7 +63,11 @@ class ReportController extends ApiController
         $summaryQ = clone $base;
         $summaryQ->columns = null;
         $summary = $summaryQ
-            ->selectRaw('COUNT(*) as total, SUM(CASE WHEN DATEDIFF(p.expiry_date, CURDATE()) <= 7 THEN 1 ELSE 0 END) as urgent')
+            // A1 — "ด่วน ≤7 วัน" = expiring within a week (call today). The old
+            // `DATEDIFF <= 7` had no lower bound, so every already-lapsed policy
+            // (negative days) counted as urgent — in the grace window the urgent
+            // count ballooned to 303 (229 of them long-expired). Bound to 0..7.
+            ->selectRaw('COUNT(*) as total, SUM(CASE WHEN DATEDIFF(p.expiry_date, CURDATE()) BETWEEN 0 AND 7 THEN 1 ELSE 0 END) as urgent')
             ->first();
 
         $dueQ = $this->expiringSoonBaseQuery($tenantId, $from, $to, false);

@@ -283,6 +283,18 @@ class CollectionsController extends Controller
         }
         $dueToDate = round(min(max(0.0, (float) $dueToDate), max(0.0, $outstanding)), 2);
 
+        // B1 — overdueCount was only derived for multi-row installment policies
+        // (the `count() > 1` branch above). Single-installment and cash policies —
+        // 2,714 of 2,944 candidates — never got a count, so the header "เกินกำหนด N"
+        // under-reported overdue debtors ~100× (showed 12, real ~1,157). dueToDate
+        // is already computed for EVERY kind (it's the amount past its due date as
+        // of today, capped at outstanding), so treat any policy with dueToDate ≥ ฿1
+        // as overdue when nothing else flagged it. For cash/single-row that's a
+        // boolean (1); multi-row keeps its real งวด overdue count.
+        if ($overdueCount === 0 && $dueToDate >= 1.0) {
+            $overdueCount = 1;
+        }
+
         return [
             'policyId' => (string) $r->id,
             'policyNo' => $r->policy_no,
