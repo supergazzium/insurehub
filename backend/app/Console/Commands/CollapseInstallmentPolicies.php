@@ -230,7 +230,21 @@ class CollapseInstallmentPolicies extends Command
                             ->whereNull('voided_at')
                             ->sum('amount');
                         if ($groupPremium > 0) {
+                            // R-2 — set main_premium too, not just annual_premium.
+                            // PremiumDue::due() for a non-installment policy is based
+                            // on main_premium (+compulsory); if only annual was
+                            // summed, due stayed at the base member's premium while
+                            // paid = the full group sum → a false "ชำระเกิน"
+                            // (overpaid). Scale net_premium by the same ratio so the
+                            // net/gross relationship is preserved (net has no
+                            // separate per-group source sum here).
                             $covUpd['annual_premium'] = round($groupPremium, 2);
+                            $baseMain = (float) $keeper->main_premium;
+                            $baseNet = (float) $keeper->net_premium;
+                            $covUpd['main_premium'] = round($groupPremium, 2);
+                            $covUpd['net_premium'] = $baseMain > 0
+                                ? round($groupPremium * ($baseNet / $baseMain), 2)
+                                : round($groupPremium, 2);
                         }
                         // Members are distinct insureds enrolled through the year,
                         // not installments — do not stamp an installment term.
@@ -491,8 +505,11 @@ class CollapseInstallmentPolicies extends Command
             return null;
         }
 
+        // R-2 — include main_premium/net_premium so the group-collapse branch can
+        // sum the keeper's premium to the full group total (not just id).
         return DB::table('policies')->where('tenant_id', $tenant)
-            ->where('application_no', $appNo)->whereNull('deleted_at')->first(['id']);
+            ->where('application_no', $appNo)->whereNull('deleted_at')
+            ->first(['id', 'main_premium', 'net_premium']);
     }
 
     /** Sum of all payments across every policy referenced by the manifest (keepers + members),
