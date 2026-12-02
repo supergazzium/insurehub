@@ -174,7 +174,10 @@ class PolicyController extends ApiController
                 ->orderByRaw('ABS(DATEDIFF(p.expiry_date, CURDATE()))');
         }
 
-        $paginator = $q->orderBy('p.id', 'desc')->paginate($this->perPage($request));
+        // Tier-1 #5 — the list UI offers a "200 ต่อหน้า" option; honour it instead
+        // of the shared 100 cap, which silently returned 100 rows and made staff
+        // think records were missing.
+        $paginator = $q->orderBy('p.id', 'desc')->paginate($this->perPage($request, 25, 200));
         $labels = PolicyPeriodLabel::forListRows($paginator->items());
         foreach ($paginator->items() as $row) {
             $row->period_label = $labels[(string) $row->id] ?? null;

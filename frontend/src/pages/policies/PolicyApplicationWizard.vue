@@ -378,6 +378,7 @@ const freelookComputed = computed(() => {
 // Touched flags for auto-fills (mirrors legacy wizard L556-681).
 const touched = reactive({
   expiryDate: false,
+  grossPremiumInput: false,
   mainPremium: false,
   dutyStamp: false,
   vat: false,
@@ -801,6 +802,19 @@ const kind = computed<string>(() => {
     ?? 'misc'
 })
 
+// Tier-3 #18 — the product-kind badge showed the raw English code (motor/life/
+// misc). Map it to a Thai label for display; unknown kinds fall back to the code.
+const KIND_LABELS_TH: Record<string, string> = {
+  motor: 'ประกันรถยนต์',
+  life: 'ประกันชีวิต',
+  health: 'ประกันสุขภาพ',
+  pa: 'ประกันอุบัติเหตุ',
+  fire: 'ประกันอัคคีภัย',
+  travel: 'ประกันเดินทาง',
+  misc: 'ประกันเบ็ดเตล็ด',
+}
+const kindLabel = computed<string>(() => KIND_LABELS_TH[kind.value] ?? kind.value)
+
 // ── #16 — ระยะคุ้มครอง (per-policy coverage basis) ───────────────────────────
 // Shown for life/health products, where "คุ้มครองถึงอายุ" vs "คุ้มครอง N ปี"
 // is a real plan choice. The field overrides the product default.
@@ -955,6 +969,17 @@ watch(() => form.premiumMode, (mode) => {
   form.installmentTerm = n > 1 ? String(n) : ''
 }, { immediate: true })
 
+// Tier-1 #3 — the operator can hand-edit จำนวนงวด (installmentCount) in the
+// number box, but only installmentTerm is persisted and nothing synced the two,
+// so a manual count was silently discarded and reverted on reload. Mirror a
+// manual count edit into installmentTerm (the saved field). Skipped during
+// hydration and when the mode-driven watcher above is the one writing count.
+watch(() => form.installmentCount, (n) => {
+  if (hydrating.value) return
+  const count = Number(n) || 1
+  form.installmentTerm = count > 1 ? String(count) : ''
+})
+
 // #43 — งวดการผ่อน (รายปี) ทำให้สับสน: the installment detail fields (count /
 // term / mode) only make sense when the policy is actually paid in
 // instalments. For "รายปี / จ่ายครั้งเดียว" (count = 1) they're noise, so we
@@ -964,6 +989,14 @@ const hasInstallmentPlan = computed<boolean>(() =>
   (form.premiumMode !== 'annual' && form.premiumMode !== 'single') ||
   (Number(form.installmentCount) || 1) > 1,
 )
+
+// Tier-3 #15 — the one-line reason the save buttons are disabled, so the operator
+// knows what to fill rather than staring at a greyed-out button.
+const saveBlockedReason = computed<string>(() => {
+  if (!form.customerId) return 'ต้องเลือกลูกค้าก่อนจึงจะบันทึกได้'
+  if (!form.productId) return 'เลือกสินค้าเพื่อบันทึกใบเสนอราคา (ฉบับร่างบันทึกได้เลย)'
+  return ''
+})
 
 // ── Premium recalc watchers (KEEP verbatim per B3 §9) ────────────────────
 // The Access-parity math: duty = 0.4% net, vat = 7% (net + duty), total =
@@ -983,6 +1016,12 @@ watch(() => form.netPremium, (net) => {
     if (!userKeyed.dutyStamp) touched.dutyStamp = false
     if (!userKeyed.vat) touched.vat = false
     touched.totalPremiumPaid = false
+    // Tier-1 #2 — mainPremium is purely derived (= net); on a hydrated draft its
+    // `touched` flag stayed set, so editing เบี้ยสุทธิ recomputed อากร/VAT/total
+    // but left main_premium (and thus annual_premium/commission) stuck at the old
+    // value — the saved gross silently disagreed with the operator's new net.
+    // Clear it so main_premium follows the edited net like the others.
+    touched.mainPremium = false
   }
   if (!touched.dutyStamp) form.dutyStamp = Math.round(net * 0.004 * 100) / 100
   if (!touched.vat) form.vat = Math.round((net + (form.dutyStamp ?? 0)) * 0.07 * 100) / 100
@@ -994,6 +1033,19 @@ watch(() => form.netPremium, (net) => {
   // gross is main_premium + Σ riders (see BackfillPremiumGross / EndorsementController),
   // and net excludes the riders — so annual is kept in sync with mainPlusRiderTotal
   // by the dedicated watcher below, not with the (possibly-partial) net on each keystroke.
+  //
+  // Tier-1 #1 — เบี้ยรวม (grossPremiumInput, Section 2) and เบี้ยสุทธิ (netPremium)
+  // are two entry points for the same premium that back-solve each other, but an
+  // operator who only fills net used to leave เบี้ยรวม sitting at 0 — a prominent
+  // field showing 0 beside a fully-priced policy reads as broken and risks saving
+  // 0 as the gross. Mirror the computed gross (net + duty + vat, = รวมเบี้ยที่ต้อง
+  // ชำระ) into grossPremiumInput ONLY while it is still untouched/empty, so a
+  // deliberate เบี้ยรวม entry or a สูตร result is never overwritten.
+  if (!hydrating.value && !touched.grossPremiumInput && !(Number(form.grossPremiumInput) > 0)) {
+    form.grossPremiumInput = Math.round(
+      ((net ?? 0) + (Number(form.dutyStamp) || 0) + (Number(form.vat) || 0)) * 100,
+    ) / 100
+  }
 })
 
 // รวมเบี้ยที่ต้องชำระ = เบี้ยสุทธิ + อากรแสตมป์ + VAT, always. The field is a
@@ -1322,7 +1374,16 @@ function removeRiderRow(idx: number): void {
 function setRiderField(idx: number, key: 'name' | 'premium' | 'notes', raw: string): void {
   const rows = riderRows.value.slice()
   if (!rows[idx]) return
-  const val = key === 'premium' ? (raw === '' ? 0 : Number(raw)) : raw
+  // Tier-1 #4 — the rider premium is a raw number input (not MoneyInput), so it
+  // used to accept negatives / NaN, corrupting the Life gross and commission math.
+  // Clamp: blank → 0, anything invalid or below 0 → 0.
+  let val: string | number
+  if (key === 'premium') {
+    const n = raw === '' ? 0 : Number(raw)
+    val = Number.isFinite(n) && n > 0 ? n : 0
+  } else {
+    val = raw
+  }
   rows[idx] = { ...rows[idx], [key]: val }
   form.risk = { ...form.risk, 'riders.rows': rows }
 }
@@ -2435,14 +2496,17 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
         <!-- เลขที่ใบสมัคร (application_no) — auto-run by the backend at draft
              creation. Read-only; shows a hint until the first save mints it. -->
         <FormField :label="t('policyCreate.applicationNo')">
-          <input :value="form.applicationNo || t('policyCreate.autoRunPending')" type="text" readonly
+          <!-- Tier-3 #14 — the auto-number hint belongs in the placeholder, not the
+               value: as a value it looked like real data (selectable/copyable) and
+               risked being treated as the application number. -->
+          <input :value="form.applicationNo" :placeholder="t('policyCreate.autoRunPending')" type="text" readonly
             :class="['w-full border rounded-lg px-3 py-1.5 text-sm font-mono focus:outline-none',
               form.applicationNo ? 'border-slate-200 bg-slate-50 text-slate-700' : 'border-slate-200 bg-slate-50 text-slate-400']" />
         </FormField>
 
         <!-- เลขงาน (job_no) — auto-run running work number. Read-only. -->
         <FormField :label="t('policyCreate.jobNo')">
-          <input :value="form.jobNo || t('policyCreate.autoRunPending')" type="text" readonly
+          <input :value="form.jobNo" :placeholder="t('policyCreate.autoRunPending')" type="text" readonly
             :class="['w-full border rounded-lg px-3 py-1.5 text-sm font-mono focus:outline-none',
               form.jobNo ? 'border-slate-200 bg-slate-50 text-slate-700' : 'border-slate-200 bg-slate-50 text-slate-400']" />
         </FormField>
@@ -2536,10 +2600,15 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
         </FormField>
 
         <FormField :label="t('policyCreate.carrier')" required>
-          <select v-model="form.carrierId"
-            class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:border-brand-400">
+          <!-- Tier-3 #12 — the carrier list only populates after an insurance type
+               is chosen; disable + say so, instead of showing an empty required
+               dropdown the operator can't use and isn't told why. -->
+          <select v-model="form.carrierId" :disabled="!form.insureType"
+            class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:border-brand-400 disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed">
             <option value="">
-              {{ carriersLoading ? t('policyCreate.carrierLoading') : t('policyCreate.carrierPlaceholder') }}
+              {{ !form.insureType ? t('policyCreate.carrierNeedsType')
+                 : carriersLoading ? t('policyCreate.carrierLoading')
+                 : t('policyCreate.carrierPlaceholder') }}
             </option>
             <option v-for="c in carriers" :key="c.id" :value="c.id">
               {{ c.code }} · {{ c.name }}
@@ -2548,17 +2617,21 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
         </FormField>
 
         <FormField :label="t('policyCreate.product')" required>
-          <select v-model="form.productId"
-            class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:border-brand-400">
+          <!-- Tier-3 #12 — products are carrier-scoped; disable + hint until a
+               carrier is picked. -->
+          <select v-model="form.productId" :disabled="!form.carrierId"
+            class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:border-brand-400 disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed">
             <option value="">
-              {{ productsLoading ? t('policyCreate.productLoading') : t('policyCreate.productPlaceholder') }}
+              {{ !form.carrierId ? t('policyCreate.productNeedsCarrier')
+                 : productsLoading ? t('policyCreate.productLoading')
+                 : t('policyCreate.productPlaceholder') }}
             </option>
             <option v-for="p in products" :key="p.id" :value="p.id">
               {{ p.code }} · {{ p.name }}
             </option>
           </select>
           <p v-if="productDetail" class="text-[10px] text-slate-500 mt-1">
-            {{ t('policyCreate.productKindLabel') }}: <span class="font-medium">{{ kind }}</span>
+            {{ t('policyCreate.productKindLabel') }}: <span class="font-medium">{{ kindLabel }}</span>
           </p>
         </FormField>
       </div>
@@ -2618,6 +2691,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mt-4">
         <FormField :label="t('policyCreate.totalPremium')" :class="needsConfirm('grossPremiumInput') ? confirmRing : ''">
           <MoneyInput v-model="form.grossPremiumInput"
+            @update:modelValue="touched.grossPremiumInput = true"
             :input-class="'w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400'" />
           <p class="text-[10px] text-slate-500 mt-1">
             <i class="pi pi-info-circle mr-1" />{{ t('policyCreate.totalPremiumHint') }}
@@ -2702,7 +2776,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
                   </td>
                   <td class="px-2 py-1">
                     <input :value="riderField(idx, 'premium')" @input="setRiderField(idx, 'premium', ($event.target as HTMLInputElement).value)"
-                      type="number" step="0.01" class="w-full border border-slate-200 rounded px-2 py-1 text-right font-mono text-xs" />
+                      type="number" step="0.01" min="0" class="w-full border border-slate-200 rounded px-2 py-1 text-right font-mono text-xs" />
                   </td>
                   <td class="px-2 py-1">
                     <input :value="riderField(idx, 'notes')" @input="setRiderField(idx, 'notes', ($event.target as HTMLInputElement).value)"
@@ -2823,6 +2897,18 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       <p class="text-[10px] text-slate-500 mt-2">
         <i class="pi pi-info-circle mr-1" /> {{ t('policyCreate.autoRecalc') }}
       </p>
+
+      <!-- Tier-3 #13 — four similarly-named totals appear across two sections
+           (เบี้ยรวม · เบี้ยสุทธิ · รวมเบี้ยที่ต้องชำระ · ยอดสุทธิที่ต้องชำระ). Spell out
+           the chain so an operator keys the premium in the right box and reads
+           the right final number. -->
+      <div class="mt-2 rounded-lg bg-slate-50 border border-slate-100 px-3 py-2 text-[10px] text-slate-500 leading-relaxed">
+        <i class="pi pi-calculator mr-1 text-slate-400" />
+        <span class="font-medium text-slate-600">ความหมายของยอดแต่ละช่อง:</span>
+        <span class="block mt-0.5">• <b>เบี้ยรวม</b> = เบี้ยหลัก (gross) ที่กรอก — หรือใช้ปุ่มสูตรเพื่อถอดเป็นเบี้ยสุทธิ/อากร/VAT</span>
+        <span class="block">• <b>เบี้ยสุทธิ</b> = ยอดก่อนภาษี · <b>รวมเบี้ยที่ต้องชำระ</b> = เบี้ยสุทธิ + อากร + VAT</span>
+        <span class="block">• <b>ยอดสุทธิที่ต้องชำระ</b> = รวมเบี้ยที่ต้องชำระ − ส่วนลด − หัก ณ ที่จ่าย (คือยอดที่ลูกค้าจ่ายจริง)</span>
+      </div>
 
       <!-- ── Group B: ส่วนลดและหัก ณ ที่จ่าย ───────────────────────────── -->
       <h3 class="text-xs uppercase tracking-wider text-slate-400 mt-5 mb-2 pt-4 border-t border-slate-100">{{ t('policyCreate.discountWhtGroup') }}</h3>
@@ -3339,14 +3425,21 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
     <!-- Bottom action bar — the primary (and only) save location. ปุ่มบันทึกย้าย
          มาไว้ท้ายฟอร์ม เพื่อให้พนักงานกรอกข้อมูลให้ครบก่อนจึงค่อยกดบันทึก. -->
     <div v-if="canSavePolicy && editing" class="mt-4 border-t border-slate-200 pt-4 flex items-center justify-end gap-2 pb-4">
-      <span class="mr-auto text-xs text-slate-400"><i class="pi pi-info-circle mr-1" />กรอกข้อมูลให้ครบแล้วจึงกดบันทึก</span>
+      <!-- Tier-3 #15 — when a save button is disabled, say WHAT is missing instead
+           of a static "fill everything" line. The hint + button tooltips name the
+           exact blocker (customer / product), matching the payment button's UX. -->
+      <span class="mr-auto text-xs" :class="saveBlockedReason ? 'text-amber-600' : 'text-slate-400'">
+        <i class="pi pi-info-circle mr-1" />{{ saveBlockedReason || 'กรอกข้อมูลให้ครบแล้วจึงกดบันทึก' }}
+      </span>
       <template v-if="isDraftMode">
         <button v-if="canSavePolicy && editing" type="button" @click="saveDraftNow" :disabled="saving || !form.customerId"
-          class="px-3 py-1.5 rounded-lg text-sm text-slate-700 border border-slate-200 hover:bg-slate-50 disabled:opacity-50">
+          :title="!form.customerId ? 'เลือกลูกค้าก่อน จึงจะบันทึกฉบับร่างได้' : ''"
+          class="px-3 py-1.5 rounded-lg text-sm text-slate-700 border border-slate-200 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed">
           <i class="pi pi-save text-xs mr-1" /> {{ t('policyCreate.action.saveDraft') }}
         </button>
         <button v-if="canSavePolicy && editing" type="button" @click="saveAsQuotation" :disabled="saving || !form.customerId || !form.productId"
-          class="px-3 py-1.5 rounded-lg text-sm bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-50">
+          :title="!form.customerId ? 'เลือกลูกค้าก่อน' : !form.productId ? 'เลือกสินค้าก่อน จึงจะบันทึกใบเสนอราคาได้' : ''"
+          class="px-3 py-1.5 rounded-lg text-sm bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-50 disabled:cursor-not-allowed">
           <i class="pi pi-file text-xs mr-1" /> {{ t('policyCreate.action.saveQuotation') }}
         </button>
         <!-- "ส่งพิจารณา" ย้ายไปหน้า สนับสนุนตัวแทน (agent-support) — ฝ่ายสนับสนุน
