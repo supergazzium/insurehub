@@ -77,6 +77,11 @@ type PayMode = 'full' | 'less_commission' | 'with_discount' | 'split' | 'install
 
 const payee = ref<Payee>('insurehub')
 const payMode = ref<PayMode>('full')
+// Quick-win #2: the tax-formula picker and the A/B/C installment calculator are
+// auto-inferred (inferFormula / the schedule) and are plan-design controls a
+// clerk shouldn't touch while writing down a payment. Hide them behind an
+// "advanced" toggle, collapsed by default. The auto-inferred values still apply.
+const showAdvanced = ref(false)
 const adjustment = ref<number | null>(null)
 const amountTouched = ref(false)
 
@@ -525,7 +530,14 @@ async function submitPayments(): Promise<void> {
           </div>
         </div>
 
-        <div class="flex items-center gap-2 flex-wrap">
+        <!-- Advanced overrides toggle — auto-inferred by default, shown only on demand. -->
+        <button type="button" class="text-[11px] text-slate-400 hover:text-slate-600 inline-flex items-center gap-1"
+          @click="showAdvanced = !showAdvanced">
+          <i :class="showAdvanced ? 'pi pi-chevron-down' : 'pi pi-chevron-right'" class="text-[9px]" />
+          ปรับขั้นสูง (สูตรภาษี / แผนผ่อน) — ปกติระบบคำนวณให้อัตโนมัติ
+        </button>
+
+        <div v-if="showAdvanced" class="flex items-center gap-2 flex-wrap">
           <span class="text-[11px] text-slate-500">สูตรถอดภาษี (จากยอดจ่ายจริง):</span>
           <div class="inline-flex rounded-lg border border-slate-200 overflow-hidden">
             <button v-for="f in TAX_FORMULAS" :key="f.value" type="button"
@@ -539,7 +551,7 @@ async function submitPayments(): Promise<void> {
           </span>
         </div>
 
-        <div v-if="isInstallment" class="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3">
+        <div v-if="isInstallment && showAdvanced" class="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3">
           <div class="mb-2 text-[11px] font-medium text-indigo-800">คำนวณงวดผ่อน (ตามสูตร Insurehub)</div>
           <p v-if="scheduleApplied" class="text-[11px] text-amber-700">
             <i class="pi pi-lock mr-1" />มีการรับชำระแล้ว แผนผ่อนและจำนวนเงินต่องวดจึงล็อกตามตารางงวดของกรมธรรม์
