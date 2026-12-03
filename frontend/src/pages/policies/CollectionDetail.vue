@@ -11,6 +11,7 @@ import PolicyPaymentModal from './PolicyPaymentModal.vue'
 import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
 import { useAuthStore } from '../../stores/auth'
 import { createPolicyPayments } from '../../api/policies'
+import { paymentMethodLabel } from '../../utils/paymentTypes'
 
 const route = useRoute()
 const router = useRouter()
@@ -33,9 +34,6 @@ const KIND_BADGE: Record<CollectionKind, string> = {
 }
 function channelLabel(c: string): string {
   return { phone: 'โทรศัพท์', line: 'LINE', email: 'อีเมล', sms: 'SMS', inperson: 'พบตัว', other: 'อื่นๆ' }[c] ?? c
-}
-const METHOD_LABEL: Record<string, string> = {
-  bankTransfer: 'โอน', cash: 'เงินสด', creditCard: 'บัตรเครดิต', cheque: 'เช็ค', legacyImport: 'ข้อมูลเดิม',
 }
 
 const progressPct = computed(() => {
@@ -272,7 +270,7 @@ onMounted(load)
             <li v-for="p in data.payments" :key="p.id" class="flex items-center justify-between py-2">
               <div>
                 <div class="text-slate-700">{{ p.paymentDate ? fmtDate(p.paymentDate) : '—' }}</div>
-                <div class="text-[10px] text-slate-400">{{ METHOD_LABEL[p.method ?? ''] ?? p.method }}<span v-if="p.reference"> · {{ p.reference }}</span></div>
+                <div class="text-[10px] text-slate-400">{{ paymentMethodLabel(p.method) }}<span v-if="p.reference"> · {{ p.reference }}</span></div>
               </div>
               <div class="font-medium text-emerald-700">฿{{ money(p.amount) }}</div>
             </li>

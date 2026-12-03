@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import { paymentMethodLabel } from '../../utils/paymentTypes'
 import {
   downloadPolicyDocument, fetchPolicyPayments, voidPolicyPayment,
   type PaymentSummary, type PolicyPaymentRow,
@@ -36,14 +37,6 @@ const voidReason = ref('')
 const voidSaving = ref(false)
 const voidError = ref<string | null>(null)
 
-const METHOD_LABELS: Record<string, string> = {
-  bankTransfer: 'โอนเงิน',
-  creditCard: 'บัตรเครดิต',
-  cash: 'เงินสด',
-  cheque: 'เช็ค',
-  directDebit: 'หักบัญชีอัตโนมัติ',
-  legacyImport: 'ข้อมูลระบบเดิม',
-}
 const MODE_LABELS: Record<string, string> = {
   full: 'จ่ายเต็ม',
   less_commission: 'จ่ายหักคอมมิสชั่น',
@@ -251,7 +244,7 @@ async function openSlip(row: PolicyPaymentRow): Promise<void> {
                 </td>
                 <td class="py-2 pr-3">
                   <div class="flex flex-wrap items-center gap-1.5">
-                    <span>{{ METHOD_LABELS[r.method] ?? r.method }}</span>
+                    <span>{{ paymentMethodLabel(r.method) }}</span>
                     <span v-if="r.payee === 'carrier'" class="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200">จ่ายตรงบริษัทประกัน</span>
                     <span v-if="r.payMode && r.payMode !== 'full'" class="text-[11px] text-slate-400">· {{ MODE_LABELS[r.payMode] ?? r.payMode }}</span>
                   </div>

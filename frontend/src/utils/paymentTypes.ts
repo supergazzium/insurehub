@@ -30,3 +30,26 @@ export function paymentTypeLabel(value: string | null | undefined): string {
   if (!value) return ''
   return PAYMENT_TYPE_OPTIONS.find((o) => o.value === value)?.label ?? value
 }
+
+
+// ── Payment METHOD labels (ช่องทางการชำระ) ──────────────────────────────────
+// Single source of truth for rendering a stored payment method. Covers both the
+// canonical stored values (bankTransfer / creditCard / directDebit / legacyImport)
+// AND the modal's input values (transfer / credit_card), so the panel, the
+// collections detail, and anywhere else never drift apart (#5).
+export const PAYMENT_METHOD_LABELS: Record<string, string> = {
+  bankTransfer: 'โอนเงิน',
+  transfer: 'โอนเงิน',
+  creditCard: 'บัตรเครดิต',
+  credit_card: 'บัตรเครดิต',
+  cash: 'เงินสด',
+  cheque: 'เช็ค',
+  directDebit: 'หักบัญชีอัตโนมัติ',
+  legacyImport: 'ข้อมูลระบบเดิม',
+}
+
+/** Human label for a stored payment method; falls back to the raw value. */
+export function paymentMethodLabel(value: string | null | undefined): string {
+  if (!value) return ''
+  return PAYMENT_METHOD_LABELS[value] ?? value
+}
