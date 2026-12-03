@@ -10,6 +10,7 @@ import { ApiError } from '../../api/client'
 import { fmtDate, fmtDateTime } from '../../util/dateFormat'
 import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
 import PolicyPaymentModal, { type ExpectedPremium } from './PolicyPaymentModal.vue'
+import InstallmentPlanDialog from './InstallmentPlanDialog.vue'
 
 const props = defineProps<{
   policyId: string | null
@@ -21,6 +22,9 @@ const props = defineProps<{
   mainPremium?: number
   compulsoryPremium?: number
   installmentMode?: string | null
+  premiumMode?: string | null
+  typeOfPaid?: string | null
+  allowedModes?: string[] | null
   ensureDraft: () => Promise<void>
 }>()
 
@@ -33,6 +37,42 @@ const loading = ref(false)
 const loadError = ref<string | null>(null)
 const flash = ref<{ kind: 'ok' | 'error'; text: string } | null>(null)
 const showModal = ref(false)
+const showPlanDialog = ref(false)
+
+// A plan can't be re-shaped once money has been applied to a งวด (mirrors the
+// backend sync() paid-guard — the dialog locks on this).
+const scheduleApplied = computed(() => schedule.value.some((i) => i.amountPaid > 0))
+
+// One-line plan summary for the panel header (only when an installment plan exists).
+const FREQ_LABEL: Record<string, string> = {
+  monthly: 'รายเดือน', quarterly: 'ราย 3 เดือน', semiannual: 'ราย 6 เดือน', annual: 'รายปี', single: 'จ่ายครั้งเดียว',
+}
+const MODE_PLAN_LABEL: Record<string, string> = {
+  A: 'ไม่คิดดอก/ค่าธรรมเนียม', B: 'คิดค่าธรรมเนียม', C: 'คิดดอกเบี้ย+ค่าธรรมเนียม',
+}
+const planSummary = computed<string | null>(() => {
+  const n = schedule.value.length
+  if (n <= 1) return null
+  const payee = props.typeOfPaid === 'split' ? 'แบ่งชำระ จ่ายตรงบริษัทประกัน' : 'ผ่อนกับ InsureHub'
+  const freq = FREQ_LABEL[props.premiumMode ?? ''] ?? ''
+  const mode = MODE_PLAN_LABEL[(props.installmentMode ?? '').toUpperCase()] ?? ''
+  return [payee, `${n} งวด${freq ? ' (' + freq + ')' : ''}`, mode].filter(Boolean).join(' · ')
+})
+
+async function openPlanDialog(): Promise<void> {
+  if (!props.policyId) {
+    try { await props.ensureDraft() } catch { return }
+    await nextTick()
+  }
+  if (!props.policyId) return
+  showPlanDialog.value = true
+}
+async function onPlanSaved(): Promise<void> {
+  showPlanDialog.value = false
+  notify('ok', 'บันทึกแผนการชำระเงินเรียบร้อยแล้ว')
+  await load()
+  emit('changed')
+}
 
 const voidTarget = ref<PolicyPaymentRow | null>(null)
 const voidReason = ref('')
@@ -222,10 +262,16 @@ async function openSlip(row: PolicyPaymentRow): Promise<void> {
         </div>
         <p class="text-xs text-slate-500 mt-0.5">บันทึกเงินที่ได้รับจากลูกค้า — จ่ายเต็ม / หักคอมมิสชั่น / มีส่วนลด / ผ่อน</p>
       </div>
-      <button type="button" :disabled="!!blockedText" :title="blockedText ?? undefined" data-testid="payment-open" @click="openModal"
-        class="px-3 py-1.5 rounded-lg text-sm bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5">
-        <i class="pi pi-wallet text-xs" /> บันทึกการชำระเงิน
-      </button>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" :disabled="!!blockedText" :title="blockedText ?? undefined" data-testid="payment-plan-open" @click="openPlanDialog"
+          class="px-3 py-1.5 rounded-lg text-sm border border-brand-300 text-brand-700 bg-white hover:bg-brand-50 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5">
+          <i class="pi pi-cog text-xs" /> สร้าง/แก้ไขแผนการชำระเงิน
+        </button>
+        <button type="button" :disabled="!!blockedText" :title="blockedText ?? undefined" data-testid="payment-open" @click="openModal"
+          class="px-3 py-1.5 rounded-lg text-sm bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5">
+          <i class="pi pi-wallet text-xs" /> บันทึกการชำระเงิน
+        </button>
+      </div>
     </div>
 
     <p v-if="blockedText" class="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" data-testid="payment-blocked-note">
@@ -237,6 +283,9 @@ async function openSlip(row: PolicyPaymentRow): Promise<void> {
     </p>
 
     <template v-if="policyId">
+      <p v-if="planSummary" class="mt-3 rounded-lg bg-slate-50 border border-slate-100 px-3 py-1.5 text-xs text-slate-600">
+        <i class="pi pi-sitemap mr-1 text-slate-400" /><span class="text-slate-400">แผนปัจจุบัน:</span> {{ planSummary }}
+      </p>
       <div v-if="summary" class="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div class="rounded-lg border border-slate-200 p-3">
           <div class="text-[11px] text-slate-400">เบี้ยที่ต้องชำระ</div>
@@ -381,6 +430,20 @@ async function openSlip(row: PolicyPaymentRow): Promise<void> {
       </div>
     </template>
     <p v-else class="mt-4 text-xs text-slate-400">กด “บันทึกการชำระเงิน” ระบบจะบันทึกร่างกรมธรรม์ให้อัตโนมัติ แล้วจึงเปิดหน้ากรอกการชำระเงิน</p>
+
+    <InstallmentPlanDialog
+      :open="showPlanDialog"
+      :policy-id="policyId"
+      :main-premium="mainPremium"
+      :compulsory-premium="compulsoryPremium"
+      :installment-count="installmentCount"
+      :installment-mode="installmentMode"
+      :premium-mode="premiumMode"
+      :type-of-paid="typeOfPaid"
+      :allowed-modes="allowedModes"
+      :schedule-applied="scheduleApplied"
+      :ensure-draft="ensureDraft"
+      @close="showPlanDialog = false" @saved="onPlanSaved" />
 
     <PolicyPaymentModal
       :open="showModal"

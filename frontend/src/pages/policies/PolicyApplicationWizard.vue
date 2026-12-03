@@ -230,6 +230,9 @@ const renewalConfirmed = ref(false)
 const showRenewalSearch = ref(false)
 const renewalLoading = ref(false)
 const renewedFrom = ref<PolicyChainLink | null>(null)
+// The policy's type_of_paid (installment vs split) isn't a form field; hydrate it
+// for the payment panel / plan dialog (payee default).
+const loadedTypeOfPaid = ref<string | null>(null)
 const renewedTo = ref<(PolicyChainLink & { live: boolean; count: number }) | null>(null)
 const periodLabel = ref<string | null>(null)
 const isRenewalInProgress = computed(() =>
@@ -2086,6 +2089,7 @@ async function hydrateFromDraft(id: string, renewMode = false, preset?: Record<s
     if ((form.dutyStamp || 0) > 0 || (form.vat || 0) > 0) formulaApplied.value = true
     form.compulsoryPremium = Number(premium.compulsory ?? p.compulsoryPremium ?? 0)
     form.installmentMode = (installment.mode as string) ?? (p.installmentMode as string) ?? ''
+    loadedTypeOfPaid.value = (installment.typeOfPaid as string) ?? (p.typeOfPaid as string) ?? null
     form.totalPremiumPaid = Number(premium.totalPaid ?? p.totalPremiumPaid ?? 0)
     form.netCustomerPaid = Number(premium.netCustomerPaid ?? p.netCustomerPaid ?? 0)
     form.whtAmt = Number(wht.amount ?? p.whtAmt ?? 0)
@@ -3229,6 +3233,9 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       :main-premium="Number(form.mainPremium) || 0"
       :compulsory-premium="Number(form.compulsoryPremium) || 0"
       :installment-mode="form.installmentMode"
+      :premium-mode="form.premiumMode"
+      :type-of-paid="loadedTypeOfPaid"
+      :allowed-modes="premiumModeOptions"
       :ensure-draft="ensureDraftForPayment"
       @changed="onPaymentsChanged"
     />
