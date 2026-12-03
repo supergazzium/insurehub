@@ -48,6 +48,21 @@ class WhtReportService
             $q->whereDate('b.payment_date', '<=', CarbonImmutable::parse($to, 'Asia/Bangkok')->toDateString());
         }
 
+        // D1 — WHT single-source. This accounting report and the official
+        // PND3/PND53 export must agree. The export reads commission_payout_payees
+        // (the tax-correct amount: WHT on the taxable base, VAT excluded, carrying
+        // cert_no/wht_form); this report historically summed
+        // commission_payout_batch_agents.wht_amount, which is computed on a
+        // different base and disagreed (e.g. batch 50: 936.00 vs payee 915.59).
+        // Prefer the payee WHT/net where a payee row exists (every v2 batch),
+        // falling back to the batch_agents value only for legacy v1 PAID batches
+        // that predate the payee snapshot (e.g. batch 36) so none are lost. gross
+        // stays on batch_agents (it's the same commission figure both ways).
+        $q->leftJoin('commission_payout_payees as pay', function ($j): void {
+            $j->on('pay.batch_id', '=', 'commission_payout_batch_agents.batch_id')
+                ->on('pay.agent_id', '=', 'commission_payout_batch_agents.agent_id');
+        });
+
         // Aggregate per agent across all their paid payouts in the window.
         $agg = $q->groupBy('commission_payout_batch_agents.agent_id', 'commission_payout_batch_agents.agent_code', 'commission_payout_batch_agents.agent_name')
             ->select([
@@ -56,8 +71,8 @@ class WhtReportService
                 'commission_payout_batch_agents.agent_name',
                 DB::raw('COUNT(*) as payout_count'),
                 DB::raw('SUM(commission_payout_batch_agents.gross_commission) as gross_total'),
-                DB::raw('SUM(commission_payout_batch_agents.wht_amount) as wht_total'),
-                DB::raw('SUM(commission_payout_batch_agents.net_transfer) as net_total'),
+                DB::raw('SUM(COALESCE(pay.wht_amount, commission_payout_batch_agents.wht_amount)) as wht_total'),
+                DB::raw('SUM(COALESCE(pay.net_amount, commission_payout_batch_agents.net_transfer)) as net_total'),
             ])
             ->get();
 

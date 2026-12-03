@@ -38,6 +38,7 @@ const fromDate = ref('')
 const toDate = ref('')
 const status = ref<BatchStatus | 'all'>('all')
 const search = ref('')
+const agentCode = ref('') // C1 — per-agent payout history
 const page = ref(1)
 const perPage = 20
 
@@ -60,6 +61,7 @@ async function load(): Promise<void> {
         toDate: toDate.value || undefined,
         status: status.value === 'all' ? undefined : status.value,
         q: search.value.trim() || undefined,
+        agentCode: agentCode.value.trim() || undefined,
         page: page.value,
         perPage,
       }),
@@ -245,6 +247,11 @@ onMounted(load)
             <option value="REVERSED">ย้อนกลับ</option>
             <option value="CANCELLED">ยกเลิก</option>
           </select>
+        </div>
+        <!-- C1 — per-agent payout history: "what did we pay agent Y" -->
+        <div>
+          <label class="mb-1 block text-xs text-slate-500">รหัสตัวแทน</label>
+          <input v-model="agentCode" type="text" placeholder="เช่น IN230394" class="w-40 rounded-lg border border-slate-200 px-3 py-2 text-sm" @keyup.enter="applyFilters" />
         </div>
         <div>
           <label class="mb-1 block text-xs text-slate-500">ค้นหา (งวด / หมายเหตุ / อ้างอิง)</label>

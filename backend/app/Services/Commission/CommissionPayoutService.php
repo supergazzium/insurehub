@@ -695,14 +695,37 @@ class CommissionPayoutService
             'items' => $items,
             'waiting' => $waiting,
             'pendingDeductions' => $deductions,
-            'totals' => [
-                'itemCount' => count($items),
-                'totalAmount' => round($total, 2),
-                'waitingAmount' => round($waitingAmount, 2),
-                'waitingCount' => count($waiting),
-                'pendingDeduction' => round((float) array_sum(array_column($deductions, 'amount')), 2),
-                'netAmount' => round(max(0, $total - (float) array_sum(array_column($deductions, 'amount'))), 2),
-            ],
+            'totals' => $this->agentDetailTotals($total, $items, $waiting, $waitingAmount, $deductions, $agent),
+        ];
+    }
+
+    /**
+     * C2 — surface the ACTUAL transfer net (gross − 3% WHT) alongside gross, so
+     * the pay button can show "โอน ฿net (ค่าคอม ฿gross − หัก 3% ฿wht)" instead of
+     * only the gross the operator will NOT actually transfer. Reuses payeeAmounts
+     * (the same vat/wht math the paid batch records) so the preview and the
+     * persisted payout agree.
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     * @param  array<int, mixed>  $waiting
+     * @param  array<int, array<string, mixed>>  $deductions
+     * @param  array<string, mixed>|null  $agent
+     * @return array<string, mixed>
+     */
+    private function agentDetailTotals(float $total, array $items, array $waiting, float $waitingAmount, array $deductions, ?array $agent): array
+    {
+        $deduction = (float) array_sum(array_column($deductions, 'amount'));
+        $vatType = (string) ($agent['vatType'] ?? '1');
+        $m = self::payeeAmounts(round(max(0, $total - $deduction), 2), 0.0, $vatType);
+
+        return [
+            'itemCount' => count($items),
+            'totalAmount' => round($total, 2),       // gross commission
+            'waitingAmount' => round($waitingAmount, 2),
+            'waitingCount' => count($waiting),
+            'pendingDeduction' => round($deduction, 2),
+            'whtAmount' => $m['wht'],                 // 3% withheld
+            'netAmount' => $m['net'],                 // what is actually transferred
         ];
     }
 
@@ -2234,6 +2257,16 @@ class CommissionPayoutService
             $q->where(fn ($w) => $w->where('period_label', 'like', $needle)
                 ->orWhere('note', 'like', $needle)
                 ->orWhere('payment_reference', 'like', $needle));
+        }
+        // C1 — "what did we pay agent Y" needs a per-agent filter (history is
+        // batch-level; the q-search above only hits batch fields). Scope to
+        // batches that paid this agent code (via the per-agent rows).
+        if (! empty($filters['agentCode'])) {
+            $code = (string) $filters['agentCode'];
+            $q->whereExists(fn ($e) => $e->selectRaw('1')
+                ->from('commission_payout_batch_agents as pba')
+                ->whereColumn('pba.batch_id', 'commission_payout_batches.id')
+                ->where('pba.agent_code', $code));
         }
 
         $total = (clone $q)->count();

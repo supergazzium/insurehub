@@ -34,9 +34,8 @@ function aName(a: { firstName?: string; lastName?: string; agentCode: string; ki
   if (a.kind === 'corporate' && a.juristicName) return a.juristicName
   return `${a.firstName ?? ''} ${a.lastName ?? ''}`.trim() || a.agentCode
 }
-// Combined approval count (applicants + pending promotions) — SAME number as
-// the subnav badge so the two never disagree.
-const pendingCount = computed(() => pending.value.length + promoPendingCount.value)
+// C8 — the two pending counts are shown as SEPARATE chips (agents vs promotions)
+// rather than one combined "รออนุมัติ N" that conflated them.
 async function loadPending(): Promise<void> {
   try { const r = await fetchPendingAgents(); pending.value = r.data } catch { pending.value = [] }
   try { const p = await fetchRankPromotions('pending'); promoPendingCount.value = p.meta?.pendingCount ?? 0 } catch { promoPendingCount.value = 0 }
@@ -181,10 +180,19 @@ function licenseStatus(expiry: string | null): { cls: string; label: string } {
     <!-- Chip filters — quick jumps to the attention queues (replaces the old
          inline approvals banner, which double-counted vs the subnav badge). -->
     <div class="flex flex-wrap items-center gap-2">
-      <button v-if="pendingCount > 0" type="button" data-testid="chip-pending"
+      <!-- C8 — the old single "รออนุมัติ N" chip conflated new-agent applications
+           with rank-promotion requests (e.g. 0 agents + 12 promotions read as
+           "12 new agents"). Show each separately so the operator knows what's
+           actually waiting. -->
+      <button v-if="pending.length > 0" type="button" data-testid="chip-pending-agents"
         class="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100"
         @click="goApprovals">
-        <i class="pi pi-clock text-[10px]" /> รออนุมัติ {{ pendingCount }}
+        <i class="pi pi-user-plus text-[10px]" /> ตัวแทนรออนุมัติ {{ pending.length }}
+      </button>
+      <button v-if="promoPendingCount > 0" type="button" data-testid="chip-pending-promotions"
+        class="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100"
+        @click="goApprovals">
+        <i class="pi pi-arrow-up text-[10px]" /> เลื่อนระดับรออนุมัติ {{ promoPendingCount }}
       </button>
       <button type="button" data-testid="chip-expiring"
         :class="['inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium', filters.licenseStatus === 'expiring60d' ? 'border-rose-400 bg-rose-100 text-rose-800' : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100']"
