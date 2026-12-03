@@ -589,7 +589,10 @@ const commissionBandWarning = computed<string>(() => {
 
   const sa = Number(form.coverage) || 0
   // entry age = effective year - birth year (from the life risk bag)
-  const birthStr = form.risk['insured_person.birth_date'] as string | undefined
+  // Insured person = customer (identity fields removed from the risk form).
+  // Age uses the selected customer's birth date; fall back to any legacy
+  // insured_person.birth_date still carried by an old draft.
+  const birthStr = (customerPicked.value?.birthDate || form.risk['insured_person.birth_date']) as string | undefined
   const effStr = form.effectiveDate
   let age: number | null = null
   if (birthStr && effStr) {
@@ -830,12 +833,10 @@ const kindLabel = computed<string>(() => KIND_LABELS_TH[kind.value] ?? kind.valu
 /** The basis in effect: form override → product default → infer from the
  *  product's pinned length column. Mirrors the backend resolver. */
 const effectiveCoverageBasis = computed<'age' | 'years' | 'renewable' | null>(() => {
-  if (form.coverageBasis) return form.coverageBasis
-  const pd = productDetail.value
-  if (pd?.coverageBasis) return pd.coverageBasis
-  if (pd?.coverageToAge) return 'age'
-  if (pd?.coverageYears) return 'years'
-  return null
+  // Only the operator's explicit pick drives the coverage-end preview. We do
+  // NOT auto-infer a basis from the product's pinned length — the request is
+  // "ไม่ต้องคำนวนอะไรเลย" unless a basis is actually chosen (life only).
+  return form.coverageBasis || null
 })
 
 /** Effective coverage length values (override → product), for the preview. */
@@ -854,7 +855,7 @@ const coverageEndPreview = computed<string | null>(() => {
     return d.toLocaleDateString('sv-SE')
   }
   if (effectiveCoverageBasis.value === 'age') {
-    const birth = form.risk['insured_person.birth_date'] as string | undefined
+    const birth = (customerPicked.value?.birthDate || form.risk['insured_person.birth_date']) as string | undefined
     const age = effectiveCoverageToAge.value
     return birth && age ? addYears(birth, age) : null
   }
@@ -866,7 +867,7 @@ const coverageEndPreview = computed<string | null>(() => {
 })
 
 const coverageBasisOptions = [
-  { value: '', label: 'ใช้ค่าตั้งต้นของแผน' },
+  { value: '', label: '— ไม่ระบุ —' },
   { value: 'age', label: 'ถึงอายุ (นับจากวันเกิด)' },
   { value: 'years', label: 'จำนวนปี (นับจากวันเริ่มคุ้มครอง)' },
   { value: 'renewable', label: 'ปีต่อปี' },
@@ -1794,10 +1795,11 @@ function buildDraftPayload(): Record<string, unknown> {
     // Free Look date (life products). Empty until recorded.
     freelookEndDate: form.freelookEndDate || null,
     salesChannel: form.salesChannel || 'face_to_face',
-    // #16 — ระยะคุ้มครอง (per-policy override). Empty basis = inherit product.
-    coverageBasis: form.coverageBasis || null,
-    coverageYears: form.coverageBasis === 'years' ? (form.coverageYears || null) : null,
-    coverageToAge: form.coverageBasis === 'age' ? (form.coverageToAge || null) : null,
+    // #16 — ระยะคุ้มครอง. ประกันชีวิต: ใช้ค่าที่ operator เลือก (age/years/
+    // renewable หรือว่าง). วินาศภัย (non-life) เป็น "ปีต่อปี" เสมอ — ไม่มีตัวเลือก.
+    coverageBasis: kind.value === 'life' ? (form.coverageBasis || null) : 'renewable',
+    coverageYears: kind.value === 'life' && form.coverageBasis === 'years' ? (form.coverageYears || null) : null,
+    coverageToAge: kind.value === 'life' && form.coverageBasis === 'age' ? (form.coverageToAge || null) : null,
   }
 
   // Split the risk value bag into top-level columns + risk_data.<kind>.
@@ -2690,7 +2692,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
 
       <!-- #16 — ระยะคุ้มครอง (ประกันชีวิต/สุขภาพ): เลือกฐานคำนวณวันสิ้นสุด
            ความคุ้มครอง. เว้นว่าง = ใช้ค่าตั้งต้นของแผน (product). -->
-      <div v-if="kind === 'life' || kind === 'health'" class="grid grid-cols-1 md:grid-cols-4 gap-4 mt-4">
+      <div v-if="kind === 'life'" class="grid grid-cols-1 md:grid-cols-4 gap-4 mt-4">
         <FormField label="ประเภทระยะคุ้มครอง">
           <select v-model="form.coverageBasis"
             class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400">
