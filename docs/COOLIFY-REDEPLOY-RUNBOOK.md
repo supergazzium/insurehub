@@ -15,10 +15,18 @@ step here.** Verify with `docs/REDEPLOY-TEST-PLAN.html` at the end.
 | **Code** | `main` @ 6290450 — PR #107, #108, #109, #110 merged (lifecycle 15 fixes; migration GM-overpay + travel trip dates; follow-ups no_policy_no filter; expiring+collections 4 count bugs + stage-filter + UX) |
 | Rows the dump contains | 20,436 live policies (21,807 incl. soft-deleted), 11,313 customers, 703 agents |
 | Money | payment sum **฿263,870,196.18** (incl. synthesized legacy rows) |
-| Fixes baked in | license flags (72 agents), commission zero-fill (1,030 policies), collapse, fold, premium backfill, PII encryption, **annual_premium gross fix (468 policies)**, **stale installment-schedule cleanup (92 policies / 153 rows)**, **endorsement source notes (252 events)**, **endorsement re-sequencing to source $N order (22 policies / 199 events)**, **WHT include/exclude restored (5,102 policies)**, **policy_year restored from source (1,957 policies)**, **payment payee restored — InsureHub/Insurance Company (19,986 payments)**, **re-migrated from the 25/11 export (full pipeline via run_migration.sh)**, **same-national-ID customer dedup**, **payment payee re-fixed per-policy from source (104 payments / 44 policies the per-payment backfill missed)**, **installment_term restored from #N/M note (27 policies; A2511240012 11→12 งวด; 2 note-vs-paid conflicts flagged for review)**, **R-1: Rider5 restored on A2608280001 (฿19,800 dropped in flattening)**, **R-2: GM group-master main_premium = group sum — fixes false ชำระเกิน on 5 masters (GM 62/63/64/65)**, **travel trip_start/trip_end seeded from coverage dates (2,066 policies)**, **session UI test policies removed (count 21,801)** |
+| Fixes baked in | license flags (72 agents), commission zero-fill (1,030 policies), collapse, fold, premium backfill, PII encryption, **annual_premium gross fix (468 policies)**, **stale installment-schedule cleanup (92 policies / 153 rows)**, **endorsement source notes (252 events)**, **endorsement re-sequencing to source $N order (22 policies / 199 events)**, **WHT include/exclude restored (5,102 policies)**, **policy_year restored from source (1,957 policies)**, **payment payee restored — InsureHub/Insurance Company (19,986 payments)**, **re-migrated from the 25/11 export (full pipeline via run_migration.sh)**, **same-national-ID customer dedup**, **payment payee re-fixed per-policy from source (104 payments / 44 policies the per-payment backfill missed)**, **installment_term restored from #N/M note (27 policies; A2511240012 11→12 งวด; 2 note-vs-paid conflicts flagged for review)**, **R-1: Rider5 restored on A2608280001 (฿19,800 dropped in flattening)**, **R-2: GM group-master main_premium = group sum — fixes false ชำระเกิน on 5 masters (GM 62/63/64/65)**, **travel trip_start/trip_end seeded from coverage dates (2,066 policies)**, **session UI test policies removed (count 21,801)**, **commission_receivables materialised from carrier amounts (5,360 rows / ฿15.89M — fixes zeroed shell + payout eligibility waiting-bucket)** |
 
 Because the dump was cut **after** every backfill ran locally, **you do NOT run
 any artisan backfill commands on prod.** Restore-and-go.
+
+> ⚠️ **2026-12-03 — commission_receivables backfill added.** The latest fix
+> (`commission:backfill-receivables`, 5,360 rows / ฿15.89M) was applied on the
+> local DB but is **newer than the current dump (sha 7924ab0f)**. Before the
+> next redeploy, **cut a fresh dump** so it's baked in — otherwise the
+> receivables dashboard will still read ฿0 on prod. If you must deploy the old
+> dump, run `php artisan commission:backfill-receivables` once on prod after
+> restore (it's idempotent & safe).
 
 ---
 
