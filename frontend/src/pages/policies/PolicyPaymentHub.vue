@@ -106,6 +106,7 @@ onMounted(load)
         :premium-mode="premiumMode"
         :type-of-paid="typeOfPaid"
         :allowed-modes="allowedModes"
+        :show-reminders="true"
         :ensure-draft="ensureDraft"
         @changed="load"
       />
