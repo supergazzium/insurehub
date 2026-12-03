@@ -10,23 +10,15 @@ step here.** Verify with `docs/REDEPLOY-TEST-PLAN.html` at the end.
 
 | Item | Value |
 |---|---|
-| **Dump** | `insurehub_migrated_full_20261203.sql.gz` (repo root, **gitignored — PII**) |
-| **Dump sha256** | `333e650ad0f57d26f338a1741520bed29b7315376dfde59e6e6f89607617b4c7` |
+| **Dump** | `insurehub_migrated_full_20261203_0808.sql.gz` (repo root, **gitignored — PII**) |
+| **Dump sha256** | `37969d52f8d3df0ad374f4db225bdb84031ff3d06bb7c04e1179ddf0f3f6904e` |
 | **Code** | `main` @ 6290450 — PR #107, #108, #109, #110 merged (lifecycle 15 fixes; migration GM-overpay + travel trip dates; follow-ups no_policy_no filter; expiring+collections 4 count bugs + stage-filter + UX) |
-| Rows the dump contains | 20,436 live policies (21,807 incl. soft-deleted), 11,313 customers, 703 agents |
+| Rows the dump contains | 20,436 live policies (21,807 incl. soft-deleted), 11,313 customers, 703 agents, **5,877 commission_receivables (฿15.89M expected)** |
 | Money | payment sum **฿263,870,196.18** (incl. synthesized legacy rows) |
 | Fixes baked in | license flags (72 agents), commission zero-fill (1,030 policies), collapse, fold, premium backfill, PII encryption, **annual_premium gross fix (468 policies)**, **stale installment-schedule cleanup (92 policies / 153 rows)**, **endorsement source notes (252 events)**, **endorsement re-sequencing to source $N order (22 policies / 199 events)**, **WHT include/exclude restored (5,102 policies)**, **policy_year restored from source (1,957 policies)**, **payment payee restored — InsureHub/Insurance Company (19,986 payments)**, **re-migrated from the 25/11 export (full pipeline via run_migration.sh)**, **same-national-ID customer dedup**, **payment payee re-fixed per-policy from source (104 payments / 44 policies the per-payment backfill missed)**, **installment_term restored from #N/M note (27 policies; A2511240012 11→12 งวด; 2 note-vs-paid conflicts flagged for review)**, **R-1: Rider5 restored on A2608280001 (฿19,800 dropped in flattening)**, **R-2: GM group-master main_premium = group sum — fixes false ชำระเกิน on 5 masters (GM 62/63/64/65)**, **travel trip_start/trip_end seeded from coverage dates (2,066 policies)**, **session UI test policies removed (count 21,801)**, **commission_receivables materialised from carrier amounts (5,360 rows / ฿15.89M — fixes zeroed shell + payout eligibility waiting-bucket)** |
 
 Because the dump was cut **after** every backfill ran locally, **you do NOT run
 any artisan backfill commands on prod.** Restore-and-go.
-
-> ⚠️ **2026-12-03 — commission_receivables backfill added.** The latest fix
-> (`commission:backfill-receivables`, 5,360 rows / ฿15.89M) was applied on the
-> local DB but is **newer than the current dump (sha 7924ab0f)**. Before the
-> next redeploy, **cut a fresh dump** so it's baked in — otherwise the
-> receivables dashboard will still read ฿0 on prod. If you must deploy the old
-> dump, run `php artisan commission:backfill-receivables` once on prod after
-> restore (it's idempotent & safe).
 
 ---
 
@@ -91,7 +83,7 @@ mysqldump -u root -p --default-character-set=utf8mb4 \
 
 ## 4. Upload the dump to Coolify
 
-Get `insurehub_migrated_full_20261203.sql.gz` onto the Coolify MySQL container. Options:
+Get `insurehub_migrated_full_20261203_0808.sql.gz` onto the Coolify MySQL container. Options:
 
 - **scp** to the host, then `docker cp` into the MySQL container; or
 - Coolify file manager / a mounted volume; or
@@ -100,8 +92,8 @@ Get `insurehub_migrated_full_20261203.sql.gz` onto the Coolify MySQL container. 
 Verify the file arrived intact:
 
 ```bash
-sha256sum insurehub_migrated_full_20261203.sql.gz
-# must equal: 333e650ad0f57d26f338a1741520bed29b7315376dfde59e6e6f89607617b4c7
+sha256sum insurehub_migrated_full_20261203_0808.sql.gz
+# must equal: 37969d52f8d3df0ad374f4db225bdb84031ff3d06bb7c04e1179ddf0f3f6904e
 ```
 
 If the sha256 doesn't match, the upload corrupted — re-upload. Do not restore a
@@ -124,7 +116,7 @@ mysql -u root -p -e "DROP DATABASE IF EXISTS insurehub;
   CREATE DATABASE insurehub CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 
 # 5b. restore
-gunzip -c insurehub_migrated_full_20261203.sql.gz | \
+gunzip -c insurehub_migrated_full_20261203_0808.sql.gz | \
   mysql -u root -p --default-character-set=utf8mb4 insurehub
 ```
 
