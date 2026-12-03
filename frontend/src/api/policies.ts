@@ -359,7 +359,7 @@ export interface PaymentSummary {
 export interface PaymentRowInput {
   paymentDate: string
   amount: number
-  method: 'transfer' | 'credit_card' | 'cash'
+  method: 'transfer' | 'credit_card' | 'cash' | 'cheque' | 'directDebit'
   note?: string
   reference?: string
   proofDocumentId?: number

@@ -77,6 +77,12 @@ type PayMode = 'full' | 'less_commission' | 'with_discount' | 'split' | 'install
 
 const payee = ref<Payee>('insurehub')
 const payMode = ref<PayMode>('full')
+// Quick-win #2: the tax-formula picker and the A/B/C installment calculator are
+// auto-inferred (inferFormula / the schedule) and are plan-design controls a
+// clerk shouldn't touch while writing down a payment. Hide them behind an
+// "advanced" toggle, collapsed by default. The auto-inferred values still apply.
+const showAdvanced = ref(false)
+const showFullDetails = ref(false)  // #3: slip/reference/note optional disclosure
 const adjustment = ref<number | null>(null)
 const amountTouched = ref(false)
 
@@ -102,11 +108,13 @@ function fmt(n: number): string {
   return new Intl.NumberFormat('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n || 0)
 }
 
-type PayMethod = 'credit_card' | 'transfer' | 'cash'
+type PayMethod = 'credit_card' | 'transfer' | 'cash' | 'cheque' | 'directDebit'
 const PAY_METHODS: { value: PayMethod; label: string }[] = [
   { value: 'transfer', label: 'โอนเงิน' },
   { value: 'credit_card', label: 'บัตรเครดิต' },
   { value: 'cash', label: 'เงินสด' },
+  { value: 'cheque', label: 'เช็ค' },
+  { value: 'directDebit', label: 'หักบัญชีอัตโนมัติ' },
 ]
 
 interface PayRow {
@@ -525,7 +533,14 @@ async function submitPayments(): Promise<void> {
           </div>
         </div>
 
-        <div class="flex items-center gap-2 flex-wrap">
+        <!-- Advanced overrides toggle — auto-inferred by default, shown only on demand. -->
+        <button type="button" class="text-[11px] text-slate-400 hover:text-slate-600 inline-flex items-center gap-1"
+          @click="showAdvanced = !showAdvanced">
+          <i :class="showAdvanced ? 'pi pi-chevron-down' : 'pi pi-chevron-right'" class="text-[9px]" />
+          ปรับขั้นสูง (สูตรภาษี / แผนผ่อน) — ปกติระบบคำนวณให้อัตโนมัติ
+        </button>
+
+        <div v-if="showAdvanced" class="flex items-center gap-2 flex-wrap">
           <span class="text-[11px] text-slate-500">สูตรถอดภาษี (จากยอดจ่ายจริง):</span>
           <div class="inline-flex rounded-lg border border-slate-200 overflow-hidden">
             <button v-for="f in TAX_FORMULAS" :key="f.value" type="button"
@@ -539,7 +554,7 @@ async function submitPayments(): Promise<void> {
           </span>
         </div>
 
-        <div v-if="isInstallment" class="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3">
+        <div v-if="isInstallment && showAdvanced" class="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3">
           <div class="mb-2 text-[11px] font-medium text-indigo-800">คำนวณงวดผ่อน (ตามสูตร Insurehub)</div>
           <p v-if="scheduleApplied" class="text-[11px] text-amber-700">
             <i class="pi pi-lock mr-1" />มีการรับชำระแล้ว แผนผ่อนและจำนวนเงินต่องวดจึงล็อกตามตารางงวดของกรมธรรม์
@@ -616,6 +631,14 @@ async function submitPayments(): Promise<void> {
                   <option v-for="pm in PAY_METHODS" :key="pm.value" :value="pm.value">{{ pm.label }}</option>
                 </select>
               </div>
+            </div>
+            <!-- #3: slip / reference / note are optional — hidden until needed. -->
+            <button type="button" class="mt-2 text-[11px] text-slate-400 hover:text-slate-600 inline-flex items-center gap-1"
+              @click="showFullDetails = !showFullDetails">
+              <i :class="showFullDetails ? 'pi pi-chevron-down' : 'pi pi-chevron-right'" class="text-[9px]" />
+              เพิ่มรายละเอียด (สลิป / เลขอ้างอิง / หมายเหตุ)
+            </button>
+            <div v-if="showFullDetails" class="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
                 <label class="block text-[10px] text-slate-400 mb-0.5">สลิป / หลักฐาน</label>
                 <div class="flex items-center gap-1">
