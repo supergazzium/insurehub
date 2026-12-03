@@ -27,6 +27,7 @@ const props = defineProps<{
   premiumMode?: string | null
   typeOfPaid?: string | null
   allowedModes?: string[] | null
+  isMotor?: boolean                   // gates the plan dialog's พ.ร.บ. field
   showReminders?: boolean             // hub shows the reminder timeline too
   ensureDraft: () => Promise<void>
 }>()
@@ -475,6 +476,7 @@ async function openSlip(row: PolicyPaymentRow): Promise<void> {
       :premium-mode="premiumMode"
       :type-of-paid="typeOfPaid"
       :allowed-modes="allowedModes"
+      :is-motor="isMotor"
       :schedule-applied="scheduleApplied"
       :ensure-draft="ensureDraft"
       @close="showPlanDialog = false" @saved="onPlanSaved" />

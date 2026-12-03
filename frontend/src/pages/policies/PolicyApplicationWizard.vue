@@ -3296,6 +3296,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       :premium-mode="form.premiumMode"
       :type-of-paid="loadedTypeOfPaid"
       :allowed-modes="premiumModeOptions"
+      :is-motor="kind === 'motor'"
       :ensure-draft="ensureDraftForPayment"
       @changed="onPaymentsChanged"
     />

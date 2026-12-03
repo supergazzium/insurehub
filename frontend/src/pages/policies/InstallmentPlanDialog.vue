@@ -23,6 +23,7 @@ const props = defineProps<{
   typeOfPaid?: string | null
   scheduleApplied?: boolean           // lock when money already recorded
   allowedModes?: string[] | null      // product-allowed premium modes (filters ความถี่)
+  isMotor?: boolean                   // พ.ร.บ. (compulsory motor insurance) applies to motor only
   ensureDraft: () => Promise<void>
 }>()
 
@@ -191,7 +192,10 @@ async function save(): Promise<void> {
                 <label class="block text-[11px] text-slate-500 mb-1">จำนวนงวด</label>
                 <input v-model.number="form.count" type="number" min="1" max="120" class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm" />
               </div>
-              <div v-if="isInstallment">
+              <!-- พ.ร.บ. is compulsory MOTOR insurance — only motor (ประกันรถ)
+                   has it. Hide the field for non-motor วินาศภัย (fire / PA /
+                   health / travel), where it's meaningless. -->
+              <div v-if="isInstallment && isMotor">
                 <label class="block text-[11px] text-slate-500 mb-1">พ.ร.บ. (งวดแรก)</label>
                 <input v-model.number="form.compulsory" type="number" min="0" step="0.01" class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm" />
               </div>
