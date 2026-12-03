@@ -359,6 +359,14 @@ class PolicyController extends ApiController
             $source = ($model['ref_app_to_id'] ?? null) !== null
                 ? RenewalService::assertCanLink($tenantId, $model['ref_app_to_id'])
                 : null;
+            // F-RENEW-1: a renewal is, by definition, the SAME product as its
+            // source. The wizard sends productId (from the renewal-draft
+            // blueprint), but defend any client that links a renewal without
+            // one — inherit the source's product rather than storing a NULL
+            // product_id (which breaks premium/commission and renders as misc).
+            if ($source !== null && empty($model['product_id'])) {
+                $model['product_id'] = $source->product_id;
+            }
             // Assign directly (not via array-union `+`, which keeps a
             // client-sent null and discards the mint). Only mint when the
             // client did not supply a value (edit-draft re-save keeps it).

@@ -311,4 +311,29 @@ class RenewalFlowTest extends TestCase
         $inst = $this->getJson("/api/v1/policies/{$p->id}/installments")->assertOk()->json('data.0.periodLabel');
         $this->assertSame('1# 1/12', $inst);
     }
+
+    /**
+     * F-RENEW-1: a renewal POSTed with refAppToId but NO productId must inherit
+     * the source policy's product (a renewal is the same product as its source).
+     * The wizard always sends productId from the blueprint; this guards any
+     * client that omits it, so the renewal never persists a NULL product_id.
+     */
+    public function test_renewal_without_product_id_inherits_the_source_product(): void
+    {
+        $source = $this->makePolicy(['status' => 'expired']);
+        $this->actingAsStaff();
+
+        $payload = $this->draftPayload($source);
+        unset($payload['productId']);
+
+        $id = $this->postJson('/api/v1/policies/draft', $payload)
+            ->assertCreated()
+            ->json('data.id');
+
+        $this->assertSame(
+            (int) $source->product_id,
+            (int) Policy::find($id)->product_id,
+            'renewal must inherit the source product_id when none is sent',
+        );
+    }
 }
