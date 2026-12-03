@@ -200,7 +200,7 @@ const planVsExpected = computed<number>(() => round2(plannedTotal.value - expect
 const installmentResult = computed<InstallmentResult | null>(() => {
   const main = Number(props.mainPremium) || Number(props.expected.netPremium) || 0
   const count = Math.floor(instCount.value)
-  if (!(main > 0) || count < 2 || count > 10) return null
+  if (!(main > 0) || count < 2) return null
   try {
     return calcInstallment(main, Number(instCompulsory.value) || 0, count, instMode.value)
   } catch {
@@ -314,13 +314,12 @@ function resetOnOpen(): void {
   amountTouched.value = false
   adjustment.value = null
   const savedMode = (props.installmentMode as InstallmentMode) || 'A'
-  instMode.value = (['A', 'B', 'C'] as const).includes(savedMode) ? savedMode : 'A'
+  instMode.value = (['A', 'B', 'C', 'D'] as const).includes(savedMode) ? savedMode : 'A'
   instCompulsory.value = Number(props.compulsoryPremium) || 0
   const n = props.installmentCount ?? 1
-  // The A/B/C finance CALCULATOR only supports 2–10 งวด, so its input is
-  // clamped. The actual งวด COUNT is NOT — a plan can have 12 monthly งวด
-  // (even-split). Build the rows from the real count `n`, never the clamp.
-  instCount.value = Math.min(10, Math.max(2, n > 1 ? n : 2))
+  // The A/B/C finance calculator now supports any multi-งวด count (incl.
+  // รายเดือน = 12), matching InstallmentSchedule::plan(). No upper clamp.
+  instCount.value = Math.max(2, n > 1 ? n : 2)
   if (n > 1) {
     payMode.value = 'installment'
     rows.splice(0, rows.length, ...buildInstallmentRows(n))
@@ -575,8 +574,8 @@ async function submitPayments(): Promise<void> {
               </select>
             </div>
             <div>
-              <label class="block text-[10px] text-slate-500 mb-0.5">จำนวนงวด (2–10)</label>
-              <input v-model.number="instCount" type="number" min="2" max="10"
+              <label class="block text-[10px] text-slate-500 mb-0.5">จำนวนงวด</label>
+              <input v-model.number="instCount" type="number" min="2" max="120"
                 class="w-full border border-slate-300 rounded-md px-2 py-1 text-xs" />
             </div>
             <div>

@@ -10,7 +10,10 @@
 // there is NO final true-up, so the sum of งวด can slightly exceed the base.
 // พ.ร.บ., customer fee and customer interest are ALL loaded onto งวด 1 only.
 
-export type InstallmentMode = 'A' | 'B' | 'C'
+// A/B/C use the finance model (25% down on งวด 1 for 5+ งวด, fee/interest loaded
+// on งวด 1). D is a plain even split — every งวด equal, remainder on the last —
+// for operators who just want to divide the premium with no down-payment.
+export type InstallmentMode = 'A' | 'B' | 'C' | 'D'
 
 export interface InstallmentConfig {
   downRate: number            // default 0.25 — only for 5–10 งวด
@@ -58,9 +61,31 @@ export function calcInstallment(
   config: InstallmentConfig = DEFAULT_INSTALLMENT_CONFIG,
 ): InstallmentResult {
   const count = Math.floor(installmentCount)
-  if (count < 2 || count > 10) throw new Error('installment_count ต้องอยู่ระหว่าง 2–10')
+  // Finance model applies to any multi-งวด count (incl. รายเดือน = 12). 25% down
+  // kicks in for 5+ งวด; interest scales with count (1%/เดือน × count). Mirrors
+  // InstallmentSchedule::plan() on the backend.
+  if (count < 2) throw new Error('installment_count ต้องมากกว่าหรือเท่ากับ 2')
   if (!(mainPremium > 0)) throw new Error('main_premium ต้องมากกว่า 0')
   const compulsory = compulsoryPremium >= 0 ? compulsoryPremium : 0
+
+  // Mode D — plain even split of (main + พ.ร.บ.): every งวด equal, the rounding
+  // remainder lands on the LAST งวด. No down-payment, no fee, no interest. This
+  // is what an operator picks when 5 งวด of a non-round premium should still be
+  // equal per งวด (e.g. 10000/5 = 2000 each), unlike A's 25%-down งวด 1.
+  if (mode === 'D') {
+    const total = Math.round((mainPremium + compulsory) * 100) / 100
+    const per = Math.round((total / count) * 100) / 100
+    const lines: InstallmentLine[] = Array.from({ length: count }, (_, i) => ({
+      index: i + 1,
+      amount: i === count - 1 ? Math.round((total - per * (count - 1)) * 100) / 100 : per,
+    }))
+    return {
+      mode, installmentCount: count, firstPrincipal: per, compulsoryPremium: compulsory,
+      customerFee: 0, customerInterest: 0, installments: lines,
+      totalCustomerPayment: lines.reduce((s, l) => s + l.amount, 0),
+      agentBearsFee: false, agentBearsInterest: false, agentFeeCost: 0, agentInterestCost: 0,
+    }
+  }
 
   // 4.1 first principal — no 25% down for 2–4 งวด (งวด 1 would be too small)
   const firstPrincipal = count <= 4 ? mainPremium / count : mainPremium * config.downRate
@@ -116,9 +141,10 @@ export function calcInstallment(
 }
 
 export const INSTALLMENT_MODES: { value: InstallmentMode; label: string; hint: string }[] = [
-  { value: 'A', label: 'A — 0% ไม่มีดอก ไม่มี Fee', hint: 'ลูกค้าไม่จ่ายดอก/Fee · ตัวแทนรับภาระทั้งหมด' },
-  { value: 'B', label: 'B — 0% ไม่มีดอก มี Fee', hint: 'ลูกค้าจ่าย Fee 2% · ตัวแทนรับภาระดอกเบี้ย' },
-  { value: 'C', label: 'C — มีดอก มี Fee', hint: 'ลูกค้าจ่าย Fee 2% + ดอกเบี้ย 1%/เดือน' },
+  { value: 'A', label: 'A — ไม่คิดอะไรเลย (ลงงวดแรก)', hint: 'ไม่มีดอก/Fee · งวดแรกหนักกว่า (ดาวน์ 25% เมื่อ 5 งวดขึ้นไป) · ตัวแทนรับภาระ' },
+  { value: 'D', label: 'D — ไม่คิดอะไรเลย (หารเท่า)', hint: 'ไม่มีดอก/Fee · หารเท่าทุกงวด (เศษลงงวดสุดท้าย) · ตัวแทนรับภาระ' },
+  { value: 'B', label: 'B — คิดค่าธรรมเนียม 2%', hint: 'ลูกค้าจ่าย Fee 2% · ตัวแทนรับภาระดอกเบี้ย' },
+  { value: 'C', label: 'C — ค่าธรรมเนียม + ดอกเบี้ย', hint: 'ลูกค้าจ่าย Fee 2% + ดอกเบี้ย 1%/เดือน' },
 ]
 
 export function installmentModeLabel(mode: string | null | undefined): string {
