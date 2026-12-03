@@ -418,6 +418,11 @@ const hydrating = ref(false)
 // the (async) watcher re-derive total from net would re-add tax on top of net
 // and inflate เบี้ยรวม above the gross (the "wrong on first click" bug).
 const applyingFormula = ref(false)
+// True once the operator clicks a สูตร (tax formula) button. Until then, editing
+// เบี้ยสุทธิ must NOT auto-derive อากร/VAT — the operator keys those by hand
+// (ops request). A สูตร click, or a hydrated policy that already carries อากร/VAT,
+// turns the auto-derive on for that session.
+const formulaApplied = ref(false)
 // F-EDIT-1 — set while a programmatic writer (hydration, net→gross mirror,
 // formula) updates grossPremiumInput, so the MoneyInput's @update handler does
 // NOT mis-mark it as operator-touched. Only a genuine keystroke marks it touched.
@@ -1038,8 +1043,12 @@ watch(() => form.netPremium, (net) => {
     // Clear it so main_premium follows the edited net like the others.
     touched.mainPremium = false
   }
-  if (!touched.dutyStamp) form.dutyStamp = Math.round(net * 0.004 * 100) / 100
-  if (!touched.vat) form.vat = Math.round((net + (form.dutyStamp ?? 0)) * 0.07 * 100) / 100
+  // Auto-derive อากร/VAT from net ONLY after a สูตร has been applied. With no
+  // สูตร clicked they stay at whatever the operator entered (0 by default).
+  if (formulaApplied.value) {
+    if (!touched.dutyStamp) form.dutyStamp = Math.round(net * 0.004 * 100) / 100
+    if (!touched.vat) form.vat = Math.round((net + (form.dutyStamp ?? 0)) * 0.07 * 100) / 100
+  }
   // รวมเบี้ยที่ต้องชำระ is a derived total (the field is disabled) = net + อากร +
   // VAT — kept in sync by the dedicated watcher below, which fires on ANY of the
   // three so keying อากร 0 / VAT 0 by hand re-sums it. Not recomputed here.
@@ -1442,6 +1451,7 @@ function pickRider(idx: number, row: ProductListRow | null): void {
  *  it becomes รวมเบี้ยที่ต้องชำระ (may include rider premiums for life). */
 function applyFormula(net: number, duty: number, vat: number, gross: number) {
   applyingFormula.value = true
+  formulaApplied.value = true
   form.netPremium = round2(net)
   form.dutyStamp = round2(duty)
   form.vat = round2(vat)
@@ -1486,7 +1496,11 @@ function runFormula(n: 1 | 2 | 3 | 4) {
     } while (Math.abs(premium - prev) >= 0.01 && i < 100)
     applyFormula(premium, duty, vat, gross)
   } else if (n === 2) {
-    applyFormula(gross / 1.07, 0, 0, gross)
+    // VAT 7% only, no อากร: gross = net + VAT (VAT embedded in the gross).
+    // net = gross / 1.07, VAT = gross − net. (Previously passed 0, so VAT was
+    // silently dropped and รวมเบี้ย didn't equal net + อากร + VAT.)
+    const net2 = round2(gross / 1.07)
+    applyFormula(net2, 0, round2(gross - net2), gross)
   } else if (n === 3) {
     applyFormula(gross - 20, 20, 0, gross)
   } else {
@@ -2067,6 +2081,9 @@ async function hydrateFromDraft(id: string, renewMode = false, preset?: Record<s
     void nextTick(() => { syncingGross.value = false })
     form.dutyStamp = Number(premium.dutyStamp ?? p.dutyStamp ?? 0)
     form.vat = Number(premium.vat ?? p.vat ?? 0)
+    // A saved policy that already carries อากร/VAT was priced with a สูตร — keep
+    // auto-derive available on edit (a later net change re-derives as before).
+    if ((form.dutyStamp || 0) > 0 || (form.vat || 0) > 0) formulaApplied.value = true
     form.compulsoryPremium = Number(premium.compulsory ?? p.compulsoryPremium ?? 0)
     form.installmentMode = (installment.mode as string) ?? (p.installmentMode as string) ?? ''
     form.totalPremiumPaid = Number(premium.totalPaid ?? p.totalPremiumPaid ?? 0)
