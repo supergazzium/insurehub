@@ -280,7 +280,7 @@ function buildPlannedRows(n: number): PayRow[] {
 
 watch(payMode, (mode) => {
   if (mode === 'installment' || mode === 'split') {
-    rows.splice(0, rows.length, ...buildInstallmentRows(instCount.value))
+    rows.splice(0, rows.length, ...buildInstallmentRows(effectiveInstCount.value))
   } else {
     rows.splice(0, rows.length, blankRow())
   }
@@ -308,6 +308,9 @@ function resetOnOpen(): void {
   instMode.value = (['A', 'B', 'C'] as const).includes(savedMode) ? savedMode : 'A'
   instCompulsory.value = Number(props.compulsoryPremium) || 0
   const n = props.installmentCount ?? 1
+  // The A/B/C finance CALCULATOR only supports 2–10 งวด, so its input is
+  // clamped. The actual งวด COUNT is NOT — a plan can have 12 monthly งวด
+  // (even-split). Build the rows from the real count `n`, never the clamp.
   instCount.value = Math.min(10, Math.max(2, n > 1 ? n : 2))
   if (n > 1) {
     payMode.value = 'installment'
@@ -325,8 +328,16 @@ onMounted(() => { if (props.open) resetOnOpen() })
 watch([instMode, instCompulsory, instCount], () => {
   if (scheduleApplied.value) return
   if (payMode.value === 'installment' || payMode.value === 'split') {
-    rows.splice(0, rows.length, ...buildInstallmentRows(instCount.value))
+    rows.splice(0, rows.length, ...buildInstallmentRows(effectiveInstCount.value))
   }
+})
+
+// Real งวด count for building the payment rows — the policy's installment_term
+// (uncapped), NOT the A/B/C calculator's 2–10 clamp. Fixes 11/12-งวด plans that
+// previously truncated to 10 rows (งวด 11–12 vanished).
+const effectiveInstCount = computed(() => {
+  const n = Number(props.installmentCount) || 0
+  return n > 1 ? n : instCount.value
 })
 
 const isInstallment = computed(() => payMode.value === 'installment' || payMode.value === 'split')
