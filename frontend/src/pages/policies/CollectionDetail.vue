@@ -216,7 +216,10 @@ onMounted(load)
           </div>
           <div class="mt-1 text-[11px] text-slate-400">ชำระแล้ว {{ progressPct }}%<span v-if="data.overdueCount > 0" class="ml-2 text-rose-600">· เกินกำหนด {{ data.overdueCount }} งวด</span></div>
         </div>
-        <div v-if="canManage" class="mt-4 flex gap-2">
+        <div v-if="canManage" class="mt-4 flex flex-wrap gap-2">
+          <button type="button" class="rounded-lg border border-brand-300 px-4 py-2 text-sm text-brand-700 bg-white hover:bg-brand-50" @click="router.push({ name: 'policy-payments', params: { id } })">
+            <i class="pi pi-cog mr-1" /> จัดการแผน/การชำระเงิน
+          </button>
           <button type="button" class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700" @click="showPayment = true">
             <i class="pi pi-wallet mr-1" /> บันทึกการชำระเงิน
           </button>
