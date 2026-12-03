@@ -23,7 +23,6 @@ const props = defineProps<{
   typeOfPaid?: string | null
   scheduleApplied?: boolean           // lock when money already recorded
   allowedModes?: string[] | null      // product-allowed premium modes (filters ความถี่)
-  isMotor?: boolean                   // พ.ร.บ. (compulsory motor insurance) applies to motor only
   ensureDraft: () => Promise<void>
 }>()
 
@@ -192,13 +191,10 @@ async function save(): Promise<void> {
                 <label class="block text-[11px] text-slate-500 mb-1">จำนวนงวด</label>
                 <input v-model.number="form.count" type="number" min="1" max="120" class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm" />
               </div>
-              <!-- พ.ร.บ. is compulsory MOTOR insurance — only motor (ประกันรถ)
-                   has it. Hide the field for non-motor วินาศภัย (fire / PA /
-                   health / travel), where it's meaningless. -->
-              <div v-if="isInstallment && isMotor">
-                <label class="block text-[11px] text-slate-500 mb-1">พ.ร.บ. (งวดแรก)</label>
-                <input v-model.number="form.compulsory" type="number" min="0" step="0.01" class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm" />
-              </div>
+              <!-- พ.ร.บ. (งวดแรก) is NOT edited in the plan dialog — the compulsory
+                   premium comes from the policy itself and is folded into งวด 1 by
+                   the engine via form.compulsory (prop-sourced). -->
+
             </div>
             <p class="mt-1 text-[11px] text-slate-500"><i class="pi pi-info-circle mr-1" />{{ isNonLife ? 'ใส่จำนวนงวด = 1 คือชำระเต็มครั้งเดียว · 2 ขึ้นไป = ผ่อน' : 'รายปี (จ่ายครั้งเดียว) = ชำระเต็มครั้งเดียว ไม่ใช่การผ่อน' }}</p>
           </div>

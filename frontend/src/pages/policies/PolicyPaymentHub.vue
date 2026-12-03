@@ -49,10 +49,6 @@ const mainPremium = computed(() =>
   num(premium.value.mainPlusRider ?? premium.value.main ?? policy.value?.mainPremium),
 )
 const compulsoryPremium = computed(() => num(premium.value.compulsory))
-// พ.ร.บ. is motor-only — the plan dialog shows its field only when this is true.
-const isMotor = computed(() =>
-  ((policy.value?.risk as { kind?: string } | undefined)?.kind ?? policy.value?.productType) === 'motor',
-)
 const title = computed(() => (policy.value?.policyNo ?? policy.value?.applicationNo ?? '—') as string)
 
 async function load(): Promise<void> {
@@ -110,7 +106,6 @@ onMounted(load)
         :installment-count="installmentCount"
         :main-premium="mainPremium"
         :compulsory-premium="compulsoryPremium"
-        :is-motor="isMotor"
         :installment-mode="installmentMode"
         :premium-mode="premiumMode"
         :type-of-paid="typeOfPaid"
