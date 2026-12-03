@@ -350,12 +350,15 @@ const effectiveInstCount = computed(() => {
 
 const isInstallment = computed(() => payMode.value === 'installment' || payMode.value === 'split')
 
+// Recording-only modes. "ผ่อน" / "แบ่งชำระ" are plan-shape decisions set in the
+// "สร้าง/แก้ไขแผนการชำระเงิน" dialog, NOT picked at pay-time — so they are no longer
+// buttons here. installment/split still exist on the PayMode type and are
+// auto-applied internally (loadSchedule / resetOnOpen) so an installment policy's
+// งวด rows still render.
 const PAY_MODES: { value: PayMode; label: string }[] = [
   { value: 'full', label: 'จ่ายเต็ม' },
   { value: 'less_commission', label: 'จ่ายหักคอมมิสชั่น' },
   { value: 'with_discount', label: 'จ่ายมีส่วนลด' },
-  { value: 'split', label: 'แบ่งชำระ' },
-  { value: 'installment', label: 'ผ่อน' },
 ]
 
 function apiMessage(e: unknown): string {
