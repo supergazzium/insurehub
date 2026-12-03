@@ -12,6 +12,7 @@ import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
 import { useAuthStore } from '../../stores/auth'
 import { createPolicyPayments } from '../../api/policies'
 import { paymentMethodLabel } from '../../utils/paymentTypes'
+import { lastPaymentChannel, rememberPaymentChannel } from '../../utils/lastPaymentChannel'
 
 const route = useRoute()
 const router = useRouter()
@@ -74,7 +75,7 @@ const quickPay = ref<{
   installmentId?: string
   amount: number
   date: string
-  method: 'transfer' | 'credit_card' | 'cash'
+  method: 'transfer' | 'credit_card' | 'cash' | 'cheque' | 'directDebit'
 } | null>(null)
 const quickSaving = ref(false)
 const quickError = ref<string | null>(null)
@@ -94,7 +95,7 @@ function openQuickPay(no: number): void {
     installmentId: line.installmentId,
     amount: outstanding,
     date: todayIso(),
-    method: 'transfer',
+    method: lastPaymentChannel(),
   }
   quickError.value = null
 }
@@ -117,6 +118,7 @@ async function saveQuickPay(): Promise<void> {
         ...(q.installmentId ? { installmentId: Number(q.installmentId) } : {}),
       }],
     })
+    rememberPaymentChannel(q.method)
     quickPay.value = null
     await load()
   } catch (e: unknown) {

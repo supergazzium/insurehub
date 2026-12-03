@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { lastPaymentChannel, rememberPaymentChannel } from '../../utils/lastPaymentChannel'
 import {
   createPolicyPayments, fetchPolicyInstallments, fetchPolicyPayments, uploadPolicyDocument,
   type PaymentSummary, type PolicyInstallmentRow,
@@ -138,7 +139,7 @@ function todayStr(): string {
 }
 const today = todayStr()
 function blankRow(): PayRow {
-  return { expected: null, amount: null, date: todayStr(), method: 'transfer', note: '', reference: '', proofFile: null, proofDocumentId: null }
+  return { expected: null, amount: null, date: todayStr(), method: lastPaymentChannel(), note: '', reference: '', proofFile: null, proofDocumentId: null }
 }
 
 function rowDiff(r: PayRow): { status: 'exact' | 'over' | 'short' | 'pending'; diff: number } {
@@ -423,6 +424,7 @@ async function submitPayments(): Promise<void> {
       }),
     }
     await createPolicyPayments(policyId, payload)
+    if (entered[0]?.method) rememberPaymentChannel(entered[0].method)
     confirmFlags.value = { confirmDuplicate: false, confirmOverpay: false }
     emit('saved')
     emit('close')

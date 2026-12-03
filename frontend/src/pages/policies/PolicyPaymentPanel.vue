@@ -11,6 +11,8 @@ import { fmtDate, fmtDateTime } from '../../util/dateFormat'
 import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
 import PolicyPaymentModal, { type ExpectedPremium } from './PolicyPaymentModal.vue'
 import InstallmentPlanDialog from './InstallmentPlanDialog.vue'
+import { lastPaymentChannel, rememberPaymentChannel } from '../../utils/lastPaymentChannel'
+import { fetchReminders, type ReminderRow } from '../../api/collections'
 
 const props = defineProps<{
   policyId: string | null
@@ -25,6 +27,7 @@ const props = defineProps<{
   premiumMode?: string | null
   typeOfPaid?: string | null
   allowedModes?: string[] | null
+  showReminders?: boolean             // hub shows the reminder timeline too
   ensureDraft: () => Promise<void>
 }>()
 
@@ -33,6 +36,7 @@ const emit = defineEmits<{ (e: 'changed'): void }>()
 const rows = ref<PolicyPaymentRow[]>([])
 const summary = ref<PaymentSummary | null>(null)
 const schedule = ref<PolicyInstallmentRow[]>([])  // inline งวด table (ops request)
+const reminders = ref<ReminderRow[]>([])  // reminder timeline (hub only, Phase 3)
 const loading = ref(false)
 const loadError = ref<string | null>(null)
 const flash = ref<{ kind: 'ok' | 'error'; text: string } | null>(null)
@@ -126,6 +130,12 @@ async function load(): Promise<void> {
       const sch = await fetchPolicyInstallments(props.policyId)
       schedule.value = sch.data
     } catch { schedule.value = [] }
+    if (props.showReminders) {
+      try {
+        const rm = await fetchReminders(props.policyId)
+        reminders.value = rm.data
+      } catch { reminders.value = [] }
+    }
   } catch {
     loadError.value = 'โหลดประวัติการชำระเงินไม่สำเร็จ กรุณาลองใหม่'
   } finally {
@@ -133,6 +143,10 @@ async function load(): Promise<void> {
   }
 }
 watch(() => props.policyId, () => { void load() }, { immediate: true })
+
+function reminderChannelLabel(c: string): string {
+  return ({ phone: 'โทรศัพท์', line: 'LINE', email: 'อีเมล', sms: 'SMS', inperson: 'พบตัว', other: 'อื่นๆ' } as Record<string, string>)[c] ?? c
+}
 
 function notify(kind: 'ok' | 'error', text: string): void {
   flash.value = { kind, text }
@@ -156,7 +170,7 @@ async function onSaved(): Promise<void> {
 }
 
 // ── Inline quick-pay one งวด (no modal) ──────────────────────────────────
-const quickPay = ref<{ no: number; installmentId?: string; amount: number; date: string; method: 'transfer' | 'credit_card' | 'cash' } | null>(null)
+const quickPay = ref<{ no: number; installmentId?: string; amount: number; date: string; method: 'transfer' | 'credit_card' | 'cash' | 'cheque' | 'directDebit' } | null>(null)
 const quickSaving = ref(false)
 const quickError = ref<string | null>(null)
 
@@ -173,7 +187,7 @@ function openQuickPay(no: number): void {
     installmentId: line.id,
     amount: Math.max(0, Math.round((line.amountDue - (line.amountPaid || 0)) * 100) / 100),
     date: todayIso(),
-    method: 'transfer',
+    method: lastPaymentChannel(),
   }
   quickError.value = null
 }
@@ -194,6 +208,7 @@ async function saveQuickPay(): Promise<void> {
         ...(q.installmentId ? { installmentId: Number(q.installmentId) } : {}),
       }],
     })
+    rememberPaymentChannel(q.method)
     quickPay.value = null
     await load()
     emit('changed')
@@ -427,6 +442,25 @@ async function openSlip(row: PolicyPaymentRow): Promise<void> {
         <p class="mt-2 text-[11px] text-slate-400">
           {{ liveCount }} รายการที่ใช้งาน<span v-if="rows.length > liveCount"> · {{ rows.length - liveCount }} รายการที่ยกเลิก (เก็บไว้เป็นประวัติ ไม่นับในยอด)</span>
         </p>
+      </div>
+
+      <!-- Reminder timeline (hub only) — the "see payments + follow-ups together"
+           overview. Payment history above is the money record; this is the
+           chasing record (ทวง). -->
+      <div v-if="showReminders && reminders.length" class="mt-5">
+        <h3 class="mb-2 text-sm font-semibold text-slate-700">ประวัติการทวง ({{ reminders.length }})</h3>
+        <ul class="divide-y divide-slate-100 text-sm">
+          <li v-for="rm in reminders" :key="rm.id" class="py-2">
+            <div class="flex items-center justify-between">
+              <span class="text-slate-700">
+                <i class="pi pi-bell text-[10px] text-amber-500 mr-1" />{{ reminderChannelLabel(rm.channel) }}
+                <span v-if="rm.installmentNo" class="text-slate-400"> · งวดที่ {{ rm.installmentNo }}</span>
+              </span>
+              <span class="text-[11px] text-slate-400">{{ rm.createdAt ? fmtDate(rm.createdAt) : '' }}</span>
+            </div>
+            <div v-if="rm.note" class="text-xs text-slate-500">{{ rm.note }}</div>
+          </li>
+        </ul>
       </div>
     </template>
     <p v-else class="mt-4 text-xs text-slate-400">กด “บันทึกการชำระเงิน” ระบบจะบันทึกร่างกรมธรรม์ให้อัตโนมัติ แล้วจึงเปิดหน้ากรอกการชำระเงิน</p>
