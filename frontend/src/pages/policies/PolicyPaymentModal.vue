@@ -453,7 +453,16 @@ async function submitPayments(): Promise<void> {
           <i class="pi pi-lock mr-1.5" />บัญชีของคุณไม่มีสิทธิ์บันทึกการชำระเงิน กรุณาติดต่อผู้ดูแลระบบ
         </div>
 
-        <div>
+        <!-- Record-payment is lean by default: payee + pay-mode are plan-shape
+             decisions (now set in "สร้าง/แก้ไขแผนการชำระเงิน"), so they live under
+             "แบบกำหนดเอง" here. The default view = summary + amount/date/channel. -->
+        <button type="button" class="text-[11px] text-slate-400 hover:text-slate-600 inline-flex items-center gap-1"
+          @click="showAdvanced = !showAdvanced">
+          <i :class="showAdvanced ? 'pi pi-chevron-down' : 'pi pi-chevron-right'" class="text-[9px]" />
+          แบบกำหนดเอง (ชำระให้ใคร / รูปแบบ / สูตรภาษี) — ปกติไม่ต้องแตะ
+        </button>
+
+        <div v-if="showAdvanced">
           <div class="text-xs uppercase tracking-wider text-slate-400 mb-2">1. ชำระให้</div>
           <div class="flex flex-wrap gap-2">
             <label :class="['flex-1 min-w-[180px] flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer text-sm transition-colors',
@@ -472,7 +481,7 @@ async function submitPayments(): Promise<void> {
           </p>
         </div>
 
-        <div>
+        <div v-if="showAdvanced">
           <div class="text-xs uppercase tracking-wider text-slate-400 mb-2">2. รูปแบบการชำระ</div>
           <div class="flex flex-wrap gap-2">
             <button v-for="m in PAY_MODES" :key="m.value" type="button" @click="payMode = m.value"
@@ -532,13 +541,6 @@ async function submitPayments(): Promise<void> {
             </p>
           </div>
         </div>
-
-        <!-- Advanced overrides toggle — auto-inferred by default, shown only on demand. -->
-        <button type="button" class="text-[11px] text-slate-400 hover:text-slate-600 inline-flex items-center gap-1"
-          @click="showAdvanced = !showAdvanced">
-          <i :class="showAdvanced ? 'pi pi-chevron-down' : 'pi pi-chevron-right'" class="text-[9px]" />
-          ปรับขั้นสูง (สูตรภาษี / แผนผ่อน) — ปกติระบบคำนวณให้อัตโนมัติ
-        </button>
 
         <div v-if="showAdvanced" class="flex items-center gap-2 flex-wrap">
           <span class="text-[11px] text-slate-500">สูตรถอดภาษี (จากยอดจ่ายจริง):</span>
