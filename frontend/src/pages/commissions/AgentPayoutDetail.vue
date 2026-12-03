@@ -21,8 +21,8 @@ const totals = ref<{ itemCount: number; totalAmount: number; whtAmount?: number;
 const loading = ref(true)
 const error = ref<string | null>(null)
 
-const money = (n: number) =>
-  n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const money = (n: number | null | undefined) =>
+  (n ?? 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 const vatLabel = computed(() => {
   const t = agent.value?.vatType
