@@ -568,11 +568,9 @@ async function submitPayments(): Promise<void> {
               <input :value="Number(mainPremium) || expected.netPremium" type="number" readonly
                 class="w-full border border-slate-200 bg-slate-50 rounded-md px-2 py-1 text-xs text-slate-500" />
             </div>
-            <div>
-              <label class="block text-[10px] text-slate-500 mb-0.5">พ.ร.บ. (งวดแรก)</label>
-              <input v-model.number="instCompulsory" type="number" min="0" step="0.01"
-                class="w-full border border-slate-300 rounded-md px-2 py-1 text-xs" />
-            </div>
+            <!-- พ.ร.บ. (งวดแรก) is not edited in the record popup — it comes from
+                 the policy's compulsory_premium (prop) and the plan dialog. The
+                 calculator still folds it into งวด 1 via instCompulsory. -->
           </fieldset>
           <p class="mt-1 text-[10px] text-slate-500">
             {{ INSTALLMENT_MODES.find((m) => m.value === instMode)?.hint }}
