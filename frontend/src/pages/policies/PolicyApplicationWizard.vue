@@ -1496,7 +1496,11 @@ function runFormula(n: 1 | 2 | 3 | 4) {
     } while (Math.abs(premium - prev) >= 0.01 && i < 100)
     applyFormula(premium, duty, vat, gross)
   } else if (n === 2) {
-    applyFormula(gross / 1.07, 0, 0, gross)
+    // VAT 7% only, no อากร: gross = net + VAT (VAT embedded in the gross).
+    // net = gross / 1.07, VAT = gross − net. (Previously passed 0, so VAT was
+    // silently dropped and รวมเบี้ย didn't equal net + อากร + VAT.)
+    const net2 = round2(gross / 1.07)
+    applyFormula(net2, 0, round2(gross - net2), gross)
   } else if (n === 3) {
     applyFormula(gross - 20, 20, 0, gross)
   } else {
