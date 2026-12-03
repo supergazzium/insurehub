@@ -115,7 +115,7 @@ export interface AgentDetailItem {
   applicationNo: string | null
   basePremium: number
   agentCommission: number
-  riderCommission: number
+  riderCommission?: number
   amount: number
   amountSource: string
   policyDate: string | null
