@@ -35,15 +35,13 @@ const ALL_FREQ: { value: PremiumMode; label: string; count: number }[] = [
   { value: 'semiannual', label: 'ราย 6 เดือน', count: 2 },
   { value: 'annual', label: 'รายปี (จ่ายครั้งเดียว)', count: 1 },
 ]
-// Only offer frequencies the product allows (backend rejects the rest). When the
-// product list is unknown, offer all.
-const FREQ = computed(() => {
-  const allowed = props.allowedModes
-  if (!allowed || allowed.length === 0) return ALL_FREQ
-  const set = new Set(allowed.map((m) => m === 'single' ? 'annual' : m))
-  const list = ALL_FREQ.filter((f) => set.has(f.value))
-  return list.length > 0 ? list : ALL_FREQ.filter((f) => f.value === 'annual')
-})
+// An InsureHub installment plan is about how the CUSTOMER repays InsureHub, not
+// how the carrier bills — so every product (incl. วินาศภัย, which the carrier
+// bills รายปี) can be split into งวด. The frequency here is a count preset
+// (รายเดือน→12, ราย 3 เดือน→4, …); it is NOT written back to the policy's
+// premium_mode (that stays the carrier's cadence). So offer the full list
+// regardless of the product's allowed_premium_modes.
+const FREQ = computed(() => ALL_FREQ)
 
 const form = reactive({
   payee: 'insurehub' as 'insurehub' | 'carrier',   // ผ่อนไปที่ใคร
@@ -63,10 +61,12 @@ watch(() => props.open, (o) => {
   form.payee = props.typeOfPaid === 'split' ? 'carrier' : 'insurehub'
   const m = (props.installmentMode ?? '').toUpperCase()
   form.mode = (['A', 'B', 'C'] as const).includes(m as InstallmentMode) ? (m as InstallmentMode) : 'A'
-  const pm = (props.premiumMode ?? '') as PremiumMode
-  form.frequency = FREQ.value.some((f) => f.value === pm) ? pm : 'quarterly'
-  const fromFreq = FREQ.value.find((f) => f.value === form.frequency)?.count ?? 4
-  form.count = Number(props.installmentCount) > 1 ? Number(props.installmentCount) : fromFreq
+  // Source of truth for งวด is installmentCount (= installment_term); the
+  // frequency is the matching preset (12→รายเดือน, 4→ราย 3 เดือน, …). We no
+  // longer read premiumMode here, so a saved plan reopens with its real count.
+  const savedCount = Number(props.installmentCount) > 1 ? Number(props.installmentCount) : 0
+  form.count = savedCount || 4
+  form.frequency = ALL_FREQ.find((f) => f.count === form.count)?.value ?? 'quarterly'
   form.compulsory = Number(props.compulsoryPremium) || 0
 })
 
@@ -110,10 +110,14 @@ async function save(): Promise<void> {
   try {
     if (!props.policyId) { await props.ensureDraft() }
     if (!props.policyId) { saving.value = false; return }
+    // Do NOT write premiumMode — the งวด count rides on installmentTerm, and the
+    // schedule engine (InstallmentSchedule::plan) splits off installment_term ≥ 2
+    // with monthly spacing for A/B/C plans. Overwriting premium_mode to the
+    // installment frequency would (a) misreport the carrier's billing cadence and
+    // (b) 422 for products whose allowed_premium_modes is รายปี only (วินาศภัย).
     await patchPolicySection(props.policyId, 'payment', {
       typeOfPaid: form.payee === 'carrier' ? 'split' : 'installment',
       installmentMode: isInstallment.value ? form.mode : null,
-      premiumMode: form.frequency,
       installmentTerm: isInstallment.value ? form.count : null,
     })
     emit('saved')

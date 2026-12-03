@@ -1836,6 +1836,37 @@ function buildDraftPayload(): Record<string, unknown> {
       out.risk = { kind: schema.kind, data: riskData }
     }
   }
+
+  // Riders + beneficiaries must reach their OWN relation tables (policy_riders
+  // / policy_beneficiaries) — that's what InstallmentSchedule, mainPlusRider,
+  // and commission all read. The schema renderer keys both section arrays under
+  // `rows`, so they can't be distinguished inside risk_data (they collide to a
+  // single `rows`). Emit them as explicit top-level `riders`/`beneficiaries`
+  // arrays, which syncChildren() persists to the right tables with no collision.
+  const riderSrc = Array.isArray(form.risk['riders.rows']) ? form.risk['riders.rows'] as Record<string, unknown>[] : []
+  const riders = riderSrc
+    .filter((r) => (typeof r?.name === 'string' && r.name.trim()) || Number(r?.premium) > 0)
+    .map((r, i) => ({
+      name: (typeof r.name === 'string' ? r.name : '') || `สัญญาเพิ่มเติม #${i + 1}`,
+      premium: Number(r.premium) || 0,
+      slot: i + 1,
+      comRateInh: Number.isFinite(Number(r.rate_inh)) ? Number(r.rate_inh) : null,
+      comRateAg: Number.isFinite(Number(r.rate_ag)) ? Number(r.rate_ag) : null,
+      notes: typeof r.notes === 'string' ? r.notes : null,
+    }))
+  if (riders.length > 0) out.riders = riders
+
+  const benefSrc = Array.isArray(form.risk['beneficiaries.rows']) ? form.risk['beneficiaries.rows'] as Record<string, unknown>[] : []
+  const beneficiaries = benefSrc
+    .filter((b) => typeof b?.name === 'string' && b.name.trim())
+    .map((b, i) => ({
+      name: String(b.name),
+      relation: typeof b.relation === 'string' ? b.relation : null,
+      share: Number(b.share) || 0,
+      slot: i + 1,
+    }))
+  if (beneficiaries.length > 0) out.beneficiaries = beneficiaries
+
   return out
 }
 
