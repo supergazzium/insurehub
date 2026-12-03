@@ -3229,6 +3229,9 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       :main-premium="Number(form.mainPremium) || 0"
       :compulsory-premium="Number(form.compulsoryPremium) || 0"
       :installment-mode="form.installmentMode"
+      :premium-mode="form.premiumMode"
+      :type-of-paid="form.typeOfPaid"
+      :allowed-modes="premiumModeOptions"
       :ensure-draft="ensureDraftForPayment"
       @changed="onPaymentsChanged"
     />
