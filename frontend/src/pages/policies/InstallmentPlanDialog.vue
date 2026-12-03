@@ -165,6 +165,7 @@ async function save(): Promise<void> {
                 <div class="flex items-center gap-2 font-medium text-slate-800">
                   <input type="radio" :value="m.value" v-model="form.mode" class="accent-brand-500" />
                   <span v-if="m.value === 'A'">ไม่คิดอะไรเลย</span>
+                  <span v-else-if="m.value === 'D'">ไม่คิดอะไรเลย-หารเท่าทุกงวด</span>
                   <span v-else-if="m.value === 'B'">คิดค่าธรรมเนียม 2%</span>
                   <span v-else>คิดดอกเบี้ย + ค่าธรรมเนียม</span>
                 </div>
