@@ -38,7 +38,15 @@ class PolicyPaymentInstallmentObserver
         try {
             $policy = $payment->policy()->first();
             if ($policy !== null) {
-                app(InstallmentSchedule::class)->reallocate($policy);
+                $schedule = app(InstallmentSchedule::class);
+                // Materialise the schedule if the policy has an installment plan
+                // (จำนวนงวด ≥ 2) but no งวด rows yet — e.g. the first payment on a
+                // draft 12-งวด policy. sync() is a no-op once rows exist / money
+                // is applied, so this is safe to call on every payment.
+                if ((int) ($policy->installment_term ?? 0) >= 2 && $policy->installments()->doesntExist()) {
+                    $schedule->sync($policy);
+                }
+                $schedule->reallocate($policy);
             }
         } catch (\Throwable $e) {
             Log::warning('Installment reallocation failed', [
