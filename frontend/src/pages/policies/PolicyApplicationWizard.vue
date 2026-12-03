@@ -111,6 +111,15 @@ const draftId = ref<string | null>(props.id ?? null)
 // policy is past 'draft', autosave must use the general PATCH /policies/{id}
 // instead of /draft (which rejects non-draft rows).
 const loadedStatus = ref<string | null>(null)
+// #39b — the status is edited inline from the header badge (click → popover).
+// Only meaningful once the policy exists (draftId set); closes on outside click.
+const statusEditOpen = ref(false)
+// The status the badge shows. A pending edit (form.status) wins the moment the
+// user picks one — even on a draft — so the badge reflects the change live;
+// otherwise fall back to the loaded status, then 'draft'.
+const displayStatus = computed<PolicyStatus>(
+  () => (form.status || loadedStatus.value || 'draft') as PolicyStatus,
+)
 const isDraftMode = computed(() => loadedStatus.value === null || loadedStatus.value === 'draft')
 
 const verifyOn = ref(false)
@@ -2324,10 +2333,39 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
           {{ form.applicationNo || (draftId ? `#${draftId}` : t('policyCreate.title')) }}
         </h1>
         <div class="mt-1 flex items-center gap-2 text-xs flex-wrap">
-          <!-- Header shows the current status as a badge; edit it via the
-               "สถานะกรมธรรม์" dropdown in the ผู้เอาประกัน section. -->
-          <span :class="['inline-flex px-2 py-0.5 rounded', statusBadgeClass(((!isDraftMode && form.status) || loadedStatus || 'draft') as PolicyStatus)]">
-            {{ t(`policies.status.${(!isDraftMode && form.status) || loadedStatus || 'draft'}`) }}
+          <!-- #39b — the status badge IS the editor: click it to open a small
+               popover with the สถานะกรมธรรม์ picker. Read-only (plain badge)
+               until the policy exists (draftId); editable from then on. -->
+          <template v-if="draftId">
+            <div class="relative inline-flex">
+              <button type="button" data-testid="status-badge-edit"
+                :class="['inline-flex items-center gap-1 px-2 py-0.5 rounded hover:ring-2 hover:ring-brand-200 transition', statusBadgeClass(displayStatus)]"
+                :title="t('policyCreate.statusHint')"
+                @click="statusEditOpen = !statusEditOpen">
+                {{ t(`policies.status.${displayStatus}`) }}
+                <i class="pi pi-chevron-down text-[9px] opacity-70" />
+              </button>
+              <!-- Invisible backdrop dismisses the popover on outside click. -->
+              <div v-if="statusEditOpen" class="fixed inset-0 z-40" @click="statusEditOpen = false" />
+              <div v-if="statusEditOpen"
+                class="absolute left-0 top-full mt-1 z-50 w-56 rounded-lg border border-slate-200 bg-white p-2 shadow-lg"
+                data-testid="status-edit-popover">
+                <div class="text-[11px] font-medium text-slate-500 mb-1 px-1">{{ t('policyCreate.statusLabel') }}</div>
+                <!-- Bind to displayStatus (never blank) and write the chosen
+                     code back to form.status, which is what the save payload
+                     sends. A fresh draft has form.status === '' — displayStatus
+                     keeps the dropdown on the real current status regardless. -->
+                <select :value="displayStatus" data-testid="status-select"
+                  class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:border-brand-400"
+                  @change="form.status = ($event.target as HTMLSelectElement).value; statusEditOpen = false">
+                  <option v-for="s in statusOptions" :key="s.code" :value="s.code">{{ s.nameTh }}</option>
+                </select>
+                <p class="text-[10px] text-slate-400 mt-1 px-1">{{ t('policyCreate.statusHint') }}</p>
+              </div>
+            </div>
+          </template>
+          <span v-else :class="['inline-flex px-2 py-0.5 rounded', statusBadgeClass((loadedStatus || 'draft') as PolicyStatus)]">
+            {{ t(`policies.status.${loadedStatus || 'draft'}`) }}
           </span>
           <!-- ปีของกรมธรรม์ / ปีของลูกค้า — stored values (task 1.4) -->
           <span v-if="form.policyYear" class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-100">
@@ -2626,16 +2664,10 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
           />
         </FormField>
 
-        <!-- #39 — สถานะกรมธรรม์ moved to the bottom of the section so the
-             data-entry flow runs identity → customer → agent → status without
-             the status dropdown interrupting mid-grid. Editable once the
-             policy exists (draft or beyond); options from policy_statuses. -->
-        <FormField v-if="draftId" :label="t('policyCreate.statusLabel')" :hint="t('policyCreate.statusHint')">
-          <select v-model="form.status"
-            class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:border-brand-400">
-            <option v-for="s in statusOptions" :key="s.code" :value="s.code">{{ s.nameTh }}</option>
-          </select>
-        </FormField>
+        <!-- #39b — the สถานะกรมธรรม์ editor moved OUT of this data-entry section
+             up to the header badge (click the badge to edit). Status is a
+             lifecycle attribute, not customer/agent data, so it no longer
+             clutters the identity grid. -->
       </div>
     </section>
 
