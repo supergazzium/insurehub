@@ -43,7 +43,11 @@ const installmentMode = computed(() => (installment.value.mode ?? policy.value?.
 const premiumMode = computed(() => (policy.value?.premiumMode ?? null) as string | null)
 const typeOfPaid = computed(() => (installment.value.typeOfPaid ?? policy.value?.typeOfPaid ?? null) as string | null)
 const carrierLabel = computed(() => (policy.value?.carrierName ?? '') as string)
-const mainPremium = computed(() => num(premium.value.main ?? policy.value?.mainPremium))
+// Base the plan/preview on main + Σ riders (server-computed, matches
+// InstallmentSchedule::plan()). Fall back to main alone for older payloads.
+const mainPremium = computed(() =>
+  num(premium.value.mainPlusRider ?? premium.value.main ?? policy.value?.mainPremium),
+)
 const compulsoryPremium = computed(() => num(premium.value.compulsory))
 const title = computed(() => (policy.value?.policyNo ?? policy.value?.applicationNo ?? '—') as string)
 

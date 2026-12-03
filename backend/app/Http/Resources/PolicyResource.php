@@ -130,6 +130,15 @@ class PolicyResource extends JsonResource
             // Premium breakdown — populated by the legacy importer.
             'premium' => [
                 'main' => $this->main_premium !== null ? (float) $this->main_premium : null,
+                // เบี้ยหลัก + Σ เบี้ยสัญญาเพิ่มเติม — the base an instalment plan must
+                // split (matches InstallmentSchedule::plan()). The payment hub /
+                // plan dialog use THIS, not `main` alone, so a life policy's rider
+                // premiums are included in the per-งวด amount.
+                'mainPlusRider' => (float) round(
+                    (float) ($this->main_premium ?? 0)
+                    + (float) ($this->relationLoaded('riders') ? $this->riders->sum('premium') : $this->riders()->sum('premium')),
+                    2,
+                ),
                 'net' => $this->net_premium !== null ? (float) $this->net_premium : null,
                 'dutyStamp' => $this->duty_stamp !== null ? (float) $this->duty_stamp : null,
                 'vat' => $this->vat !== null ? (float) $this->vat : null,
