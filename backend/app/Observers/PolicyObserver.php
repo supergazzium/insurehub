@@ -47,9 +47,26 @@ class PolicyObserver
 
         // Rows imported / seeded straight into issued|active get their
         // schedule now; normal policies get it when they're issued (below).
-        if (in_array($policy->status, InstallmentSchedule::SCHEDULED_STATUSES, true)) {
+        // A policy created with an installment plan (จำนวนงวด ≥ 2) also gets its
+        // งวด materialised immediately — even as a draft — so the operator can
+        // see "รอชำระ" งวด and record payments against them without the payment
+        // modal re-creating the plan each time (ops request).
+        if ($this->scheduleEligible($policy)) {
             $this->syncInstallments($policy);
         }
+    }
+
+    /**
+     * A policy carries a live schedule when it's issued/active, OR (new) when it
+     * has a real installment plan (installment_term ≥ 2) regardless of status —
+     * so a draft with 12 งวด shows its 12 "รอชำระ" rows from creation.
+     */
+    private function scheduleEligible(Policy $policy): bool
+    {
+        if (in_array($policy->status, InstallmentSchedule::SCHEDULED_STATUSES, true)) {
+            return true;
+        }
+        return (int) ($policy->installment_term ?? 0) >= 2;
     }
 
     /**
@@ -66,10 +83,9 @@ class PolicyObserver
             $this->logTrackedChange($policy, 'approvalUpdated', Policy::APPROVAL_COLUMNS);
         }
 
-        $entered = $policy->wasChanged('status')
-            && in_array($policy->status, InstallmentSchedule::SCHEDULED_STATUSES, true);
+        $entered = $policy->wasChanged('status') && $this->scheduleEligible($policy);
         $replan = $policy->wasChanged(InstallmentSchedule::PLAN_COLUMNS)
-            && in_array($policy->status, InstallmentSchedule::SCHEDULED_STATUSES, true);
+            && $this->scheduleEligible($policy);
         if ($entered || $replan) {
             $this->syncInstallments($policy);
         }
