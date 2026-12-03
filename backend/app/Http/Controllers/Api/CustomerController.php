@@ -50,7 +50,7 @@ class CustomerController extends ApiController
                 // juristic + tax + passport are needed so the list row can
                 // render corporate / foreign customer names + identity numbers.
                 'c.juristic_name', 'c.tax_id', 'c.passport',
-                'c.id_card', 'c.phone', 'c.tel_phone', 'c.email', 'c.province', 'c.gender',
+                'c.id_card', 'c.phone', 'c.tel_phone', 'c.email', 'c.province', 'c.gender', 'c.birth_date',
                 'c.assigned_agent_id',
                 'c.active', 'c.registered_at',
                 'a.agent_code as assigned_agent_code',

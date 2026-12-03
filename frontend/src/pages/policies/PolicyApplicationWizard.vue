@@ -589,7 +589,10 @@ const commissionBandWarning = computed<string>(() => {
 
   const sa = Number(form.coverage) || 0
   // entry age = effective year - birth year (from the life risk bag)
-  const birthStr = form.risk['insured_person.birth_date'] as string | undefined
+  // Insured person = customer (identity fields removed from the risk form).
+  // Age uses the selected customer's birth date; fall back to any legacy
+  // insured_person.birth_date still carried by an old draft.
+  const birthStr = (customerPicked.value?.birthDate || form.risk['insured_person.birth_date']) as string | undefined
   const effStr = form.effectiveDate
   let age: number | null = null
   if (birthStr && effStr) {
@@ -854,7 +857,7 @@ const coverageEndPreview = computed<string | null>(() => {
     return d.toLocaleDateString('sv-SE')
   }
   if (effectiveCoverageBasis.value === 'age') {
-    const birth = form.risk['insured_person.birth_date'] as string | undefined
+    const birth = (customerPicked.value?.birthDate || form.risk['insured_person.birth_date']) as string | undefined
     const age = effectiveCoverageToAge.value
     return birth && age ? addYears(birth, age) : null
   }

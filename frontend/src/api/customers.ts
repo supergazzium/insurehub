@@ -25,6 +25,7 @@ export interface CustomerListRow {
   email: string
   province: string
   gender?: string | null
+  birthDate?: string
   totalPremium?: number
   tier?: { key: string; label: string } | null
   assignedAgentId: string | null

@@ -35,6 +35,7 @@ class CustomerListResource extends JsonResource
             'email' => $this->email ?? '',
             'province' => $this->province ?? '',
             'gender' => $this->gender ?? '',
+            'birthDate' => $this->birth_date instanceof \DateTimeInterface ? $this->birth_date->format('Y-m-d') : ($this->birth_date ?? ''),
             'totalPremium' => (float) ($this->total_premium ?? 0),
             'tier' => ($this->tier ?? null) !== null ? ['key' => $this->tier, 'label' => $this->tier_label ?? $this->tier] : null,
             'assignedAgentId' => $this->assigned_agent_id !== null ? (string) $this->assigned_agent_id : null,
