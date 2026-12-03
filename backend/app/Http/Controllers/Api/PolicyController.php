@@ -722,7 +722,7 @@ class PolicyController extends ApiController
             'typeOfPaidNote' => ['sometimes', 'nullable', 'string', 'max:255'],
             'financeCompany' => ['sometimes', 'nullable', 'string', 'max:128'],
             'installmentTerm' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:120'],
-            'installmentMode' => ['sometimes', 'nullable', 'string', 'in:A,B,C'],
+            'installmentMode' => ['sometimes', 'nullable', 'string', 'in:A,B,C,D'],
             'firstDueInst' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'nextDueInst' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'firstDueInstDate' => ['sometimes', 'nullable', 'date'],

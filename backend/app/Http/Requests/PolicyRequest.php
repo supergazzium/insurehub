@@ -52,7 +52,7 @@ class PolicyRequest extends FormRequest
             'dutyStamp' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'vat' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'compulsoryPremium' => ['sometimes', 'nullable', 'numeric', 'min:0'],
-            'installmentMode' => ['sometimes', 'nullable', 'string', 'in:A,B,C'],
+            'installmentMode' => ['sometimes', 'nullable', 'string', 'in:A,B,C,D'],
             'whtStatus' => ['sometimes', 'nullable', 'string', 'max:32'],
             'whtAmt' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'totalPremiumPaid' => ['sometimes', 'nullable', 'numeric', 'min:0'],

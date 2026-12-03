@@ -71,8 +71,20 @@ class InstallmentSchedule
         $count = $term >= 2 ? $term : PremiumMode::installmentsFor($policy->premium_mode);
         $mode = $policy->installment_mode;
 
-        if (in_array($mode, ['A', 'B', 'C'], true) && $count >= 2 && $count <= 10 && $main > 0) {
+        // Finance plan (down-payment + fee/interest on งวด 1) applies to EVERY
+        // multi-งวด count, not just 2–10. A รายเดือน (12-งวด) plan previously fell
+        // through to evenSplit, which silently dropped the customer fee/interest
+        // so mode B/C billed the same as A. financePlan is count-agnostic (25%
+        // down for 5+ งวด, interest = 1%/เดือน × count), so it is correct for 12.
+        //
+        // Mode D is a plain even split — every งวด equal (remainder on the last),
+        // no down-payment/fee/interest — so it routes to evenSplit with monthly
+        // spacing (งวด ล้วนเท่ากัน, จ่ายรายเดือน).
+        if (in_array($mode, ['A', 'B', 'C'], true) && $count >= 2 && $main > 0) {
             $amounts = self::financePlan($main, $compulsory, $count, $mode);
+            $step = 1;
+        } elseif ($mode === 'D' && $count >= 2 && $main > 0) {
+            $amounts = self::evenSplit($total, $count);
             $step = 1;
         } else {
             $amounts = self::evenSplit($total, $count);

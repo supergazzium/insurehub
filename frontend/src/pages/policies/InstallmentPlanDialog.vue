@@ -43,6 +43,16 @@ const ALL_FREQ: { value: PremiumMode; label: string; count: number }[] = [
 // regardless of the product's allowed_premium_modes.
 const FREQ = computed(() => ALL_FREQ)
 
+// Non-life (วินาศภัย): the carrier bills รายปี, so the "ความถี่" preset is a
+// fiction that only confuses. For these products we hide the frequency dropdown
+// and let the operator type จำนวนงวด directly. Signal: the product offers no
+// sub-annual billing mode.
+const isNonLife = computed(() => {
+  const a = props.allowedModes
+  if (!a || a.length === 0) return true   // unknown → treat as non-life (annual)
+  return !a.some((m) => m === 'monthly' || m === 'quarterly' || m === 'semiannual')
+})
+
 const form = reactive({
   payee: 'insurehub' as 'insurehub' | 'carrier',   // ผ่อนไปที่ใคร
   mode: 'A' as InstallmentMode,                     // คิดดอกแบบไหน
@@ -60,12 +70,14 @@ watch(() => props.open, (o) => {
   error.value = null
   form.payee = props.typeOfPaid === 'split' ? 'carrier' : 'insurehub'
   const m = (props.installmentMode ?? '').toUpperCase()
-  form.mode = (['A', 'B', 'C'] as const).includes(m as InstallmentMode) ? (m as InstallmentMode) : 'A'
+  form.mode = (['A', 'B', 'C', 'D'] as const).includes(m as InstallmentMode) ? (m as InstallmentMode) : 'A'
   // Source of truth for งวด is installmentCount (= installment_term); the
   // frequency is the matching preset (12→รายเดือน, 4→ราย 3 เดือน, …). We no
   // longer read premiumMode here, so a saved plan reopens with its real count.
+  // Non-life has no frequency UI, so default it straight to a 2-งวด plan the
+  // operator can edit; life keeps the quarterly default.
   const savedCount = Number(props.installmentCount) > 1 ? Number(props.installmentCount) : 0
-  form.count = savedCount || 4
+  form.count = savedCount || (isNonLife.value ? 2 : 4)
   form.frequency = ALL_FREQ.find((f) => f.count === form.count)?.value ?? 'quarterly'
   form.compulsory = Number(props.compulsoryPremium) || 0
 })
@@ -79,26 +91,12 @@ watch(() => form.frequency, (f) => {
 const isInstallment = computed(() => form.count >= 2)
 const mainBase = computed(() => Number(props.mainPremium) || 0)
 
-// Live preview — mirrors InstallmentSchedule::plan(). A/B/C math for 2–10 งวด,
-// even split beyond that; both ceiling-rounded like the backend.
+// Live preview — mirrors InstallmentSchedule::plan() for EVERY multi-งวด count.
+// The A/B/C finance model (down-payment + fee/interest on งวด 1) now covers
+// รายเดือน (12 งวด) too, so mode B/C changes the schedule at any frequency.
 const preview = computed<InstallmentResult | null>(() => {
   if (!isInstallment.value || mainBase.value <= 0) return null
-  if (form.count >= 2 && form.count <= 10) {
-    try { return calcInstallment(mainBase.value, form.compulsory, form.count, form.mode) } catch { return null }
-  }
-  // > 10 งวด: even split of (main + compulsory), no A/B/C fee/interest.
-  const total = mainBase.value + (form.compulsory || 0)
-  const per = Math.round((total / form.count) * 100) / 100
-  const lines = Array.from({ length: form.count }, (_, i) => ({
-    index: i + 1,
-    amount: i === form.count - 1 ? Math.round((total - per * (form.count - 1)) * 100) / 100 : per,
-  }))
-  return {
-    mode: form.mode, installmentCount: form.count, firstPrincipal: per, compulsoryPremium: form.compulsory,
-    customerFee: 0, customerInterest: 0, installments: lines,
-    totalCustomerPayment: lines.reduce((s, l) => s + l.amount, 0),
-    agentBearsFee: false, agentBearsInterest: false, agentFeeCost: 0, agentInterestCost: 0,
-  }
+  try { return calcInstallment(mainBase.value, form.compulsory, form.count, form.mode) } catch { return null }
 })
 
 const fmt = (n: number) => (n || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -176,26 +174,28 @@ async function save(): Promise<void> {
             </div>
           </div>
 
-          <!-- ③ ความถี่ / จำนวนงวด -->
+          <!-- ③ จำนวนงวด (+ ความถี่ สำหรับประกันชีวิต) -->
           <div>
-            <div class="text-xs uppercase tracking-wider text-slate-400 mb-2">③ กี่งวด / ความถี่</div>
+            <div class="text-xs uppercase tracking-wider text-slate-400 mb-2">③ กี่งวด{{ isNonLife ? '' : ' / ความถี่' }}</div>
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
+              <!-- ประกันวินาศภัย: no ความถี่ dropdown — the carrier bills รายปี, so
+                   the operator simply picks how many งวด to split into. -->
+              <div v-if="!isNonLife">
                 <label class="block text-[11px] text-slate-500 mb-1">ความถี่</label>
                 <select v-model="form.frequency" class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm">
                   <option v-for="f in FREQ" :key="f.value" :value="f.value">{{ f.label }}</option>
                 </select>
               </div>
-              <div v-if="isInstallment">
+              <div v-if="isNonLife || isInstallment">
                 <label class="block text-[11px] text-slate-500 mb-1">จำนวนงวด</label>
-                <input v-model.number="form.count" type="number" min="2" max="120" class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm" />
+                <input v-model.number="form.count" type="number" min="1" max="120" class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm" />
               </div>
               <div v-if="isInstallment">
                 <label class="block text-[11px] text-slate-500 mb-1">พ.ร.บ. (งวดแรก)</label>
                 <input v-model.number="form.compulsory" type="number" min="0" step="0.01" class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm" />
               </div>
             </div>
-            <p class="mt-1 text-[11px] text-slate-500"><i class="pi pi-info-circle mr-1" />รายปี (จ่ายครั้งเดียว) = ชำระเต็มครั้งเดียว ไม่ใช่การผ่อน</p>
+            <p class="mt-1 text-[11px] text-slate-500"><i class="pi pi-info-circle mr-1" />{{ isNonLife ? 'ใส่จำนวนงวด = 1 คือชำระเต็มครั้งเดียว · 2 ขึ้นไป = ผ่อน' : 'รายปี (จ่ายครั้งเดียว) = ชำระเต็มครั้งเดียว ไม่ใช่การผ่อน' }}</p>
           </div>
 
           <!-- Live preview -->
