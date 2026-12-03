@@ -213,6 +213,7 @@ const routes: RouteRecordRaw[] = [
       // A bare /policies/:id has no detail view of its own — the wizard at
       // /:id/edit-draft is both the view and edit screen. Redirect so a
       // bookmarked/shared bare link resolves instead of rendering blank.
+      { path: 'policies/:id/payments', name: 'policy-payments', component: () => import('../pages/policies/PolicyPaymentHub.vue'), meta: { moduleKey: 'policies' } },
       // Placed after the specific policies/:id/* routes so it only catches
       // the id-only path.
       { path: 'policies/:id', redirect: (to) => ({ name: 'policy-edit-draft', params: { id: to.params.id } }) },
