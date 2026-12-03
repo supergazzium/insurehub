@@ -53,7 +53,14 @@ class InstallmentSchedule
      */
     public static function plan(Policy $policy): array
     {
-        $main = (float) ($policy->main_premium ?: $policy->net_premium ?: $policy->annual_premium ?: 0);
+        // The customer pays the FULL per-period gross = main coverage + every
+        // rider premium (BackfillPremiumGross: annual_premium = main_premium +
+        // Σ policy_riders.premium). Installments must divide that gross, not the
+        // main-coverage component alone — otherwise a life policy's งวด bill only
+        // a few percent of what's owed.
+        $mainCoverage = (float) ($policy->main_premium ?: $policy->net_premium ?: $policy->annual_premium ?: 0);
+        $riderSum = round((float) $policy->riders()->sum('premium'), 2);
+        $main = round($mainCoverage + $riderSum, 2);
         $compulsory = (float) ($policy->compulsory_premium ?? 0);
         $total = round($main + $compulsory, 2);
         if ($total <= 0) {

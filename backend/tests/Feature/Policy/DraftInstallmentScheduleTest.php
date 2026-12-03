@@ -84,4 +84,34 @@ class DraftInstallmentScheduleTest extends TestCase
         $this->assertSame(6, $policy->fresh()->installments()->count(),
             'raising จำนวนงวด on a draft must (re)build the schedule');
     }
+
+    public function test_installment_base_includes_rider_premiums(): void
+    {
+        // main 1,000 + two riders 300 + 200 = 1,500 gross, split over 3 งวด = 500 each.
+        $policy = \App\Models\Policy::create([
+            'tenant_id' => $this->tenantId,
+            'customer_id' => $this->customerId(),
+            'status' => 'active',
+            'main_premium' => 1000,
+            'net_premium' => 1000,
+            'premium_mode' => 'annual',
+            'installment_term' => 3,
+            'effective_date' => '2026-12-05',
+            'first_due_inst_date' => '2026-12-05',
+        ]);
+        // No schedule yet (created before riders exist for this assertion path):
+        $policy->installments()->delete();
+        DB::table('policy_riders')->insert([
+            ['policy_id' => $policy->id, 'name' => 'Rider A', 'premium' => 300, 'created_at' => now(), 'updated_at' => now()],
+            ['policy_id' => $policy->id, 'name' => 'Rider B', 'premium' => 200, 'created_at' => now(), 'updated_at' => now()],
+        ]);
+
+        app(\App\Services\Policy\InstallmentSchedule::class)->sync($policy->fresh());
+
+        $sched = $policy->fresh()->installments()->get();
+        $this->assertSame(3, $sched->count());
+        $this->assertEqualsWithDelta(1500.0, (float) $sched->sum('amount_due'), 0.01,
+            'schedule must divide main + riders (1,500), not main alone (1,000)');
+        $this->assertEqualsWithDelta(500.0, (float) $sched->first()->amount_due, 0.01);
+    }
 }
