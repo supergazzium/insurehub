@@ -10,6 +10,7 @@ import { fmtDate } from '../../util/dateFormat'
 import PolicyPaymentModal from './PolicyPaymentModal.vue'
 import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
 import { useAuthStore } from '../../stores/auth'
+import { createPolicyPayments } from '../../api/policies'
 
 const route = useRoute()
 const router = useRouter()
@@ -65,6 +66,67 @@ const paymentExpected = computed(() => ({
 }))
 const showPayment = ref(false)
 function onPaymentSaved(): void { showPayment.value = false; load() }
+
+// ── Quick-pay one งวด (P1 redesign) — one click from the schedule row opens a
+// 3-field confirm prefilled from the งวด, POSTs the existing payments endpoint
+// with the งวด's installmentId. The backend reconciles it to that งวด; no new
+// endpoint needed. For the 95% case the clerk just presses บันทึก.
+const quickPay = ref<{
+  no: number
+  installmentId?: string
+  amount: number
+  date: string
+  method: 'transfer' | 'credit_card' | 'cash'
+} | null>(null)
+const quickSaving = ref(false)
+const quickError = ref<string | null>(null)
+
+function todayIso(): string {
+  const d = new Date()
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+function openQuickPay(no: number): void {
+  const line = data.value?.schedule?.find((x) => x.no === no)
+  if (!line) return
+  const outstanding = Math.max(0, Math.round((line.amount - (line.amountPaid ?? 0)) * 100) / 100)
+  quickPay.value = {
+    no,
+    installmentId: line.installmentId,
+    amount: outstanding,
+    date: todayIso(),
+    method: 'transfer',
+  }
+  quickError.value = null
+}
+
+async function saveQuickPay(): Promise<void> {
+  const q = quickPay.value
+  if (!q || quickSaving.value) return
+  quickSaving.value = true
+  quickError.value = null
+  try {
+    // ผ่อน → InsureHub, แบ่งชำระ → บริษัทประกัน (mirrors the policy's kind).
+    const payee = data.value?.kind === 'split' ? 'carrier' : 'insurehub'
+    await createPolicyPayments(id, {
+      payMode: 'full',
+      payee,
+      payments: [{
+        paymentDate: q.date,
+        amount: Number(q.amount),
+        method: q.method,
+        ...(q.installmentId ? { installmentId: Number(q.installmentId) } : {}),
+      }],
+    })
+    quickPay.value = null
+    await load()
+  } catch (e: unknown) {
+    quickError.value = e instanceof ApiError ? e.message : 'บันทึกไม่สำเร็จ'
+  } finally {
+    quickSaving.value = false
+  }
+}
 
 // ── log a reminder ───────────────────────────────────────────────────────
 const showReminder = ref(false)
@@ -190,7 +252,10 @@ onMounted(load)
                 <span v-else-if="s.overdue" class="rounded-full bg-rose-50 px-2 py-0.5 text-xs text-rose-700">เกินกำหนด</span>
                 <span v-else class="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">รอชำระ</span>
               </td>
-              <td class="px-4 py-2 text-right">
+              <td class="px-4 py-2 text-right whitespace-nowrap">
+                <button v-if="!s.paid && canManage" type="button" class="mr-3 text-xs font-medium text-emerald-600 hover:text-emerald-700" @click="openQuickPay(s.no)">
+                  <i class="pi pi-check-circle text-[10px]" /> บันทึกชำระ
+                </button>
                 <button v-if="!s.paid && canManage" type="button" class="text-xs text-brand-600 hover:text-brand-700" @click="openReminder(s.no)">ทวงงวดนี้</button>
               </td>
             </tr>
@@ -259,6 +324,45 @@ onMounted(load)
         <div class="flex justify-end gap-2">
           <button type="button" class="rounded-lg border border-slate-200 px-4 py-2 text-sm text-slate-600" @click="showReminder = false">ยกเลิก</button>
           <button type="button" :disabled="remSaving" class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50" @click="saveReminder">บันทึก</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Quick-pay one งวด (P1) — 3 prefilled fields, press บันทึก. -->
+    <div v-if="quickPay" class="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" @click.self="quickPay = null">
+      <div class="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl">
+        <h3 class="mb-1 font-semibold text-slate-800">บันทึกชำระ งวดที่ {{ quickPay.no }}</h3>
+        <p class="mb-4 text-xs text-slate-500">{{ data?.policyNo || data?.applicationNo }}</p>
+        <div class="space-y-3">
+          <div>
+            <label class="mb-1 block text-xs text-slate-500">จำนวนเงิน (บาท)</label>
+            <input v-model.number="quickPay.amount" type="number" min="0" step="0.01"
+              class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium focus:border-brand-400 focus:outline-none" />
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="mb-1 block text-xs text-slate-500">วันที่ชำระ</label>
+              <input v-model="quickPay.date" type="date"
+                class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none" />
+            </div>
+            <div>
+              <label class="mb-1 block text-xs text-slate-500">ช่องทาง</label>
+              <select v-model="quickPay.method" class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
+                <option value="transfer">โอนเงิน</option>
+                <option value="cash">เงินสด</option>
+                <option value="credit_card">บัตรเครดิต</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div v-if="quickError" class="mt-3 text-sm text-rose-600">{{ quickError }}</div>
+        <div class="mt-5 flex justify-end gap-2">
+          <button type="button" class="rounded-lg border border-slate-200 px-4 py-2 text-sm text-slate-600" @click="quickPay = null">ยกเลิก</button>
+          <button type="button" :disabled="quickSaving || !(quickPay.amount > 0)"
+            class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+            @click="saveQuickPay">
+            <i v-if="quickSaving" class="pi pi-spin pi-spinner mr-1" /> บันทึก
+          </button>
         </div>
       </div>
     </div>
