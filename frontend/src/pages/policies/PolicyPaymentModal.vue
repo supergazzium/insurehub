@@ -51,12 +51,8 @@ function inferFormula(): TaxFormula {
   return 1
 }
 const taxFormula = ref<TaxFormula>(inferFormula())
-const TAX_FORMULAS: { value: TaxFormula; label: string }[] = [
-  { value: 1, label: 'สูตร 1' },
-  { value: 2, label: 'สูตร 2' },
-  { value: 3, label: 'สูตร 3' },
-  { value: 4, label: 'สูตร 4' },
-]
+// Tax formula is auto-inferred (inferFormula) and no longer picked in the UI —
+// it's a premium-setup decision set on the policy, not at pay-time.
 
 function breakdownOf(amount: number | null | undefined, extra = 0): PremiumParts {
   return decomposeByFormula((Number(amount) || 0) + extra, taxFormula.value)
@@ -458,17 +454,12 @@ async function submitPayments(): Promise<void> {
           <i class="pi pi-lock mr-1.5" />บัญชีของคุณไม่มีสิทธิ์บันทึกการชำระเงิน กรุณาติดต่อผู้ดูแลระบบ
         </div>
 
-        <!-- Record-payment is lean by default: payee + pay-mode are plan-shape
-             decisions (now set in "สร้าง/แก้ไขแผนการชำระเงิน"), so they live under
-             "แบบกำหนดเอง" here. The default view = summary + amount/date/channel. -->
-        <button type="button" class="text-[11px] text-slate-400 hover:text-slate-600 inline-flex items-center gap-1"
-          @click="showAdvanced = !showAdvanced">
-          <i :class="showAdvanced ? 'pi pi-chevron-down' : 'pi pi-chevron-right'" class="text-[9px]" />
-          แบบกำหนดเอง (ชำระให้ใคร / รูปแบบ / สูตรภาษี) — ปกติไม่ต้องแตะ
-        </button>
-
-        <div v-if="showAdvanced">
-          <div class="text-xs uppercase tracking-wider text-slate-400 mb-2">1. ชำระให้</div>
+        <!-- "1. ชำระให้" (payee) is shown by default — the clerk needs to see who
+             the money goes to. Only the pay-mode variants (หักคอม / ส่วนลด) live
+             under "แบบกำหนดเอง"; the plan shape (ผ่อน/แบ่งชำระ) + tax formula are
+             set in the plan dialog / auto-inferred. -->
+        <div>
+          <div class="text-xs uppercase tracking-wider text-slate-400 mb-2">ชำระให้</div>
           <div class="flex flex-wrap gap-2">
             <label :class="['flex-1 min-w-[180px] flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer text-sm transition-colors',
               payee === 'insurehub' ? 'border-brand-500 bg-brand-50 text-brand-700' : 'border-slate-200 hover:bg-slate-50 text-slate-700']">
@@ -485,6 +476,13 @@ async function submitPayments(): Promise<void> {
             <i class="pi pi-info-circle mr-1" />ลูกค้าจ่ายตรงถึงบริษัทประกัน ไม่มีเงินเข้า InsureHub — ระบบนับเป็นเบี้ยที่ชำระแล้ว ลูกค้าจะไม่ค้างชำระ และแยกยอดนี้ไว้ในรายงาน
           </p>
         </div>
+
+        <!-- Only the recording-mode variants (หักคอม / ส่วนลด) stay behind the toggle. -->
+        <button type="button" class="text-[11px] text-slate-400 hover:text-slate-600 inline-flex items-center gap-1"
+          @click="showAdvanced = !showAdvanced">
+          <i :class="showAdvanced ? 'pi pi-chevron-down' : 'pi pi-chevron-right'" class="text-[9px]" />
+          แบบกำหนดเอง (หักคอมมิสชั่น / มีส่วนลด) — ปกติไม่ต้องแตะ
+        </button>
 
         <div v-if="showAdvanced">
           <div class="text-xs uppercase tracking-wider text-slate-400 mb-2">2. รูปแบบการชำระ</div>
@@ -547,19 +545,6 @@ async function submitPayments(): Promise<void> {
           </div>
         </div>
 
-        <div v-if="showAdvanced" class="flex items-center gap-2 flex-wrap">
-          <span class="text-[11px] text-slate-500">สูตรถอดภาษี (จากยอดจ่ายจริง):</span>
-          <div class="inline-flex rounded-lg border border-slate-200 overflow-hidden">
-            <button v-for="f in TAX_FORMULAS" :key="f.value" type="button"
-              @click="taxFormula = f.value"
-              :class="['px-3 py-1 text-xs', taxFormula === f.value ? 'bg-brand-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50']">
-              {{ f.label }}
-            </button>
-          </div>
-          <span class="text-[10px] text-slate-400">
-            <i class="pi pi-info-circle mr-0.5" />สูตร1=อากร0.4%+VAT7% · สูตร2=VAT7% · สูตร3=อากร20 · สูตร4=อากร150
-          </span>
-        </div>
 
         <div v-if="isInstallment && showAdvanced" class="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3">
           <div class="mb-2 text-[11px] font-medium text-indigo-800">คำนวณงวดผ่อน (ตามสูตร Insurehub)</div>
