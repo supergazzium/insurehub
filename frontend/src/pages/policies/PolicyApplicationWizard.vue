@@ -41,7 +41,6 @@ import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
 import RenewalSourceSearchModal from '../../components/RenewalSourceSearchModal.vue'
 import CustomerCreateModal from '../customers/CustomerCreateModal.vue'
 import { splitCustomerQuery } from '../../utils/genderFromTitle'
-import { INSTALLMENT_MODES } from '../../utils/installmentCalc'
 import PolicyPaymentPanel from './PolicyPaymentPanel.vue'
 import type { ExpectedPremium } from './PolicyPaymentModal.vue'
 import PolicyEndorsementModal, { type EndorsementInitial, type EndorsementSubmit } from './PolicyEndorsementModal.vue'
@@ -3026,15 +3025,10 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
           <input v-model.trim="form.installmentTerm" type="text"
             class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
         </FormField>
-        <!-- Installment mode (A/B/C) — who bears fee + interest. Drives the
-             payment modal's schedule. -->
-        <FormField v-if="hasInstallmentPlan" label="รูปแบบการผ่อน (Mode)">
-          <select v-model="form.installmentMode"
-            class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:border-brand-400">
-            <option value="">— ไม่ระบุ —</option>
-            <option v-for="m in INSTALLMENT_MODES" :key="m.value" :value="m.value">{{ m.label }}</option>
-          </select>
-        </FormField>
+        <!-- #44b — "รูปแบบการผ่อน (Mode)" (A/B/C: who bears fee + interest) moved
+             into the สร้าง/แก้ไขการชำระเงิน plan dialog, which owns all
+             plan-shape decisions now. form.installmentMode is still carried and
+             passed to the panel; it's just no longer edited inline here. -->
         <!-- พ.ร.บ. — motor products only (compulsory motor insurance); billed
              in full on งวด 1. Hidden for non-motor where it doesn't apply. -->
         <FormField v-if="kind === 'motor'" label="พ.ร.บ. (compulsory)">
@@ -3223,6 +3217,9 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       </p>
     </section>
 
+    <!-- :main-premium = main + Σ riders (mainPlusRiderTotal), matching
+         InstallmentSchedule::plan(). Passing form.mainPremium alone dropped a
+         life policy's rider premiums from each งวด of the plan preview. -->
     <PolicyPaymentPanel
       :policy-id="draftId"
       :disabled="!form.customerId"
@@ -3230,7 +3227,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       :carrier-label="carrierLabel"
       :installment-count="Number(form.installmentCount) || 1"
       :frequency-label="t(`policyCreate.premiumModes.${form.premiumMode}`)"
-      :main-premium="Number(form.mainPremium) || 0"
+      :main-premium="mainPlusRiderTotal"
       :compulsory-premium="Number(form.compulsoryPremium) || 0"
       :installment-mode="form.installmentMode"
       :premium-mode="form.premiumMode"
