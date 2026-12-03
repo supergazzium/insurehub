@@ -10,9 +10,9 @@ step here.** Verify with `docs/REDEPLOY-TEST-PLAN.html` at the end.
 
 | Item | Value |
 |---|---|
-| **Dump** | `insurehub_migrated_full_20261203_1146.sql.gz` (repo root, **gitignored — PII**) |
-| **Dump sha256** | `f3fe7bc1493b6a3ed5536008ad427d5c8698ce91af8033a28b6ea949e1c0a7a6` |
-| **Code** | `main` @ 6290450 — PR #107, #108, #109, #110 merged (lifecycle 15 fixes; migration GM-overpay + travel trip dates; follow-ups no_policy_no filter; expiring+collections 4 count bugs + stage-filter + UX) |
+| **Dump** | `insurehub_migrated_full_20261203_1541.sql.gz` (repo root, **gitignored — PII**) |
+| **Dump sha256** | `96b151aa49bc4160171dd034d9a784db667c91b1cde9260c6c08a585b28bbdd3` |
+| **Code** | `main` @ 89fd6a7 — PRs through #131 merged. Since the last cut (#107–#110): payment-flow redesign (plan dialog ⇄ record modal split), installment engine fixes — **rider premium now in the installment base** (#128), **fee/interest applies to 12-งวด** + **new even-split mode D** + **วินาศภัย installments (no frequency gate)** (#129/#130), status-badge inline editor (#126), modal cleanups — payee shown / tax-formula picker removed (#125) / unused พ.ร.บ. field removed (#131). **Frontend AND backend both change this round** (InstallmentSchedule, PolicyResource.mainPlusRider, PolicyController/PolicyRequest mode-D enum). |
 | Rows the dump contains | 20,436 live policies (21,807 incl. soft-deleted), 11,313 customers, 703 agents, **5,877 commission_receivables (฿15.89M expected)**, **17,972 policy_installments (all multi-งวด plans)** |
 | Money | payment sum **฿263,870,196.18** (incl. synthesized legacy rows) |
 | Fixes baked in | license flags (72 agents), commission zero-fill (1,030 policies), collapse, fold, premium backfill, PII encryption, **annual_premium gross fix (468 policies)**, **stale installment-schedule cleanup (92 policies / 153 rows)**, **endorsement source notes (252 events)**, **endorsement re-sequencing to source $N order (22 policies / 199 events)**, **WHT include/exclude restored (5,102 policies)**, **policy_year restored from source (1,957 policies)**, **payment payee restored — InsureHub/Insurance Company (19,986 payments)**, **re-migrated from the 25/11 export (full pipeline via run_migration.sh)**, **same-national-ID customer dedup**, **payment payee re-fixed per-policy from source (104 payments / 44 policies the per-payment backfill missed)**, **installment_term restored from #N/M note (27 policies; A2511240012 11→12 งวด; 2 note-vs-paid conflicts flagged for review)**, **R-1: Rider5 restored on A2608280001 (฿19,800 dropped in flattening)**, **R-2: GM group-master main_premium = group sum — fixes false ชำระเกิน on 5 masters (GM 62/63/64/65)**, **travel trip_start/trip_end seeded from coverage dates (2,066 policies)**, **session UI test policies removed (count 21,801)**, **commission_receivables materialised from carrier amounts (5,360 rows / ฿15.89M — fixes zeroed shell + payout eligibility waiting-bucket)**, **installment schedules backfilled (14,373 policies — all multi-งวด installment policies now have their งวด rows; fixes "can't record งวด 2")** |
@@ -45,25 +45,27 @@ those fields decrypt to garbage (you'll see it on an agent's ข้อมูล�
 Pushing `main` triggers CI → on green, the GitHub `Deploy` workflow fires the
 Coolify webhooks (`COOLIFY_BACKEND_WEBHOOK` / `COOLIFY_FRONTEND_WEBHOOK`).
 
-- Check **GitHub → Actions**: the `CI` then `Deploy` runs for `cf6919b` should be
+- Check **GitHub → Actions**: the `CI` then `Deploy` runs for `89fd6a7` should be
   green. If `Deploy` says *"COOLIFY_*_WEBHOOK secret is not set"*, the webhooks
   aren't wired — redeploy manually in Coolify (each service → **Redeploy**).
 - Confirm the backend came up: open `https://<your-domain>/up` → expect `200`.
 
-### ⚠️ The FRONTEND must be redeployed this round
+### ⚠️ BOTH frontend AND backend must be redeployed this round
 
-Most of this migration is data-only (restore-and-go, no code needed). **This
-release is the exception:** the endorsement history now reads the original source
-note (`payload.sourceNote`) added by the migration. That is a **frontend** change
-(`PolicyApplicationWizard.vue` @ `cf6919b`).
+Unlike the data-only rounds, this release changes **application code on both
+services** (the payment-flow redesign + installment engine). Redeploy both:
 
-- **Redeploy the frontend service** (webhook on push, or Coolify → frontend →
-  **Redeploy**). Without it, endorsement rows keep showing the generic system
-  reason ("สมาชิกเพิ่ม…") instead of the staff note ("แจ้งเข้า 16 คน").
-- The **backend needs no code change** for the notes — it already passes the full
-  event payload through; the data arrives via the dump restore (step 5).
+- **Frontend** (Coolify → frontend → **Redeploy**): the plan dialog / record
+  modal split, mode D, วินาศภัย-no-frequency, status badge editor, modal cleanups.
+- **Backend** (Coolify → backend → **Redeploy**, then **Restart** for OPcache):
+  `InstallmentSchedule::plan()` (rider base + fee/interest at any งวด count +
+  mode D even-split), `PolicyResource.premium.mainPlusRider`, and the
+  `installmentMode` enum widened to accept **D** (`PolicyController` +
+  `PolicyRequest`). Without the backend redeploy a mode-D plan 422s and 12-งวด
+  fee/interest and rider-inclusive schedules silently stay wrong.
 
-Code must be live **before** the restore (the dump's schema matches `main`).
+Code must be live on **both** services **before** the restore (the dump's schema
+matches `main`).
 
 ---
 
@@ -83,7 +85,7 @@ mysqldump -u root -p --default-character-set=utf8mb4 \
 
 ## 4. Upload the dump to Coolify
 
-Get `insurehub_migrated_full_20261203_1146.sql.gz` onto the Coolify MySQL container. Options:
+Get `insurehub_migrated_full_20261203_1541.sql.gz` onto the Coolify MySQL container. Options:
 
 - **scp** to the host, then `docker cp` into the MySQL container; or
 - Coolify file manager / a mounted volume; or
@@ -92,8 +94,8 @@ Get `insurehub_migrated_full_20261203_1146.sql.gz` onto the Coolify MySQL contai
 Verify the file arrived intact:
 
 ```bash
-sha256sum insurehub_migrated_full_20261203_1146.sql.gz
-# must equal: f3fe7bc1493b6a3ed5536008ad427d5c8698ce91af8033a28b6ea949e1c0a7a6
+sha256sum insurehub_migrated_full_20261203_1541.sql.gz
+# must equal: 96b151aa49bc4160171dd034d9a784db667c91b1cde9260c6c08a585b28bbdd3
 ```
 
 If the sha256 doesn't match, the upload corrupted — re-upload. Do not restore a
@@ -116,7 +118,7 @@ mysql -u root -p -e "DROP DATABASE IF EXISTS insurehub;
   CREATE DATABASE insurehub CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 
 # 5b. restore
-gunzip -c insurehub_migrated_full_20261203_1146.sql.gz | \
+gunzip -c insurehub_migrated_full_20261203_1541.sql.gz | \
   mysql -u root -p --default-character-set=utf8mb4 insurehub
 ```
 
@@ -187,13 +189,13 @@ count:
 
 | tbl | rows | content_hash |
 |---|---|---|
-| policies | 21801 | C954B5D6 |
-| policy_payments | 21490 | 915C2EB7 |
-| policy_installments | 3276 | FED6C591 |
-| policy_events | 23435 | 5DF8EFD9 |
+| policies | 21801 | 83071338 |
+| policy_payments | 21491 | 64FF3E0E |
+| policy_installments | 17972 | B25C53FA |
+| policy_events | 25526 | 7FD5A890 |
 | commission_ledgers | 80 | E286C99A |
-| customers | 11313 | 7AC4AEEF |
-| agents | 703 | DBD8C016 |
+| customers | 11313 | A51C9927 |
+| agents | 703 | 5F92CEEC |
 
 Any divergence = the restore is NOT faithful → re-check the sha256 of the
 uploaded dump and re-restore. (The hashes are APP_KEY-independent: they run on
