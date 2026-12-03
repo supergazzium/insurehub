@@ -61,6 +61,11 @@ class AgentCommissionController extends ApiController
             ->leftJoin('carriers as c', 'c.id', '=', 'pol.carrier_id')
             ->leftJoin('products as pr', 'pr.id', '=', 'pol.product_id')
             ->leftJoin('product_types as pt', 'pt.id', '=', 'pr.product_type_id')
+            // C6 — surface the tier + rank that drove `rate_applied` so an operator
+            // can answer "why did this agent earn this %" (the data is already
+            // stamped on every ledger row at accrual time).
+            ->leftJoin('commission_tiers as ct', 'ct.id', '=', 'cl.tier_id')
+            ->leftJoin('ranks as rk', 'rk.id', '=', 'cl.rank_id_at_accrual')
             ->where('cl.beneficiary_agent_id', $agent->id)
             ->where('cl.tenant_id', $tenantId)
             ->orderByDesc('cl.created_at')
@@ -75,6 +80,7 @@ class AgentCommissionController extends ApiController
                 'src.agent_code as sourceAgentCode',
                 'c.code as carrierCode', 'c.name as carrierName',
                 'pt.code as productTypeCode', 'pt.name_th as productTypeNameTh',
+                'ct.code as tierCode', 'ct.name_th as tierNameTh', 'rk.level as rankLevelAtAccrual',
             ])
             ->get();
 
@@ -112,6 +118,10 @@ class AgentCommissionController extends ApiController
                 'amount' => (float) $r->amount,
                 'standardRate' => $r->standard_rate !== null ? (float) $r->standard_rate : null,
                 'mgmtFeeRate' => $r->mgmt_fee_rate !== null ? (float) $r->mgmt_fee_rate : null,
+                // C6 — the tier/rank cell that produced rateApplied, for a "why this %" chip.
+                'tierCode' => $r->tierCode,
+                'tierNameTh' => $r->tierNameTh,
+                'rankLevelAtAccrual' => $r->rankLevelAtAccrual !== null ? (int) $r->rankLevelAtAccrual : null,
                 'createdAt' => $r->created_at,
                 'paymentReference' => $r->paymentReference,
                 'paymentDate' => $r->payment_date,

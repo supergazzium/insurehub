@@ -17,7 +17,7 @@ const toDate = computed(() => (route.query.to ? String(route.query.to) : undefin
 
 const agent = ref<{ agentId: string; agentCode: string | null; agentName: string; vatType: string | null } | null>(null)
 const items = ref<AgentDetailItem[]>([])
-const totals = ref({ itemCount: 0, totalAmount: 0 })
+const totals = ref<{ itemCount: number; totalAmount: number; whtAmount?: number; netAmount?: number }>({ itemCount: 0, totalAmount: 0, whtAmount: 0, netAmount: 0 })
 const loading = ref(true)
 const error = ref<string | null>(null)
 
@@ -109,7 +109,10 @@ onMounted(load)
           class="rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
           @click="showPay = true"
         >
-          <i class="pi pi-check-circle mr-1" /> ทำจ่ายค่าคอม ฿{{ money(totals.totalAmount) }}
+          <!-- C2 — show the ACTUAL transfer (net of 3% WHT), not the gross the
+               operator won't actually pay. -->
+          <i class="pi pi-check-circle mr-1" /> โอน ฿{{ money(totals.netAmount ?? totals.totalAmount) }}
+          <span v-if="totals.whtAmount" class="ml-1 text-xs font-normal opacity-80">(ค่าคอม ฿{{ money(totals.totalAmount) }} − หัก 3% ฿{{ money(totals.whtAmount) }})</span>
         </button>
       </header>
 

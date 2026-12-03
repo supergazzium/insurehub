@@ -79,19 +79,13 @@ const conversionRate = computed(() => {
   return (currentLink.value.signups / currentLink.value.clicks) * 100
 })
 
-// Demo: recent click log per token
-const recentClicks = computed(() => {
-  if (!currentLink.value) return []
-  const seed = currentLink.value.clicks
-  if (!seed) return []
-  return [
-    { time: '2026-06-05 11:42', source: 'Facebook', location: 'Bangkok', converted: true },
-    { time: '2026-06-05 09:18', source: 'LINE', location: 'Chiang Mai', converted: false },
-    { time: '2026-06-04 19:33', source: 'Direct', location: 'Chonburi', converted: false },
-    { time: '2026-06-04 14:05', source: 'Instagram', location: 'Phuket', converted: true },
-    { time: '2026-06-03 16:50', source: 'Facebook', location: 'Bangkok', converted: false },
-  ].slice(0, Math.min(seed, 5))
-})
+// D4 — per-click tracking (source/location/time per visit) is NOT captured yet;
+// only the aggregate clicks/signups counts on the link are real. The old code
+// rendered a HARDCODED fake log (invented Facebook/Bangkok rows) as if it were
+// real activity. Return empty until real recruitment-link click events exist, so
+// the panel honestly shows "ยังไม่มีการคลิก" instead of fabricated data.
+type RecentClick = { time: string; source: string; location: string; converted: boolean }
+const recentClicks = computed<RecentClick[]>(() => [])
 </script>
 
 <template>

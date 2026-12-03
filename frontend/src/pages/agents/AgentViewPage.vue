@@ -661,6 +661,19 @@ watch(() => route.params.id, () => { if (route.name === 'agent-detail') { editCa
                 <td class="py-1.5 pr-3 text-xs text-slate-500">{{ fmtDateThai(l.paymentDate || l.createdAt) }}</td>
                 <td class="py-1.5 pr-3 text-xs text-slate-700">{{ l.policyNo || '—' }}</td>
                 <td class="py-1.5 pr-3"><span :class="['rounded-full px-2 py-0.5 text-[10px]', PAYOUT_BADGE[l.payoutType]]">{{ PAYOUT_LABEL[l.payoutType] || l.payoutType }}</span></td>
+                <!-- C6 — "why this %": base × rate, plus the tier/rank cell that set the rate. -->
+                <td class="py-1.5 pr-3 text-right text-[11px] text-slate-500 whitespace-nowrap" :title="`ฐาน ฿${money2(l.basePremium)} × ${(l.rateApplied * 100).toFixed(2)}%`">
+                  ฿{{ money2(l.basePremium) }} × {{ (l.rateApplied * 100).toFixed(2) }}%
+                </td>
+                <td class="py-1.5 pr-3">
+                  <span v-if="l.tierCode || l.rankLevelAtAccrual !== null"
+                    class="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600"
+                    :title="l.tierNameTh || l.tierCode || ''">
+                    <span v-if="l.tierNameTh || l.tierCode">{{ l.tierNameTh || l.tierCode }}</span>
+                    <span v-if="l.rankLevelAtAccrual !== null">· Lv{{ l.rankLevelAtAccrual }}</span>
+                  </span>
+                  <span v-else class="text-[10px] text-slate-300">—</span>
+                </td>
                 <td class="py-1.5 text-right text-slate-800">฿{{ money2(l.amount) }}</td>
               </tr>
             </tbody>

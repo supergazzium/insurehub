@@ -123,7 +123,7 @@ export interface AgentDetailItem {
 export interface AgentDetailResult {
   agent: { agentId: string; agentCode: string | null; agentName: string; vatType: string | null } | null
   items: AgentDetailItem[]
-  totals: { itemCount: number; totalAmount: number }
+  totals: { itemCount: number; totalAmount: number; whtAmount?: number; netAmount?: number }
 }
 
 /** Agent-first outstanding list — every agent with unpaid commission. */
@@ -156,6 +156,7 @@ export interface HistoryFilters {
   status?: BatchStatus | 'all'
   period?: string
   q?: string
+  agentCode?: string // C1 — "what did we pay agent Y"
   page?: number
   perPage?: number
 }

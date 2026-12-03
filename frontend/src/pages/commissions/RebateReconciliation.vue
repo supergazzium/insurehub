@@ -88,26 +88,26 @@ function prevPage() {
 <template>
   <div class="space-y-6">
     <header>
-      <h1 class="text-2xl font-semibold text-slate-900">Rebate Reconciliation</h1>
+      <h1 class="text-2xl font-semibold text-slate-900">กระทบยอดรีเบต (Rebate)</h1>
       <p class="text-slate-500 text-sm mt-1">
-        ตรวจสอบ Calculated vs Actual บนสามขา — In-house / Overriding / Agent.
-        คลิกที่ตัวเลขเพื่อแก้ไข — กด Enter บันทึก, Esc ยกเลิก
+        ตรวจสอบยอดคำนวณ vs ยอดจริง สามขา — ในบ้าน (บริษัท) / ค่าแนะนำ / ตัวแทน.
+        คลิกที่ตัวเลขเพื่อแก้ไข — กด Enter เพื่อบันทึก, Esc เพื่อยกเลิก
       </p>
     </header>
 
     <section class="grid grid-cols-1 sm:grid-cols-3 gap-4">
       <div class="card p-4">
-        <div class="text-xs uppercase tracking-wider text-slate-400">Rows on this page</div>
+        <div class="text-xs uppercase tracking-wider text-slate-400">รายการในหน้านี้</div>
         <div class="text-2xl font-semibold text-slate-900 mt-1">{{ rows.length.toLocaleString() }}</div>
       </div>
       <div class="card p-4">
-        <div class="text-xs uppercase tracking-wider text-slate-400">Total ledger entries</div>
+        <div class="text-xs uppercase tracking-wider text-slate-400">รายการทั้งหมด</div>
         <div class="text-2xl font-semibold text-slate-900 mt-1">{{ total.toLocaleString() }}</div>
       </div>
       <div class="card p-4">
-        <div class="text-xs uppercase tracking-wider text-slate-400">Mismatches on page</div>
+        <div class="text-xs uppercase tracking-wider text-slate-400">ไม่ตรงกันในหน้านี้</div>
         <div class="text-2xl font-semibold text-amber-700 mt-1">{{ mismatchCount.toLocaleString() }}</div>
-        <div class="text-xs text-slate-500 mt-1">|Δ| &gt; 1 THB on any leg</div>
+        <div class="text-xs text-slate-500 mt-1">ส่วนต่าง &gt; 1 บาท ในขาใดก็ได้</div>
       </div>
     </section>
 
@@ -119,19 +119,21 @@ function prevPage() {
       <div class="overflow-x-auto">
         <table class="min-w-full text-sm">
           <thead class="bg-slate-50 text-slate-500 text-xs uppercase tracking-wider">
+            <!-- C7 — localized from InH/OV/AG/calc/actual/Δ for Thai office staff.
+                 InH = ในบ้าน (บริษัท), OV = ค่าแนะนำ, AG = ตัวแทน. -->
             <tr>
-              <th class="px-4 py-2 text-left">Earn date</th>
-              <th class="px-4 py-2 text-left">Application</th>
-              <th class="px-4 py-2 text-left">Agent</th>
-              <th class="px-4 py-2 text-right">InH calc</th>
-              <th class="px-4 py-2 text-right">InH actual</th>
-              <th class="px-4 py-2 text-right">Δ</th>
-              <th class="px-4 py-2 text-right">OV calc</th>
-              <th class="px-4 py-2 text-right">OV actual</th>
-              <th class="px-4 py-2 text-right">Δ</th>
-              <th class="px-4 py-2 text-right">AG calc</th>
-              <th class="px-4 py-2 text-right">AG actual</th>
-              <th class="px-4 py-2 text-right">Δ</th>
+              <th class="px-4 py-2 text-left">วันที่ได้รับ</th>
+              <th class="px-4 py-2 text-left">เลขที่ใบสมัคร</th>
+              <th class="px-4 py-2 text-left">ตัวแทน</th>
+              <th class="px-4 py-2 text-right">ในบ้าน (คำนวณ)</th>
+              <th class="px-4 py-2 text-right">ในบ้าน (จริง)</th>
+              <th class="px-4 py-2 text-right">ส่วนต่าง</th>
+              <th class="px-4 py-2 text-right">ค่าแนะนำ (คำนวณ)</th>
+              <th class="px-4 py-2 text-right">ค่าแนะนำ (จริง)</th>
+              <th class="px-4 py-2 text-right">ส่วนต่าง</th>
+              <th class="px-4 py-2 text-right">ตัวแทน (คำนวณ)</th>
+              <th class="px-4 py-2 text-right">ตัวแทน (จริง)</th>
+              <th class="px-4 py-2 text-right">ส่วนต่าง</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-100">
@@ -189,9 +191,9 @@ function prevPage() {
         <span class="text-slate-500">Page {{ page }} of {{ lastPage }}</span>
         <div class="flex items-center gap-2">
           <button class="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-            :disabled="page <= 1 || loading" @click="prevPage">Prev</button>
+            :disabled="page <= 1 || loading" @click="prevPage">ก่อนหน้า</button>
           <button class="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-            :disabled="page >= lastPage || loading" @click="nextPage">Next</button>
+            :disabled="page >= lastPage || loading" @click="nextPage">ถัดไป</button>
         </div>
       </div>
     </section>

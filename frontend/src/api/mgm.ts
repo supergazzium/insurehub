@@ -155,6 +155,10 @@ export interface AgentCommissionLedgerRow {
   amount: number
   standardRate: number | null
   mgmtFeeRate: number | null
+  // C6 — the tier/rank that drove rateApplied (for a "why this %" chip).
+  tierCode: string | null
+  tierNameTh: string | null
+  rankLevelAtAccrual: number | null
   createdAt: string | null
   paymentReference: string | null
   paymentDate: string | null

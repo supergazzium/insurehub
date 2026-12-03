@@ -166,6 +166,7 @@ class CommissionPayoutController extends Controller
             'status' => ['nullable', 'string', 'max:16'],
             'period' => ['nullable', 'string', 'max:64'],
             'q' => ['nullable', 'string', 'max:128'],
+            'agentCode' => ['nullable', 'string', 'max:32'], // C1 — per-agent payout history
             'page' => ['nullable', 'integer', 'min:1'],
             'perPage' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
