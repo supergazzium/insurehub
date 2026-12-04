@@ -19,6 +19,7 @@ import AgentPicker from '../../components/AgentPicker.vue'
 import DateInput from '../../components/DateInput.vue'
 import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
 import { CURRENT_STATUSES, statusBadgeClass } from '../../utils/policyStatus'
+import { fmtDate } from '../../util/dateFormat'
 
 const { t } = useI18n()
 const policyStore = usePolicyStore()
@@ -789,7 +790,7 @@ const rangeText = computed(() => {
                 <div class="text-sm text-slate-900 truncate" :title="d.fileName">{{ d.fileName }}</div>
                 <div class="text-xs text-slate-500">
                   <span class="inline-block px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 mr-1">{{ docTypeLabel(d.type) }}</span>
-                  <span v-if="d.uploadedAt">{{ new Date(d.uploadedAt).toLocaleDateString('th-TH') }}</span>
+                  <span v-if="d.uploadedAt">{{ fmtDate(d.uploadedAt) }}</span>
                 </div>
               </div>
               <button type="button" @click="openDocument(docsModalPolicyId!, d.id)"
