@@ -3495,17 +3495,10 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
             <span class="font-medium text-sm text-slate-800">{{ t('policyCreate.fulfilment.approvedDone') }}</span>
           </label>
           <div v-if="form.approved" class="mt-3 space-y-3">
-            <div class="grid grid-cols-2 gap-3">
-              <FormField :label="t('policyCreate.fulfilment.approvedDate')">
-                <input type="date" v-model="form.approvedDate"
-                  class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
-              </FormField>
-              <FormField :label="t('policyCreate.fulfilment.approvalRef')">
-                <input v-model.trim="form.approvalRef" type="text" maxlength="64"
-                  :placeholder="t('policyCreate.fulfilment.approvalRefPlaceholder')"
-                  class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-brand-400" />
-              </FormField>
-            </div>
+            <FormField :label="t('policyCreate.fulfilment.approvedDate')">
+              <input type="date" v-model="form.approvedDate"
+                class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+            </FormField>
             <FormField :label="t('policyCreate.fulfilment.note')">
               <textarea v-model="form.approvalNote" v-autosize rows="2"
                 :placeholder="t('policyCreate.fulfilment.approvalNotePlaceholder')"
