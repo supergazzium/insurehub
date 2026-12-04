@@ -260,9 +260,34 @@ const customerYearDisplay = computed<number | null>(() =>
 watch(suggestedPolicyYear, (n) => {
   if (n !== null && !yearsTouched.value && !hydrating.value) form.policyYear = n
 })
-const DELIVERY_METHODS = ['post', 'kerry', 'flash', 'pickup', 'e_policy', 'other'] as const
+const DELIVERY_METHODS = ['post', 'kerry', 'flash', 'dhl', 'pickup', 'e_policy', 'other'] as const
 const needsTracking = computed(() => !['pickup', 'e_policy'].includes(form.deliveryMethod))
 const needsCourier = computed(() => ['post', 'other'].includes(form.deliveryMethod))
+
+// Courier tracking URL per delivery method — the เลขพัสดุ becomes a clickable
+// link to the carrier's tracking page. `post` (ไปรษณีย์) / other have no fixed
+// per-number page, so they fall back to null (no link, copy-only).
+const TRACKING_URL: Record<string, (no: string) => string> = {
+  kerry: (n) => `https://th.kerryexpress.com/th/track/?track=${encodeURIComponent(n)}`,
+  flash: (n) => `https://www.flashexpress.com/fle/tracking?se=${encodeURIComponent(n)}`,
+  dhl: (n) => `https://www.dhl.com/th-en/home/tracking.html?tracking-id=${encodeURIComponent(n)}`,
+}
+const trackingUrl = computed<string | null>(() => {
+  const no = (form.trackingNo || '').trim()
+  if (!no) return null
+  const build = TRACKING_URL[form.deliveryMethod]
+  return build ? build(no) : null
+})
+const trackingCopied = ref(false)
+async function copyTracking(): Promise<void> {
+  const no = (form.trackingNo || '').trim()
+  if (!no) return
+  try {
+    await navigator.clipboard.writeText(no)
+    trackingCopied.value = true
+    setTimeout(() => { trackingCopied.value = false }, 1500)
+  } catch { /* clipboard unavailable — ignore */ }
+}
 const saving = ref(false)
 const error = ref<string | null>(null)
 const flash = ref<string | null>(null)
@@ -1111,7 +1136,9 @@ watch(() => [form.netPremium, form.dutyStamp, form.vat], () => {
 // #37 — checkbox toggle: when OFF, WHT is forced to 0 and the field is locked;
 //       when ON, it auto-calcs (unless the operator typed a custom value).
 const WHT_RATE = 0.01
-const whtEnabled = ref(true)
+// Default OFF — most policies have no หัก ณ ที่จ่าย; the operator ticks it on
+// when it applies. Hydration mirrors the saved status (see hydrateFromDraft).
+const whtEnabled = ref(false)
 function recomputeWht(): void {
   if (!whtEnabled.value) { form.whtAmt = 0; return }
   if (touched.whtAmt) return
@@ -1126,6 +1153,14 @@ watch(whtEnabled, (on) => {
   if (hydrating.value) return
   if (!on) { form.whtAmt = 0 }
   else { touched.whtAmt = false; recomputeWht() }
+})
+
+// ได้รับกรมธรรม์แล้ว — ticking the box auto-fills วันที่ได้รับ with today (the
+// common case: the clerk marks it received the day it arrives). Only fills when
+// empty so it never overwrites a date the operator set; skipped on hydration.
+watch(() => form.received, (on) => {
+  if (hydrating.value) return
+  if (on && !form.receivedDate) form.receivedDate = new Date().toLocaleDateString('sv-SE')
 })
 
 // ── ยอดสุทธิที่ต้องชำระ = รวมเบี้ยที่ต้องชำระ − ส่วนลด − ยอดหัก ณ ที่จ่าย.
@@ -3522,19 +3557,25 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
               </FormField>
             </div>
             <FormField v-if="needsTracking" :label="t('policyCreate.fulfilment.trackingNo')">
-              <input v-model.trim="form.trackingNo" type="text" maxlength="64"
-                class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-brand-400" />
+              <div class="flex items-center gap-2">
+                <input v-model.trim="form.trackingNo" type="text" maxlength="64"
+                  class="flex-1 border border-slate-200 rounded-lg px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-brand-400" />
+                <button v-if="form.trackingNo" type="button" @click="copyTracking"
+                  class="shrink-0 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs text-slate-600 hover:bg-slate-50 inline-flex items-center gap-1"
+                  :title="t('common.copy')">
+                  <i :class="trackingCopied ? 'pi pi-check text-emerald-600' : 'pi pi-copy'" />
+                  {{ trackingCopied ? t('auth.mfa.copied') : t('common.copy') }}
+                </button>
+              </div>
+              <a v-if="trackingUrl" :href="trackingUrl" target="_blank" rel="noopener"
+                class="mt-1 inline-flex items-center gap-1 text-xs text-brand-600 hover:underline break-all">
+                <i class="pi pi-external-link text-[10px]" />{{ t('policyCreate.fulfilment.trackLink') }}
+              </a>
             </FormField>
-            <div class="grid grid-cols-2 gap-3">
-              <FormField :label="t('policyCreate.fulfilment.deliveredDate')">
-                <input type="date" v-model="form.shippedDate"
-                  class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
-              </FormField>
-              <FormField :label="t('policyCreate.fulfilment.customerReceivedDate')">
-                <input type="date" v-model="form.deliveredDate" :min="form.shippedDate || undefined"
-                  class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
-              </FormField>
-            </div>
+            <FormField :label="t('policyCreate.fulfilment.deliveredDate')">
+              <input type="date" v-model="form.shippedDate"
+                class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+            </FormField>
             <FormField :label="t('policyCreate.fulfilment.deliveredTo')">
               <input v-model.trim="form.deliveredTo" type="text" maxlength="255"
                 class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
