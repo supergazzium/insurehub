@@ -925,8 +925,30 @@ class PolicyController extends ApiController
     {
         $data = $request->validated();
         if (array_key_exists('riders', $data)) {
+            // The wizard edits riders from risk_data, which holds premium + rate
+            // but NOT the commission AMOUNT (com_amt_* live only on policy_riders).
+            // So a plain delete+recreate would null out migrated rider commission
+            // on every save. Snapshot the existing amounts by premium first and
+            // carry them forward when the submitted rider omits them.
+            $existingByPremium = [];
+            foreach ($policy->riders()->get(['premium', 'com_amt_inh', 'com_amt_ag']) as $old) {
+                $key = (string) round((float) $old->premium, 2);
+                // keep the first non-null commission seen for a given premium
+                if (! isset($existingByPremium[$key])
+                    && ($old->com_amt_inh !== null || $old->com_amt_ag !== null)) {
+                    $existingByPremium[$key] = [
+                        'inh' => $old->com_amt_inh,
+                        'ag' => $old->com_amt_ag,
+                    ];
+                }
+            }
+
             $policy->riders()->delete();
             foreach ($data['riders'] as $r) {
+                $premKey = (string) round((float) ($r['premium'] ?? 0), 2);
+                $carried = $existingByPremium[$premKey] ?? null;
+                $amtInh = $r['comAmtInh'] ?? $carried['inh'] ?? null;
+                $amtAg = $r['comAmtAg'] ?? $carried['ag'] ?? null;
                 $policy->riders()->create([
                     'name' => $r['name'],
                     'premium' => $r['premium'],
@@ -934,8 +956,8 @@ class PolicyController extends ApiController
                     'product_id' => $r['productId'] ?? null,
                     'com_rate_inh' => $r['comRateInh'] ?? null,
                     'com_rate_ag' => $r['comRateAg'] ?? null,
-                    'com_amt_inh' => $r['comAmtInh'] ?? null,
-                    'com_amt_ag' => $r['comAmtAg'] ?? null,
+                    'com_amt_inh' => $amtInh,
+                    'com_amt_ag' => $amtAg,
                     'notes' => $r['notes'] ?? null,
                 ]);
             }
