@@ -101,11 +101,10 @@ class EndorsementController extends ApiController
         $data = $request->validate([
             'reason' => ['required', 'string', 'max:500'],
             'effectiveDate' => ['required', 'date'],
-            // เบี้ยใหม่ (annual) — becomes the policy's premium going forward.
-            'newAnnualPremium' => ['required', 'numeric', 'min:0'],
-            // ทุนประกันใหม่ (optional) — 0/absent leaves coverage unchanged.
-            'newCoverage' => ['sometimes', 'nullable', 'numeric', 'min:0'],
-            // เบี้ยเพิ่มที่ต้องชำระงวดนี้ (manual, pro-rata) + optional duty/vat.
+            // ปรับเบี้ย: เพิ่ม (เก็บเพิ่ม) หรือ ลด (คืนเบี้ย). The annual/main premium
+            // is NOT touched — outside this specific adjustment it can't be known.
+            'direction' => ['required', 'in:increase,decrease'],
+            // Positive magnitudes; the sign is applied from `direction` below.
             'additionalPremium' => ['required', 'numeric', 'min:0'],
             'additionalDutyStamp' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'additionalVat' => ['sometimes', 'nullable', 'numeric', 'min:0'],
@@ -115,43 +114,32 @@ class EndorsementController extends ApiController
             return $blocked;
         }
 
-        $before = [
+        // Premium/coverage are NOT changed by a ปรับเบี้ย — snapshot them equal
+        // both sides so resyncPremium is a no-op and voids restore cleanly.
+        $snapshot = [
             'annualPremium' => (float) ($policy->annual_premium ?? 0),
             'mainPremium' => $policy->main_premium !== null ? (float) $policy->main_premium : null,
             'coverage' => (float) ($policy->coverage ?? 0),
         ];
 
-        $newCoverage = isset($data['newCoverage']) && $data['newCoverage'] !== null
-            ? (float) $data['newCoverage']
-            : $before['coverage'];
-
-        $after = [
-            'annualPremium' => (float) $data['newAnnualPremium'],
-            'mainPremium' => (float) $data['newAnnualPremium'],
-            'coverage' => $newCoverage,
-        ];
-
-        $addlDuty = isset($data['additionalDutyStamp']) ? (float) $data['additionalDutyStamp'] : 0.0;
-        $addlVat = isset($data['additionalVat']) ? (float) $data['additionalVat'] : 0.0;
-        $addlPremium = (float) $data['additionalPremium'];
-        $addlTotal = round($addlPremium + $addlDuty + $addlVat, 2);
+        $sign = $data['direction'] === 'decrease' ? -1 : 1;
+        $addlPremium = $sign * (float) $data['additionalPremium'];
+        $addlDuty = $sign * (isset($data['additionalDutyStamp']) ? (float) $data['additionalDutyStamp'] : 0.0);
+        $addlVat = $sign * (isset($data['additionalVat']) ? (float) $data['additionalVat'] : 0.0);
+        $addlTotal = round($addlPremium + $addlDuty + $addlVat, 2); // signed: negative on decrease
 
         $event = EndorsementRecorder::record($policy, 'endorsement.premium_change', [
             'reason' => $data['reason'],
             'effectiveDate' => $data['effectiveDate'],
-            'before' => $before,
-            'after' => $after,
+            'direction' => $data['direction'],
+            'before' => $snapshot,
+            'after' => $snapshot,
             'additionalPremium' => round($addlPremium, 2),
             'additionalDutyStamp' => round($addlDuty, 2),
             'additionalVat' => round($addlVat, 2),
             'additionalTotal' => $addlTotal,
             'policyStatusAtEndorsement' => $policy->status,
-        ], $request->user()?->id, function (Policy $p) use ($after): void {
-            $p->annual_premium = $after['annualPremium'];
-            $p->main_premium = $after['mainPremium'];
-            $p->coverage = $after['coverage'];
-            $p->save();
-        });
+        ], $request->user()?->id);
 
         return response()->json([
             'message' => 'Premium endorsement recorded.',
@@ -177,41 +165,35 @@ class EndorsementController extends ApiController
         $data = $request->validate([
             'reason' => ['required', 'string', 'max:500'],
             'effectiveDate' => ['required', 'date'],
-            'newAnnualPremium' => ['required', 'numeric', 'min:0'],
-            'newCoverage' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'direction' => ['required', 'in:increase,decrease'],
             'additionalPremium' => ['required', 'numeric', 'min:0'],
             'additionalDutyStamp' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'additionalVat' => ['sometimes', 'nullable', 'numeric', 'min:0'],
         ]);
 
-        // Preserve the original `before` snapshot — that's the audit anchor.
+        // Preserve the original before/after snapshot — premium isn't changed by
+        // a ปรับเบี้ย, so keep whatever the event first captured.
         $payload = $event->payload ?? [];
-        $before = $payload['before'] ?? [
+        $snapshot = $payload['before'] ?? [
             'annualPremium' => (float) ($policy->annual_premium ?? 0),
             'mainPremium' => $policy->main_premium !== null ? (float) $policy->main_premium : null,
             'coverage' => (float) ($policy->coverage ?? 0),
         ];
 
-        $newCoverage = isset($data['newCoverage']) && $data['newCoverage'] !== null
-            ? (float) $data['newCoverage']
-            : (float) ($before['coverage'] ?? 0);
-
-        $addlDuty = isset($data['additionalDutyStamp']) ? (float) $data['additionalDutyStamp'] : 0.0;
-        $addlVat = isset($data['additionalVat']) ? (float) $data['additionalVat'] : 0.0;
-        $addlPremium = (float) $data['additionalPremium'];
+        $sign = $data['direction'] === 'decrease' ? -1 : 1;
+        $addlPremium = $sign * (float) $data['additionalPremium'];
+        $addlDuty = $sign * (isset($data['additionalDutyStamp']) ? (float) $data['additionalDutyStamp'] : 0.0);
+        $addlVat = $sign * (isset($data['additionalVat']) ? (float) $data['additionalVat'] : 0.0);
 
         DB::transaction(function () use (
-            $policy, $event, $data, $before, $newCoverage, $addlPremium, $addlDuty, $addlVat, $payload
+            $policy, $event, $data, $snapshot, $addlPremium, $addlDuty, $addlVat, $payload
         ) {
             $event->payload = [
                 'reason' => $data['reason'],
                 'effectiveDate' => $data['effectiveDate'],
-                'before' => $before,
-                'after' => [
-                    'annualPremium' => (float) $data['newAnnualPremium'],
-                    'mainPremium' => (float) $data['newAnnualPremium'],
-                    'coverage' => $newCoverage,
-                ],
+                'direction' => $data['direction'],
+                'before' => $snapshot,
+                'after' => $snapshot,
                 'additionalPremium' => round($addlPremium, 2),
                 'additionalDutyStamp' => round($addlDuty, 2),
                 'additionalVat' => round($addlVat, 2),
@@ -222,6 +204,156 @@ class EndorsementController extends ApiController
             $event->save();
 
             EndorsementRecorder::resyncPremium($policy);
+        });
+
+        return response()->json([
+            'message' => 'Endorsement updated.',
+            'data' => $this->row($event->fresh(['user:id,name', 'voidedBy:id,name'])),
+        ]);
+    }
+
+    /**
+     * เปลี่ยนความคุ้มครอง — writes the policy's `coverage` and records the
+     * before/after in the event so history can show เดิม → ใหม่.
+     */
+    public function storeCoverageChange(Request $request, Policy $policy): JsonResponse
+    {
+        $this->authorizeTenant($request, $policy);
+        Gate::authorize('policies.update');
+
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'max:500'],
+            'effectiveDate' => ['required', 'date'],
+            'newCoverage' => ['required', 'numeric', 'min:0'],
+        ]);
+        if ($blocked = $this->rejectDraft($policy)) {
+            return $blocked;
+        }
+
+        $beforeCoverage = (float) ($policy->coverage ?? 0);
+        $afterCoverage = (float) $data['newCoverage'];
+
+        $event = EndorsementRecorder::record($policy, 'endorsement.coverage_change', [
+            'reason' => $data['reason'],
+            'effectiveDate' => $data['effectiveDate'],
+            'before' => ['coverage' => $beforeCoverage],
+            'after' => ['coverage' => $afterCoverage],
+            'policyStatusAtEndorsement' => $policy->status,
+        ], $request->user()?->id, function (Policy $p) use ($afterCoverage): void {
+            $p->coverage = $afterCoverage;
+            $p->save();
+        });
+
+        return response()->json([
+            'message' => 'Coverage endorsement recorded.',
+            'data' => $this->row($event->load(['user:id,name'])),
+        ], 201);
+    }
+
+    public function updateCoverageChange(Request $request, Policy $policy, PolicyEvent $event): JsonResponse
+    {
+        $this->authorizeTenant($request, $policy);
+        $this->authorizeEvent($policy, $event, 'endorsement.coverage_change');
+        Gate::authorize('policies.update');
+        if ($blocked = $this->rejectVoided($event)) {
+            return $blocked;
+        }
+
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'max:500'],
+            'effectiveDate' => ['required', 'date'],
+            'newCoverage' => ['required', 'numeric', 'min:0'],
+        ]);
+
+        $payload = $event->payload ?? [];
+        $beforeCoverage = (float) ($payload['before']['coverage'] ?? ($policy->coverage ?? 0));
+        $afterCoverage = (float) $data['newCoverage'];
+
+        DB::transaction(function () use ($policy, $event, $data, $beforeCoverage, $afterCoverage, $payload) {
+            $event->payload = [
+                'reason' => $data['reason'],
+                'effectiveDate' => $data['effectiveDate'],
+                'before' => ['coverage' => $beforeCoverage],
+                'after' => ['coverage' => $afterCoverage],
+                'policyStatusAtEndorsement' => $payload['policyStatusAtEndorsement'] ?? $policy->status,
+                'editedAt' => now()->toIso8601String(),
+            ];
+            $event->save();
+            EndorsementRecorder::resyncCoverage($policy);
+        });
+
+        return response()->json([
+            'message' => 'Endorsement updated.',
+            'data' => $this->row($event->fresh(['user:id,name', 'voidedBy:id,name'])),
+        ]);
+    }
+
+    /**
+     * เปลี่ยนวันที่คุ้มครอง — writes the policy's `expiry_date` only, and records
+     * the before/after so history can show วันหมดอายุเดิม → ใหม่.
+     */
+    public function storeDateChange(Request $request, Policy $policy): JsonResponse
+    {
+        $this->authorizeTenant($request, $policy);
+        Gate::authorize('policies.update');
+
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'max:500'],
+            'effectiveDate' => ['required', 'date'],
+            'newExpiryDate' => ['required', 'date'],
+        ]);
+        if ($blocked = $this->rejectDraft($policy)) {
+            return $blocked;
+        }
+
+        $beforeExpiry = optional($policy->expiry_date)->toDateString();
+
+        $event = EndorsementRecorder::record($policy, 'endorsement.date_change', [
+            'reason' => $data['reason'],
+            'effectiveDate' => $data['effectiveDate'],
+            'before' => ['expiryDate' => $beforeExpiry],
+            'after' => ['expiryDate' => $data['newExpiryDate']],
+            'policyStatusAtEndorsement' => $policy->status,
+        ], $request->user()?->id, function (Policy $p) use ($data): void {
+            $p->expiry_date = $data['newExpiryDate'];
+            $p->save();
+        });
+
+        return response()->json([
+            'message' => 'Date endorsement recorded.',
+            'data' => $this->row($event->load(['user:id,name'])),
+        ], 201);
+    }
+
+    public function updateDateChange(Request $request, Policy $policy, PolicyEvent $event): JsonResponse
+    {
+        $this->authorizeTenant($request, $policy);
+        $this->authorizeEvent($policy, $event, 'endorsement.date_change');
+        Gate::authorize('policies.update');
+        if ($blocked = $this->rejectVoided($event)) {
+            return $blocked;
+        }
+
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'max:500'],
+            'effectiveDate' => ['required', 'date'],
+            'newExpiryDate' => ['required', 'date'],
+        ]);
+
+        $payload = $event->payload ?? [];
+        $beforeExpiry = $payload['before']['expiryDate'] ?? optional($policy->expiry_date)->toDateString();
+
+        DB::transaction(function () use ($policy, $event, $data, $beforeExpiry, $payload) {
+            $event->payload = [
+                'reason' => $data['reason'],
+                'effectiveDate' => $data['effectiveDate'],
+                'before' => ['expiryDate' => $beforeExpiry],
+                'after' => ['expiryDate' => $data['newExpiryDate']],
+                'policyStatusAtEndorsement' => $payload['policyStatusAtEndorsement'] ?? $policy->status,
+                'editedAt' => now()->toIso8601String(),
+            ];
+            $event->save();
+            EndorsementRecorder::resyncExpiry($policy);
         });
 
         return response()->json([

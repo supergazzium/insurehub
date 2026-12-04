@@ -11,11 +11,9 @@ use Illuminate\Support\Facades\DB;
 final class EndorsementRecorder
 {
     public const TYPES = [
-        'endorsement.premium_change',
-        'endorsement.coverage_change',
-        'endorsement.date_change',
-        'endorsement.cancel_reissue',
-        'endorsement.other',
+        'endorsement.premium_change',   // ปรับเบี้ย (เพิ่ม/ลด)
+        'endorsement.coverage_change',  // เปลี่ยนความคุ้มครอง
+        'endorsement.date_change',      // เปลี่ยนวันที่คุ้มครอง
     ];
 
     public static function record(Policy $policy, string $type, array $payload, ?int $userId, ?callable $apply = null): PolicyEvent
@@ -52,6 +50,10 @@ final class EndorsementRecorder
 
             if ($event->type === 'endorsement.premium_change') {
                 self::resyncPremium($policy);
+            } elseif ($event->type === 'endorsement.coverage_change') {
+                self::resyncCoverage($policy);
+            } elseif ($event->type === 'endorsement.date_change') {
+                self::resyncExpiry($policy);
             }
         });
 
@@ -90,5 +92,49 @@ final class EndorsementRecorder
             $policy->coverage = (float) $target['coverage'];
         }
         $policy->save();
+    }
+
+    /** Re-point policy.coverage at the latest active coverage_change (or the
+     *  original before-value if all are voided). Mirrors resyncPremium. */
+    public static function resyncCoverage(Policy $policy): void
+    {
+        $events = PolicyEvent::query()
+            ->where('policy_id', $policy->id)
+            ->where('type', 'endorsement.coverage_change')
+            ->orderBy('endorsement_seq')->orderBy('id')
+            ->get(['id', 'payload', 'voided_at']);
+        if ($events->isEmpty()) {
+            return;
+        }
+        $active = $events->whereNull('voided_at');
+        $target = $active->isNotEmpty()
+            ? ($active->last()->payload['after'] ?? null)
+            : ($events->first()->payload['before'] ?? null);
+        if (is_array($target) && isset($target['coverage'])) {
+            $policy->coverage = (float) $target['coverage'];
+            $policy->save();
+        }
+    }
+
+    /** Re-point policy.expiry_date at the latest active date_change (or the
+     *  original before-value if all are voided). */
+    public static function resyncExpiry(Policy $policy): void
+    {
+        $events = PolicyEvent::query()
+            ->where('policy_id', $policy->id)
+            ->where('type', 'endorsement.date_change')
+            ->orderBy('endorsement_seq')->orderBy('id')
+            ->get(['id', 'payload', 'voided_at']);
+        if ($events->isEmpty()) {
+            return;
+        }
+        $active = $events->whereNull('voided_at');
+        $target = $active->isNotEmpty()
+            ? ($active->last()->payload['after'] ?? null)
+            : ($events->first()->payload['before'] ?? null);
+        if (is_array($target) && array_key_exists('expiryDate', $target)) {
+            $policy->expiry_date = $target['expiryDate'] ?: null;
+            $policy->save();
+        }
     }
 }

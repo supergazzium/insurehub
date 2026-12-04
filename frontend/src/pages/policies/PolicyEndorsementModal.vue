@@ -3,7 +3,13 @@ import { ref, computed, watch } from 'vue'
 import FormField from '../../components/FormField.vue'
 import DateInput from '../../components/DateInput.vue'
 import { useI18n } from 'vue-i18n'
-import { ENDORSEMENT_TYPES } from '../../api/endorsements'
+
+// Exactly the 3 endorsement types the operator can pick, in display order.
+const ENDORSEMENT_PICK = [
+  'endorsement.premium_change',   // ปรับเบี้ย
+  'endorsement.coverage_change',  // เปลี่ยนความคุ้มครอง
+  'endorsement.date_change',      // เปลี่ยนวันที่คุ้มครอง
+] as const
 
 const { t } = useI18n()
 
@@ -17,28 +23,31 @@ export interface EndorsementInitial {
   seq: number | null
   reason: string
   effectiveDate: string
-  detail: string
-  newAnnualPremium: number
-  newCoverage: number
+  /** ปรับเบี้ย — direction + positive magnitudes (derived from the signed payload). */
+  direction: 'increase' | 'decrease'
   additionalPremium: number
   additionalDutyStamp: number
   additionalVat: number
-  /** The premium BEFORE this endorsement — the read-only "current" figures
-   *  shown while editing (so the diff still reads old → new correctly). */
-  beforeAnnualPremium: number
+  /** เปลี่ยนความคุ้มครอง / เปลี่ยนวันที่คุ้มครอง. */
+  newCoverage: number
+  newExpiryDate: string
   beforeCoverage: number
+  beforeExpiryDate: string
 }
 
 export interface EndorsementSubmit {
   type: string
   reason: string
   effectiveDate: string
-  detail: string | null
-  newAnnualPremium: number
-  newCoverage: number | null
-  additionalPremium: number
-  additionalDutyStamp: number | null
-  additionalVat: number | null
+  // premium_change
+  direction?: 'increase' | 'decrease'
+  additionalPremium?: number
+  additionalDutyStamp?: number | null
+  additionalVat?: number | null
+  // coverage_change
+  newCoverage?: number | null
+  // date_change
+  newExpiryDate?: string | null
 }
 
 const props = defineProps<{
@@ -59,11 +68,10 @@ const props = defineProps<{
 }>()
 
 const isEditing = computed<boolean>(() => !!props.initial)
-/** The "before" premium/coverage to show + diff against (edit vs new). */
-const baseAnnualPremium = computed<number>(() =>
-  props.initial ? props.initial.beforeAnnualPremium : props.currentAnnualPremium)
 const baseCoverage = computed<number>(() =>
   props.initial ? props.initial.beforeCoverage : props.currentCoverage)
+const baseExpiry = computed<string>(() =>
+  props.initial ? props.initial.beforeExpiryDate : (props.expiryDate ?? ''))
 
 const emit = defineEmits<{
   (e: 'close'): void
@@ -72,17 +80,19 @@ const emit = defineEmits<{
 
 const type = ref<string>('endorsement.premium_change')
 const isPremium = computed(() => type.value === 'endorsement.premium_change')
+const isCoverage = computed(() => type.value === 'endorsement.coverage_change')
+const isDate = computed(() => type.value === 'endorsement.date_change')
 const seqLabel = computed<number | null>(() => (props.initial ? props.initial.seq : props.nextSeq ?? null))
 
 // ── Form state ───────────────────────────────────────────────────────────
-const reason = ref('')
-const endorsementDate = ref('')
-const detail = ref('')
-const newAnnualPremium = ref<number | null>(null)
-const newCoverage = ref<number | null>(null)
-const additionalPremium = ref<number | null>(null)
+const reason = ref('')                 // single auto-expand รายละเอียด/เหตุผล
+const endorsementDate = ref('')        // วันที่มีผล (effectiveDate)
+const direction = ref<'increase' | 'decrease'>('increase')  // ปรับเบี้ย
+const additionalPremium = ref<number | null>(null)          // positive magnitude
 const additionalDutyStamp = ref<number | null>(null)
 const additionalVat = ref<number | null>(null)
+const newCoverage = ref<number | null>(null)                // เปลี่ยนความคุ้มครอง
+const newExpiryDate = ref('')                               // เปลี่ยนวันที่คุ้มครอง
 
 // Reset (or prefill, when editing) the form each time the modal opens.
 watch(() => props.open, (open) => {
@@ -91,92 +101,58 @@ watch(() => props.open, (open) => {
     type.value = props.initial.type
     reason.value = props.initial.reason
     endorsementDate.value = props.initial.effectiveDate
-    detail.value = props.initial.detail
-    newAnnualPremium.value = props.initial.newAnnualPremium
-    newCoverage.value = props.initial.newCoverage || null
-    additionalPremium.value = props.initial.additionalPremium
+    direction.value = props.initial.direction
+    additionalPremium.value = props.initial.additionalPremium || null
     additionalDutyStamp.value = props.initial.additionalDutyStamp || null
     additionalVat.value = props.initial.additionalVat || null
+    newCoverage.value = props.initial.newCoverage || null
+    newExpiryDate.value = props.initial.newExpiryDate || ''
   } else {
     type.value = 'endorsement.premium_change'
     reason.value = ''
     endorsementDate.value = ''
-    detail.value = ''
-    newAnnualPremium.value = null
-    newCoverage.value = props.currentCoverage || null
+    direction.value = 'increase'
     additionalPremium.value = null
     additionalDutyStamp.value = null
     additionalVat.value = null
+    newCoverage.value = props.currentCoverage || null
+    newExpiryDate.value = props.expiryDate ?? ''
   }
 })
 
-// ── Reference numbers (display-only) ─────────────────────────────────────
-function parseDate(s: string | null): Date | null {
-  if (!s) return null
-  const d = new Date(s)
-  return Number.isNaN(d.getTime()) ? null : d
-}
-const DAY = 1000 * 60 * 60 * 24
-
-/** Days remaining from the endorsement date to policy expiry. */
-const remainingDays = computed<number | null>(() => {
-  const end = parseDate(props.expiryDate)
-  const from = parseDate(endorsementDate.value)
-  if (!end || !from) return null
-  return Math.max(0, Math.round((end.getTime() - from.getTime()) / DAY))
-})
-/** Total days in the coverage window. */
-const totalDays = computed<number | null>(() => {
-  const start = parseDate(props.effectiveDate)
-  const end = parseDate(props.expiryDate)
-  if (!start || !end) return null
-  return Math.max(1, Math.round((end.getTime() - start.getTime()) / DAY))
-})
-/** ส่วนต่างเบี้ยรายปี = ใหม่ − เดิม (annual). */
-const annualDelta = computed<number>(() =>
-  Math.max(0, (Number(newAnnualPremium.value) || 0) - (Number(baseAnnualPremium.value) || 0)),
-)
-/** Suggested pro-rata additional premium (reference only). */
-const suggestedProrata = computed<number | null>(() => {
-  if (remainingDays.value === null || totalDays.value === null) return null
-  if (annualDelta.value <= 0) return 0
-  return Math.round(annualDelta.value * (remainingDays.value / totalDays.value) * 100) / 100
-})
-
-function applySuggestion(): void {
-  if (suggestedProrata.value !== null) additionalPremium.value = suggestedProrata.value
-}
-
-// ── Validation ───────────────────────────────────────────────────────────
-const canSubmit = computed<boolean>(() => {
-  if (props.saving || reason.value.trim().length === 0 || !endorsementDate.value) return false
-  if (!isPremium.value) return true
-  return Number(newAnnualPremium.value) > 0 &&
-    Number(newAnnualPremium.value) > Number(baseAnnualPremium.value) &&
-    additionalPremium.value !== null &&
-    Number(additionalPremium.value) >= 0
-})
-
-function submit(): void {
-  if (!canSubmit.value) return
-  emit('submit', {
-    type: type.value,
-    reason: reason.value.trim(),
-    effectiveDate: endorsementDate.value,
-    detail: detail.value.trim() || null,
-    newAnnualPremium: Number(newAnnualPremium.value),
-    newCoverage: newCoverage.value !== null ? Number(newCoverage.value) : null,
-    additionalPremium: Number(additionalPremium.value),
-    additionalDutyStamp: additionalDutyStamp.value !== null ? Number(additionalDutyStamp.value) : null,
-    additionalVat: additionalVat.value !== null ? Number(additionalVat.value) : null,
-  })
-}
-
+// Sum of the positive magnitudes (the sign is applied server-side from direction).
 const additionalTotal = computed<number>(() =>
   Math.round(((Number(additionalPremium.value) || 0)
     + (Number(additionalDutyStamp.value) || 0)
     + (Number(additionalVat.value) || 0)) * 100) / 100,
 )
+
+// ── Validation ───────────────────────────────────────────────────────────
+const canSubmit = computed<boolean>(() => {
+  if (props.saving || reason.value.trim().length === 0 || !endorsementDate.value) return false
+  if (isPremium.value) return additionalPremium.value !== null && Number(additionalPremium.value) >= 0
+  if (isCoverage.value) return newCoverage.value !== null && Number(newCoverage.value) >= 0
+  if (isDate.value) return !!newExpiryDate.value
+  return false
+})
+
+function submit(): void {
+  if (!canSubmit.value) return
+  const base = { type: type.value, reason: reason.value.trim(), effectiveDate: endorsementDate.value }
+  if (isPremium.value) {
+    emit('submit', {
+      ...base,
+      direction: direction.value,
+      additionalPremium: Number(additionalPremium.value),
+      additionalDutyStamp: additionalDutyStamp.value !== null ? Number(additionalDutyStamp.value) : null,
+      additionalVat: additionalVat.value !== null ? Number(additionalVat.value) : null,
+    })
+  } else if (isCoverage.value) {
+    emit('submit', { ...base, newCoverage: Number(newCoverage.value) })
+  } else {
+    emit('submit', { ...base, newExpiryDate: newExpiryDate.value })
+  }
+}
 
 function typeKey(full: string): string {
   return full.replace('endorsement.', '')
@@ -195,7 +171,7 @@ function typeKey(full: string): string {
               ${{ seqLabel }} · {{ t('periodBadge.endorsement', { n: seqLabel }) }}
             </span>
           </div>
-          <p class="text-xs text-slate-500 mt-0.5">{{ isPremium ? t('endorsement.modalSubtitle') : t('endorsement.generalSubtitle') }}</p>
+          <p class="text-xs text-slate-500 mt-0.5">{{ t('endorsement.modalSubtitle') }}</p>
         </div>
         <button type="button" @click="emit('close')" class="text-slate-400 hover:text-slate-600">
           <i class="pi pi-times" />
@@ -206,7 +182,7 @@ function typeKey(full: string): string {
         <div>
           <div class="text-xs font-medium text-slate-600 mb-1.5">{{ t('endorsement.typeLabel') }}</div>
           <div class="flex flex-wrap gap-2" data-testid="endorsement-type-picker">
-            <button v-for="tp in ENDORSEMENT_TYPES" :key="tp" type="button"
+            <button v-for="tp in ENDORSEMENT_PICK" :key="tp" type="button"
               :disabled="isEditing && tp !== type"
               :data-testid="`endorsement-type-${typeKey(tp)}`"
               :class="[
@@ -218,94 +194,69 @@ function typeKey(full: string): string {
               {{ t(`endorsement.types.${typeKey(tp)}`) }}
             </button>
           </div>
-          <!-- F-ENDO-2 — only premium_change actually mutates the policy; the
-               other types are audit-log only. Say so plainly so an operator
-               doesn't think selecting "เปลี่ยนความคุ้มครอง" changes the coverage. -->
-          <p v-if="!isPremium" class="mt-2 text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
-            <i class="pi pi-info-circle mr-1" />{{ t('endorsement.auditOnlyNote') }}
-          </p>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <FormField :label="t('endorsement.effectiveDate')" required errorKey="effectiveDate" :errors="errors">
-            <DateInput v-model="endorsementDate" />
+        <!-- Common fields: วันที่มีผล + a single auto-expand รายละเอียด/เหตุผล. -->
+        <FormField :label="t('endorsement.effectiveDate')" required errorKey="effectiveDate" :errors="errors">
+          <DateInput v-model="endorsementDate" />
+        </FormField>
+        <FormField :label="t('endorsement.reason')" required errorKey="reason" :errors="errors">
+          <textarea v-model="reason" v-autosize rows="2" :placeholder="t('endorsement.reasonPlaceholder')" data-testid="endorsement-reason"
+            class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+        </FormField>
+
+        <!-- A) ปรับเบี้ย — เพิ่ม/ลด toggle + amounts -->
+        <div v-if="isPremium" class="rounded-lg border border-slate-200 p-4 space-y-3">
+          <div class="inline-flex rounded-lg border border-slate-200 overflow-hidden" data-testid="endorsement-direction">
+            <button type="button" @click="direction='increase'" data-testid="endorsement-dir-increase"
+              :class="direction==='increase' ? 'bg-emerald-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'"
+              class="px-3 py-1.5 text-sm">{{ t('endorsement.dir.increase') }}</button>
+            <button type="button" @click="direction='decrease'" data-testid="endorsement-dir-decrease"
+              :class="direction==='decrease' ? 'bg-rose-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'"
+              class="px-3 py-1.5 text-sm">{{ t('endorsement.dir.decrease') }}</button>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <FormField :label="direction==='increase' ? t('endorsement.addlToCollect') : t('endorsement.addlToRefund')"
+              required errorKey="additionalPremium" :errors="errors">
+              <input type="number" min="0" step="0.01" v-model.number="additionalPremium" data-testid="endorsement-additional"
+                class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+            </FormField>
+            <FormField :label="t('endorsement.additionalDuty')">
+              <input type="number" min="0" step="0.01" v-model.number="additionalDutyStamp"
+                class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+            </FormField>
+            <FormField :label="t('endorsement.additionalVat')">
+              <input type="number" min="0" step="0.01" v-model.number="additionalVat"
+                class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+            </FormField>
+          </div>
+          <div class="flex justify-between text-sm font-medium pt-1 border-t border-slate-100"
+            :class="direction==='increase' ? 'text-emerald-700' : 'text-rose-700'">
+            <span>{{ direction==='increase' ? t('endorsement.addlTotalCollect') : t('endorsement.addlTotalRefund') }}</span>
+            <span>{{ direction==='increase' ? '+' : '−' }}{{ fmt(additionalTotal) }}</span>
+          </div>
+        </div>
+
+        <!-- B) เปลี่ยนความคุ้มครอง -->
+        <div v-else-if="isCoverage" class="rounded-lg border border-slate-200 p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <FormField :label="t('endorsement.currentCoverage')">
+            <div class="w-full border border-slate-100 bg-slate-50 rounded-lg px-3 py-1.5 text-sm text-slate-600">{{ fmt(baseCoverage) }}</div>
           </FormField>
-          <FormField :label="t('endorsement.reason')" required errorKey="reason" :errors="errors">
-            <input type="text" v-model="reason" :placeholder="t('endorsement.reasonPlaceholder')" data-testid="endorsement-reason"
+          <FormField :label="t('endorsement.newCoverage2')" required errorKey="newCoverage" :errors="errors">
+            <input type="number" min="0" step="1" v-model.number="newCoverage" data-testid="endorsement-new-coverage"
               class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
           </FormField>
         </div>
 
-        <FormField v-if="!isPremium" :label="t('endorsement.detail')" errorKey="detail" :errors="errors">
-          <textarea v-model="detail" rows="3" :placeholder="t('endorsement.detailPlaceholder')" data-testid="endorsement-detail"
-            class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
-        </FormField>
-
-        <template v-if="isPremium">
-          <div class="rounded-lg border border-slate-200 p-4 space-y-3">
-            <div class="text-sm font-medium text-slate-700">{{ t('endorsement.premiumSection') }}</div>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <FormField :label="t('endorsement.currentPremium')">
-                <div class="w-full border border-slate-100 bg-slate-50 rounded-lg px-3 py-1.5 text-sm text-slate-600">
-                  {{ fmt(baseAnnualPremium) }}
-                </div>
-              </FormField>
-              <FormField :label="t('endorsement.newPremium')" required errorKey="newAnnualPremium" :errors="errors">
-                <input type="number" min="0" step="0.01" v-model.number="newAnnualPremium"
-                  class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
-              </FormField>
-              <FormField :label="t('endorsement.currentCoverage')">
-                <div class="w-full border border-slate-100 bg-slate-50 rounded-lg px-3 py-1.5 text-sm text-slate-600">
-                  {{ fmt(baseCoverage) }}
-                </div>
-              </FormField>
-              <FormField :label="t('endorsement.newCoverage')" :hint="t('endorsement.newCoverageHint')">
-                <input type="number" min="0" step="1" v-model.number="newCoverage"
-                  class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
-              </FormField>
-            </div>
-          </div>
-
-          <div v-if="annualDelta > 0" class="rounded-lg bg-brand-50 border border-brand-100 p-4 text-xs text-slate-600 space-y-1">
-            <div class="font-medium text-slate-700 mb-1">{{ t('endorsement.referenceTitle') }}</div>
-            <div class="flex justify-between"><span>{{ t('endorsement.annualDelta') }}</span><span>{{ fmt(annualDelta) }}</span></div>
-            <div v-if="remainingDays !== null && totalDays !== null" class="flex justify-between">
-              <span>{{ t('endorsement.remainingRatio') }}</span><span>{{ remainingDays }} / {{ totalDays }} {{ t('endorsement.days') }}</span>
-            </div>
-            <div v-if="suggestedProrata !== null" class="flex justify-between font-medium text-brand-700">
-              <span>{{ t('endorsement.suggestedProrata') }}</span>
-              <span class="flex items-center gap-2">
-                {{ fmt(suggestedProrata) }}
-                <button type="button" @click="applySuggestion"
-                  class="px-2 py-0.5 rounded bg-brand-600 text-white text-[10px] hover:bg-brand-700">
-                  {{ t('endorsement.useSuggestion') }}
-                </button>
-              </span>
-            </div>
-          </div>
-
-          <div class="rounded-lg border border-slate-200 p-4 space-y-3">
-            <div class="text-sm font-medium text-slate-700">{{ t('endorsement.additionalSection') }}</div>
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <FormField :label="t('endorsement.additionalPremium')" required errorKey="additionalPremium" :errors="errors">
-                <input type="number" min="0" step="0.01" v-model.number="additionalPremium"
-                  class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
-              </FormField>
-              <FormField :label="t('endorsement.additionalDuty')">
-                <input type="number" min="0" step="0.01" v-model.number="additionalDutyStamp"
-                  class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
-              </FormField>
-              <FormField :label="t('endorsement.additionalVat')">
-                <input type="number" min="0" step="0.01" v-model.number="additionalVat"
-                  class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
-              </FormField>
-            </div>
-            <div class="flex justify-between text-sm font-medium text-slate-800 pt-1 border-t border-slate-100">
-              <span>{{ t('endorsement.additionalTotal') }}</span>
-              <span>{{ fmt(additionalTotal) }}</span>
-            </div>
-          </div>
-        </template>
+        <!-- C) เปลี่ยนวันที่คุ้มครอง (expiry only) -->
+        <div v-else-if="isDate" class="rounded-lg border border-slate-200 p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <FormField :label="t('endorsement.currentExpiry')">
+            <div class="w-full border border-slate-100 bg-slate-50 rounded-lg px-3 py-1.5 text-sm text-slate-600">{{ baseExpiry || '—' }}</div>
+          </FormField>
+          <FormField :label="t('endorsement.newExpiry')" required errorKey="newExpiryDate" :errors="errors">
+            <DateInput v-model="newExpiryDate" data-testid="endorsement-new-expiry" />
+          </FormField>
+        </div>
       </div>
 
       <div class="flex items-center justify-end gap-2 px-5 py-4 border-t border-slate-100">
