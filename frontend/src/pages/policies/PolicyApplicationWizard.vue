@@ -46,13 +46,14 @@ import type { ExpectedPremium } from './PolicyPaymentModal.vue'
 import PolicyEndorsementModal, { type EndorsementInitial, type EndorsementSubmit } from './PolicyEndorsementModal.vue'
 import {
   fetchEndorsements,
-  createEndorsement,
-  updateEndorsement,
   voidEndorsement,
   createPremiumEndorsement,
   updatePremiumEndorsement,
+  createCoverageEndorsement,
+  updateCoverageEndorsement,
+  createDateEndorsement,
+  updateDateEndorsement,
   type Endorsement,
-  type PremiumEndorsementPayload,
 } from '../../api/endorsements'
 import { fmtDate } from '../../util/dateFormat'
 import { ApiError } from '../../api/client'
@@ -1243,23 +1244,28 @@ function openNewEndorsement(): void {
 }
 
 function openEditEndorsement(ev: Endorsement): void {
-  const isPremium = ev.type === 'endorsement.premium_change'
-  const p = isPremium ? endorsementSummary(ev) : null
   const raw = (ev.payload ?? {}) as Record<string, unknown>
+  const before = (raw.before ?? {}) as Record<string, unknown>
+  const after = (raw.after ?? {}) as Record<string, unknown>
+  // ปรับเบี้ย stores signed magnitudes; derive direction from the sign and show
+  // the absolute value. Prefer the explicit `direction` on new rows.
+  const addl = Number(raw.additionalPremium ?? 0)
+  const dir = (raw.direction as 'increase' | 'decrease' | undefined)
+    ?? (addl < 0 ? 'decrease' : 'increase')
   editingEndorsementId.value = ev.id
   endorsementInitial.value = {
     type: ev.type,
     seq: ev.seq,
     reason: String(raw.reason ?? ''),
     effectiveDate: String(raw.effectiveDate ?? ''),
-    detail: String(raw.detail ?? ''),
-    newAnnualPremium: p?.after?.annualPremium ?? 0,
-    newCoverage: p?.after?.coverage ?? 0,
-    additionalPremium: p?.additionalPremium ?? 0,
-    additionalDutyStamp: p?.additionalDutyStamp ?? 0,
-    additionalVat: p?.additionalVat ?? 0,
-    beforeAnnualPremium: p?.before?.annualPremium ?? 0,
-    beforeCoverage: p?.before?.coverage ?? 0,
+    direction: dir,
+    additionalPremium: Math.abs(addl),
+    additionalDutyStamp: Math.abs(Number(raw.additionalDutyStamp ?? 0)),
+    additionalVat: Math.abs(Number(raw.additionalVat ?? 0)),
+    newCoverage: Number(after.coverage ?? 0),
+    newExpiryDate: String(after.expiryDate ?? ''),
+    beforeCoverage: Number(before.coverage ?? 0),
+    beforeExpiryDate: String(before.expiryDate ?? ''),
   }
   endorsementErrors.value = {}
   showEndorsementModal.value = true
@@ -1315,25 +1321,28 @@ async function submitEndorsement(payload: EndorsementSubmit): Promise<void> {
   if (!draftId.value) return
   endorsementSaving.value = true
   endorsementErrors.value = {}
-  const isPremium = payload.type === 'endorsement.premium_change'
-  const premiumBody = {
-    reason: payload.reason,
-    effectiveDate: payload.effectiveDate,
-    newAnnualPremium: payload.newAnnualPremium,
-    newCoverage: payload.newCoverage,
-    additionalPremium: payload.additionalPremium,
-    additionalDutyStamp: payload.additionalDutyStamp,
-    additionalVat: payload.additionalVat,
-  }
-  const generalBody = { reason: payload.reason, effectiveDate: payload.effectiveDate, detail: payload.detail }
+  const id = draftId.value
+  const eid = editingEndorsementId.value
+  const common = { reason: payload.reason, effectiveDate: payload.effectiveDate }
   try {
-    if (editingEndorsementId.value) {
-      if (isPremium) await updatePremiumEndorsement(draftId.value, editingEndorsementId.value, premiumBody)
-      else await updateEndorsement(draftId.value, editingEndorsementId.value, generalBody)
-    } else if (isPremium) {
-      await createPremiumEndorsement(draftId.value, premiumBody)
+    if (payload.type === 'endorsement.premium_change') {
+      const body = {
+        ...common,
+        direction: payload.direction ?? 'increase',
+        additionalPremium: payload.additionalPremium ?? 0,
+        additionalDutyStamp: payload.additionalDutyStamp,
+        additionalVat: payload.additionalVat,
+      }
+      if (eid) await updatePremiumEndorsement(id, eid, body)
+      else await createPremiumEndorsement(id, body)
+    } else if (payload.type === 'endorsement.coverage_change') {
+      const body = { ...common, newCoverage: Number(payload.newCoverage ?? 0) }
+      if (eid) await updateCoverageEndorsement(id, eid, body)
+      else await createCoverageEndorsement(id, body)
     } else {
-      await createEndorsement(draftId.value, { type: payload.type, ...generalBody })
+      const body = { ...common, newExpiryDate: String(payload.newExpiryDate ?? '') }
+      if (eid) await updateDateEndorsement(id, eid, body)
+      else await createDateEndorsement(id, body)
     }
     showEndorsementModal.value = false
     // The policy premium changed server-side — re-hydrate so the form and the
@@ -1353,14 +1362,36 @@ async function submitEndorsement(payload: EndorsementSubmit): Promise<void> {
 }
 
 /** Human summary for a premium-endorsement history row. */
-function endorsementSummary(ev: Endorsement): PremiumEndorsementPayload | null {
-  return (ev.payload as unknown as PremiumEndorsementPayload) ?? null
-}
-
 function endorsementField(ev: Endorsement, key: string): string {
   const v = (ev.payload ?? {})[key]
   return v === null || v === undefined ? '' : String(v)
 }
+
+// ── History-row readers (defensive for legacy payload shapes) ──────────────
+/** Signed additional total of a ปรับเบี้ย row. Legacy rows store a signed total
+ *  with no `direction`; new rows carry both — the explicit flag wins. */
+function endoTotal(ev: Endorsement): number {
+  const p = (ev.payload ?? {}) as Record<string, unknown>
+  let total = Number(p.additionalTotal ?? 0)
+  if (p.direction === 'decrease' && total > 0) total = -total
+  if (p.direction === 'increase' && total < 0) total = -total
+  return total
+}
+function endoBeforeNum(ev: Endorsement, k: string): number {
+  return Number(((ev.payload as Record<string, unknown>)?.before as Record<string, unknown>)?.[k] ?? 0)
+}
+function endoAfterNum(ev: Endorsement, k: string): number {
+  return Number(((ev.payload as Record<string, unknown>)?.after as Record<string, unknown>)?.[k] ?? 0)
+}
+function endoBeforeStr(ev: Endorsement, k: string): string {
+  const v = ((ev.payload as Record<string, unknown>)?.before as Record<string, unknown>)?.[k]
+  return v == null ? '' : String(v)
+}
+function endoAfterStr(ev: Endorsement, k: string): string {
+  const v = ((ev.payload as Record<string, unknown>)?.after as Record<string, unknown>)?.[k]
+  return v == null ? '' : String(v)
+}
+function endoAbs(n: number): number { return Math.abs(n) }
 
 function endorsementTypeLabel(type: string): string {
   return t(`endorsement.types.${type.replace('endorsement.', '')}`)
@@ -3353,21 +3384,40 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
                 <div v-if="endorsementField(ev, 'detail')" :class="['text-xs mt-0.5 whitespace-pre-line', ev.voidedAt ? 'line-through' : 'text-slate-500']">{{ endorsementField(ev, 'detail') }}</div>
                 <div v-if="ev.voidedAt" class="text-[11px] text-rose-500 mt-0.5">{{ t('endorsement.voidedBy', { name: ev.voidedByName ?? '—', reason: ev.voidReason ?? '' }) }}</div>
               </td>
-              <template v-if="ev.type === 'endorsement.premium_change' && endorsementSummary(ev)?.before">
+              <!-- ปรับเบี้ย — signed collect(+, green)/refund(−, red) in the
+                   additional column. Legacy folded rows that also changed the
+                   annual premium still show the premium diff in the first cell. -->
+              <template v-if="ev.type === 'endorsement.premium_change'">
                 <td :class="['py-2 pr-3 text-right whitespace-nowrap', ev.voidedAt ? 'line-through' : '']">
-                  <span class="text-slate-400">{{ fmtMoney(endorsementSummary(ev)!.before.annualPremium) }}</span>
-                  <span class="text-slate-400 mx-1">→</span>
-                  <span :class="ev.voidedAt ? '' : 'text-slate-800 font-medium'">{{ fmtMoney(endorsementSummary(ev)!.after.annualPremium) }}</span>
-                </td>
-                <td :class="['py-2 pr-3 text-right whitespace-nowrap', ev.voidedAt ? 'line-through' : 'text-slate-500']">
-                  <template v-if="endorsementSummary(ev)!.after.coverage !== endorsementSummary(ev)!.before.coverage">
-                    {{ fmtMoney(endorsementSummary(ev)!.before.coverage) }} → {{ fmtMoney(endorsementSummary(ev)!.after.coverage) }}
+                  <template v-if="endoBeforeNum(ev,'annualPremium') !== endoAfterNum(ev,'annualPremium')">
+                    <span class="text-slate-400">{{ fmtMoney(endoBeforeNum(ev,'annualPremium')) }}</span>
+                    <span class="text-slate-400 mx-1">→</span>
+                    <span :class="ev.voidedAt ? '' : 'text-slate-800 font-medium'">{{ fmtMoney(endoAfterNum(ev,'annualPremium')) }}</span>
                   </template>
                   <template v-else>—</template>
                 </td>
-                <td :class="['py-2 px-3 text-right whitespace-nowrap font-medium', ev.voidedAt ? 'line-through' : 'text-brand-700']">
-                  {{ fmtMoney(endorsementSummary(ev)!.additionalTotal) }}
+                <td class="py-2 pr-3 text-right text-slate-300">—</td>
+                <td :class="['py-2 px-3 text-right whitespace-nowrap font-medium', ev.voidedAt ? 'line-through' : (endoTotal(ev) < 0 ? 'text-rose-600' : 'text-emerald-600')]">
+                  {{ endoTotal(ev) < 0 ? '−' : '+' }}{{ fmtMoney(endoAbs(endoTotal(ev))) }}
                 </td>
+              </template>
+              <!-- เปลี่ยนความคุ้มครอง — วงเงินเดิม → วงเงินใหม่ -->
+              <template v-else-if="ev.type === 'endorsement.coverage_change'">
+                <td class="py-2 pr-3 text-right text-slate-300">—</td>
+                <td :class="['py-2 pr-3 text-right whitespace-nowrap', ev.voidedAt ? 'line-through' : 'text-slate-600']">
+                  {{ fmtMoney(endoBeforeNum(ev,'coverage')) }} <span class="text-slate-400">→</span>
+                  <span :class="ev.voidedAt ? '' : 'text-slate-800 font-medium'">{{ fmtMoney(endoAfterNum(ev,'coverage')) }}</span>
+                </td>
+                <td class="py-2 px-3 text-right text-slate-300">—</td>
+              </template>
+              <!-- เปลี่ยนวันที่คุ้มครอง — วันหมดอายุเดิม → ใหม่ (in the first column) -->
+              <template v-else-if="ev.type === 'endorsement.date_change'">
+                <td :class="['py-2 pr-3 text-right whitespace-nowrap', ev.voidedAt ? 'line-through' : 'text-slate-600']">
+                  {{ fmtDate(endoBeforeStr(ev,'expiryDate')) || '—' }} <span class="text-slate-400">→</span>
+                  <span :class="ev.voidedAt ? '' : 'text-slate-800 font-medium'">{{ fmtDate(endoAfterStr(ev,'expiryDate')) }}</span>
+                </td>
+                <td class="py-2 pr-3 text-right text-slate-300">—</td>
+                <td class="py-2 px-3 text-right text-slate-300">—</td>
               </template>
               <template v-else>
                 <td class="py-2 pr-3 text-right text-slate-300">—</td>

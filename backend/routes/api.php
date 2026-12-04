@@ -359,6 +359,10 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     // สลักหลังเบี้ยเพิ่ม (v1) — mutates the policy premium + records the delta.
     Route::post('policies/{policy}/endorsements/premium', [EndorsementController::class, 'storePremiumChange']);
     Route::patch('policies/{policy}/endorsements/premium/{event}', [EndorsementController::class, 'updatePremiumChange']);
+    Route::post('policies/{policy}/endorsements/coverage', [EndorsementController::class, 'storeCoverageChange']);
+    Route::patch('policies/{policy}/endorsements/coverage/{event}', [EndorsementController::class, 'updateCoverageChange']);
+    Route::post('policies/{policy}/endorsements/date', [EndorsementController::class, 'storeDateChange']);
+    Route::patch('policies/{policy}/endorsements/date/{event}', [EndorsementController::class, 'updateDateChange']);
     Route::patch('policies/{policy}/endorsements/{event}', [EndorsementController::class, 'update']);
     Route::post('policies/{policy}/endorsements/{event}/void', [EndorsementController::class, 'void']);
     // Phase 9 — motor tariff admin CRUD.
