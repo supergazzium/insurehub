@@ -711,10 +711,10 @@ class CommissionPayoutService
      */
     public function agentDetail(int $tenantId, int $agentId, ?string $from = null, ?string $to = null): array
     {
-        // v2 ledger-driven: ready lines are the pay-now increment (pro-rata of
-        // installments already paid); waiting lines are blocked (freelook /
-        // insurer / customer-unpaid) or the not-yet-earned installment remainder.
-        $lines = $this->collectLines($tenantId, $from, $to, $agentId);
+        // Policy-sourced (Option B): ready lines are payable commission (full
+        // per-policy amount — paid once); waiting lines are gated (freelook /
+        // insurer / customer-not-paid-enough) or a ฿0-rate data error.
+        $lines = $this->collectPolicyLines($tenantId, $from, $to, $agentId);
         $agent = null;
         $items = [];
         $total = 0.0;
@@ -735,13 +735,8 @@ class CommissionPayoutService
         foreach ($lines['ready'] as $l) {
             $setAgent($l);
             $total += $l['amount'];
-            // The engine accrues one ledger slice per paid installment, so the
-            // not-yet-earned remainder for this policy line = (full expected
-            // commission) − (this earned slice). Derive the full expected from
-            // the slice and the installment ratio (e.g. 600 at 3/10 → 2000).
-            [$rn, $rd] = $l['ratio'] ?? [1, 1];
-            $fullExpected = ($rn > 0 && $rn < $rd) ? round($l['amount'] * $rd / $rn, 2) : $l['amount'];
-            $waitingAmount += max(0, round($fullExpected - $l['amount'], 2));
+            // Commission is paid once per policy — the ready amount IS the full
+            // expected, so there is no not-yet-earned remainder to add to waiting.
             $items[] = [
                 'policyId' => $l['policyId'],
                 'policyNo' => $l['policyNo'],
@@ -749,10 +744,11 @@ class CommissionPayoutService
                 'lineType' => $l['lineType'],
                 'basePremium' => round((float) ($l['raw']->main_premium ?? 0), 2),
                 'agentCommission' => $l['amount'],
+                'riderCommission' => round((float) ($l['riderCommission'] ?? 0), 2),
                 'amount' => $l['amount'],
                 'fullAmount' => $l['fullAmount'],
                 'ratioLabel' => $l['ratioLabel'],
-                'amountSource' => 'ledger',
+                'amountSource' => 'policy',
                 'policyDate' => $l['policyCreatedAt'] ? substr((string) $l['policyCreatedAt'], 0, 10) : null,
             ];
         }
