@@ -145,6 +145,39 @@ class CommissionPayoutService
     }
 
     /**
+     * Policies currently held by a LIVE, not-yet-paid batch (DRAFT / GENERATED /
+     * APPROVED). eligibleQuery excludes them so they can't be double-paid, but
+     * they must be SHOWN rather than silently vanish (BUG-3/4). Returns
+     * per-beneficiary rows the outstanding/detail views fold into "waiting".
+     *
+     * @return \Illuminate\Support\Collection<int, object>
+     */
+    private function heldInBatch(int $tenantId, ?int $agentId = null)
+    {
+        return DB::table('commission_payout_batch_items as bi')
+            ->join('commission_payout_batches as b', 'b.id', '=', 'bi.batch_id')
+            ->join('policies as p', 'p.id', '=', 'bi.policy_id')
+            ->where('bi.tenant_id', $tenantId)
+            ->whereNull('p.deleted_at')
+            ->whereNotIn('b.status', [
+                CommissionPayoutBatch::STATUS_CANCELLED,
+                CommissionPayoutBatch::STATUS_REVERSED,
+                CommissionPayoutBatch::STATUS_PAID,  // PAID = settled, not "waiting"
+            ])
+            ->where('bi.item_status', '!=', CommissionPayoutBatchItem::ITEM_EXCLUDED)
+            ->when($agentId !== null, fn ($q) => $q->where('bi.agent_id', $agentId))
+            ->leftJoin('agents as a', 'a.id', '=', 'bi.agent_id')
+            ->select([
+                'bi.agent_id', 'bi.policy_id', 'p.policy_no', 'p.application_no',
+                'bi.snapshot_agent_commission as amount', 'b.reference_code',
+                'p.created_at as policy_created_at',
+                'a.agent_code', 'a.vat_type', 'a.has_vat', 'a.vat_mode',
+                DB::raw("CONCAT_WS(' ', a.first_name, a.last_name) as agent_name"),
+            ])
+            ->get();
+    }
+
+    /**
      * Canonical VAT type for payout math + PDF template: '1' none, '2' exclude
      * (add VAT on top), '3' include (VAT inside). Prefers the current agent
      * fields has_vat + vat_mode; falls back to the legacy numeric vat_type.
@@ -303,6 +336,89 @@ class CommissionPayoutService
                 $line['reasons'] = array_merge(
                     $gateReasons,
                     (! $hasOverride && ($gate['customerReason'] ?? null)) ? [$gate['customerReason']] : [],
+                );
+                $waiting[] = $line;
+            }
+        }
+
+        return ['ready' => $ready, 'waiting' => $waiting];
+    }
+
+    /**
+     * POLICY-source line producer — the Option B replacement for collectLines().
+     *
+     * collectLines() reads commission_ledgers, which were intentionally never
+     * seeded for the migrated book, so the payout page saw ฿13k of the real
+     * ~฿4.19M. This produces the SAME line contract (same keys as collectLines,
+     * so byAgent/agentDetail/createBatch consume it unchanged) but sourced from
+     * the policy/receivables data that preview() already uses: rows() +
+     * PayoutEligibility gates + resolveAmount().
+     *
+     * Commission is paid ONCE per policy (confirmed business rule): the line
+     * amount is the full main+rider hub→agent commission; there is no
+     * ledger/installment slicing. A paid policy drops out because markPaid()
+     * sets policy_rebates.agent_rebate_status='paid' and eligibleQuery()
+     * excludes it. ledgerId is null on every policy-sourced line.
+     *
+     * @return array{ready: list<array<string,mixed>>, waiting: list<array<string,mixed>>}
+     */
+    public function collectPolicyLines(int $tenantId, ?string $from = null, ?string $to = null, ?int $agentId = null): array
+    {
+        $rows = $this->rows($tenantId, $from, $to, $agentId);
+        $policyIds = $rows->pluck('policy_id')->map(fn ($v) => (int) $v)->unique()->values()->all();
+        $gates = $policyIds === [] ? [] : app(PayoutEligibility::class)->evaluate($tenantId, $policyIds);
+
+        $ready = [];
+        $waiting = [];
+        foreach ($rows as $r) {
+            $amt = $this->resolveAmount($r);
+            $commission = round($amt['main'] + $amt['rider'], 2);
+
+            $gate = $gates[(int) $r->policy_id] ?? null;
+            $hasOverride = ($gate['override'] ?? null) !== null;
+            $gateReasons = $hasOverride ? [] : ($gate['gates'] ?? []);
+            $customerReason = $hasOverride ? null : ($gate['customerReason'] ?? null);
+            // Blocked when a hard gate (freelook/insurer) fires OR the customer
+            // hasn't paid enough yet (customerReason). Mirrors partitionPayable's
+            // gateBlocked — commission isn't payable until the customer has paid.
+            $blocked = $gateReasons !== [] || $customerReason !== null;
+            [$num, $den] = $gate['ratio'] ?? [1, 1];
+
+            $line = [
+                'ledgerId' => null,                       // policy-sourced — no ledger row
+                'policyId' => (int) $r->policy_id,
+                'policyNo' => $r->policy_no,
+                'applicationNo' => $r->application_no,
+                'payoutType' => CommissionLedger::TYPE_DIRECT_COMMISSION,
+                'lineType' => 'base',
+                'beneficiaryAgentId' => (int) $r->agent_id,
+                'sourceAgentId' => null,
+                'agentCode' => $r->agent_code,
+                'agentName' => $r->agent_name,
+                'fullAmount' => $commission,
+                'alreadyPaid' => 0.0,
+                'amount' => $commission,
+                'riderCommission' => round($amt['rider'], 2),   // free win: detail view renders this
+                'ratio' => [$num, $den],
+                'ratioLabel' => $gate['ratioLabel'] ?? null,
+                'vatType' => $this->resolveVatType($r),
+                'agentKind' => null,
+                'policyCreatedAt' => $r->policy_created_at,
+                'override' => $gate['override'] ?? null,
+                'reasons' => $gateReasons,
+                'raw' => $r,
+            ];
+
+            // Ready = not gated AND commission > 0. Gated (hard or customer-not-
+            // -paid-yet) or ฿0-rate rows go to waiting with their reason
+            // (฿0-rate is a data error, flagged distinctly).
+            if (! $blocked && $commission > 0) {
+                $ready[] = $line;
+            } else {
+                $line['reasons'] = array_merge(
+                    $gateReasons,
+                    $customerReason ? [$customerReason] : [],
+                    $commission <= 0 ? [['code' => 'no_rate', 'label' => 'ยังไม่ตั้งอัตราค่าคอม (ค่าคอม ฿0)']] : [],
                 );
                 $waiting[] = $line;
             }
@@ -558,9 +674,10 @@ class CommissionPayoutService
      */
     public function byAgent(int $tenantId, ?string $from = null, ?string $to = null): array
     {
-        // v2: group READY ledger lines by beneficiary so uplines (override /
-        // referral) appear alongside the seller's direct commission.
-        $lines = $this->collectLines($tenantId, $from, $to);
+        // Policy-sourced (Option B): the outstanding list reads the policy /
+        // receivables commission (the figures preview() uses), not the empty
+        // commission_ledgers table. See collectPolicyLines().
+        $lines = $this->collectPolicyLines($tenantId, $from, $to);
         $ready = $lines['ready'];
         $byAgent = [];
         foreach ($ready as $line) {
@@ -578,11 +695,12 @@ class CommissionPayoutService
             $byAgent[$key]['itemCount']++;
             $byAgent[$key]['amount'] = round($byAgent[$key]['amount'] + $line['amount'], 2);
         }
-        // Net transfer per beneficiary = gross − WHT (VAT handled per vat_type;
-        // net_transfer excludes VAT, matching money-safety 1A / createBatch).
+        // Net transfer per beneficiary via payeeAmounts() — for a VAT-add agent
+        // (vat_type '2') net = gross*1.07 − WHT, so netAmount must come from the
+        // calculator, not `gross − wht` (BUG-5: the old line dropped the VAT).
         foreach ($byAgent as $key => $a) {
             $m = self::payeeAmounts($a['amount'], 0.0, $a['vatType']);
-            $byAgent[$key]['netAmount'] = round($a['amount'] - $m['wht'], 2);
+            $byAgent[$key]['netAmount'] = $m['net'];
             $byAgent[$key]['whtAmount'] = $m['wht'];
         }
         $agents = array_values($byAgent);
@@ -602,6 +720,25 @@ class CommissionPayoutService
                 $reasonCounts[$code]['count']++;
             }
         }
+        $waitingAmount = round(array_sum(array_map(
+            fn ($w) => max(0, (float) ($w['fullAmount'] ?? 0) - (float) ($w['alreadyPaid'] ?? 0)),
+            $waiting,
+        )), 2);
+        $waitingCount = count($waiting);
+
+        // BUG-3/4: policies held by a live DRAFT/APPROVED batch are excluded from
+        // eligibleQuery (no double-pay) — surface them as a waiting reason instead
+        // of letting them vanish with no explanation.
+        $held = $this->heldInBatch($tenantId);
+        if ($held->isNotEmpty()) {
+            $reasonCounts['held_in_batch'] = [
+                'code' => 'held_in_batch',
+                'label' => 'อยู่ในรอบจ่ายที่ยังไม่จ่าย (ร่าง/รออนุมัติ)',
+                'count' => $held->count(),
+            ];
+            $waitingCount += $held->count();
+            $waitingAmount = round($waitingAmount + (float) $held->sum('amount'), 2);
+        }
 
         return [
             'agents' => $agents,
@@ -611,8 +748,8 @@ class CommissionPayoutService
                 'totalAmount' => round(array_sum(array_column($agents, 'amount')), 2),
             ],
             'waiting' => [
-                'itemCount' => count($waiting),
-                'amount' => round(array_sum(array_map(fn ($w) => max(0, (float) ($w['fullAmount'] ?? 0) - (float) ($w['alreadyPaid'] ?? 0)), $waiting)), 2),
+                'itemCount' => $waitingCount,
+                'amount' => $waitingAmount,
                 'reasons' => array_values($reasonCounts),
             ],
         ];
@@ -626,10 +763,10 @@ class CommissionPayoutService
      */
     public function agentDetail(int $tenantId, int $agentId, ?string $from = null, ?string $to = null): array
     {
-        // v2 ledger-driven: ready lines are the pay-now increment (pro-rata of
-        // installments already paid); waiting lines are blocked (freelook /
-        // insurer / customer-unpaid) or the not-yet-earned installment remainder.
-        $lines = $this->collectLines($tenantId, $from, $to, $agentId);
+        // Policy-sourced (Option B): ready lines are payable commission (full
+        // per-policy amount — paid once); waiting lines are gated (freelook /
+        // insurer / customer-not-paid-enough) or a ฿0-rate data error.
+        $lines = $this->collectPolicyLines($tenantId, $from, $to, $agentId);
         $agent = null;
         $items = [];
         $total = 0.0;
@@ -650,13 +787,8 @@ class CommissionPayoutService
         foreach ($lines['ready'] as $l) {
             $setAgent($l);
             $total += $l['amount'];
-            // The engine accrues one ledger slice per paid installment, so the
-            // not-yet-earned remainder for this policy line = (full expected
-            // commission) − (this earned slice). Derive the full expected from
-            // the slice and the installment ratio (e.g. 600 at 3/10 → 2000).
-            [$rn, $rd] = $l['ratio'] ?? [1, 1];
-            $fullExpected = ($rn > 0 && $rn < $rd) ? round($l['amount'] * $rd / $rn, 2) : $l['amount'];
-            $waitingAmount += max(0, round($fullExpected - $l['amount'], 2));
+            // Commission is paid once per policy — the ready amount IS the full
+            // expected, so there is no not-yet-earned remainder to add to waiting.
             $items[] = [
                 'policyId' => $l['policyId'],
                 'policyNo' => $l['policyNo'],
@@ -664,10 +796,11 @@ class CommissionPayoutService
                 'lineType' => $l['lineType'],
                 'basePremium' => round((float) ($l['raw']->main_premium ?? 0), 2),
                 'agentCommission' => $l['amount'],
+                'riderCommission' => round((float) ($l['riderCommission'] ?? 0), 2),
                 'amount' => $l['amount'],
                 'fullAmount' => $l['fullAmount'],
                 'ratioLabel' => $l['ratioLabel'],
-                'amountSource' => 'ledger',
+                'amountSource' => 'policy',
                 'policyDate' => $l['policyCreatedAt'] ? substr((string) $l['policyCreatedAt'], 0, 10) : null,
             ];
         }
@@ -685,6 +818,29 @@ class CommissionPayoutService
                 'ratioLabel' => $l['ratioLabel'],
                 'reasons' => $l['reasons'],
                 'policyDate' => $l['policyCreatedAt'] ? substr((string) $l['policyCreatedAt'], 0, 10) : null,
+            ];
+        }
+
+        // BUG-3/4: show policies held by a live (unpaid) batch for this agent as
+        // waiting rows with a reason, instead of them vanishing from the list.
+        foreach ($this->heldInBatch($tenantId, $agentId) as $h) {
+            $setAgent([
+                'beneficiaryAgentId' => (int) $h->agent_id,
+                'agentCode' => $h->agent_code,
+                'agentName' => $h->agent_name,
+                'vatType' => $this->resolveVatType($h),
+            ]);
+            $amt = round((float) $h->amount, 2);
+            $waitingAmount += max(0, $amt);
+            $waiting[] = [
+                'policyId' => (int) $h->policy_id,
+                'policyNo' => $h->policy_no,
+                'applicationNo' => $h->application_no,
+                'lineType' => 'base',
+                'amount' => $amt,
+                'ratioLabel' => null,
+                'reasons' => [['code' => 'held_in_batch', 'label' => 'อยู่ในรอบจ่าย '.($h->reference_code ?? '').' (ยังไม่จ่าย)']],
+                'policyDate' => $h->policy_created_at ? substr((string) $h->policy_created_at, 0, 10) : null,
             ];
         }
 
@@ -783,11 +939,12 @@ class CommissionPayoutService
         ?array $agentIds = null,
         ?string $periodLabel = null,
     ): CommissionPayoutBatch {
-        // v2 ledger-driven: snapshot the READY payable ledger lines (one batch
-        // item per line, grouped by beneficiary). DIRECT lines become `base`
-        // items but their ledger is NOT consumed (stays on the per-policy path);
-        // override + referral ledgers ARE consumed (payout_batch_id stamped).
-        $ready = $this->collectLines($tenantId, $from, $to, $agentId);
+        // Policy-sourced (Option B): snapshot the READY payable policy lines
+        // (one batch item per policy, grouped by beneficiary). Items carry
+        // policy_id with ledger_id = null; no ledger is consumed (there are none
+        // on this path — the paid-state source of truth is policy_rebates, set
+        // by markPaid, excluded by eligibleQuery). See collectPolicyLines().
+        $ready = $this->collectPolicyLines($tenantId, $from, $to, $agentId);
         $lines = collect($ready['ready']);
         if ($agentIds !== null && $agentIds !== []) {
             $lines = $lines->filter(fn ($l) => in_array($l['beneficiaryAgentId'], $agentIds, true))->values();
@@ -850,14 +1007,14 @@ class CommissionPayoutService
                     'vat_amount' => $itemVat,
                     'snapshot_base_premium' => round((float) ($line['raw']->main_premium ?? 0), 2),
                     'snapshot_agent_commission' => $amount,
-                    'snapshot_rider_commission' => 0,
+                    'snapshot_rider_commission' => round((float) ($line['riderCommission'] ?? 0), 2),
                     'snapshot_wht_rate' => self::WHT_RATE,
                     'snapshot_wht_amount' => $wht,
                     'paid_ratio' => ($line['ratio'][1] ?? 0) > 0 ? round($line['ratio'][0] / $line['ratio'][1], 4) : null,
                     'entitlement_amount' => $line['fullAmount'] ?? $amount,
                     'ratio_label' => $line['ratioLabel'] ?? null,
                     'condition_override' => ($line['override'] ?? null) !== null,
-                    'amount_source' => 'ledger',
+                    'amount_source' => 'policy',
                     'item_status' => CommissionPayoutBatchItem::ITEM_PENDING,
                 ]);
 
