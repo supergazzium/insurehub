@@ -9,6 +9,7 @@ import App from './App.vue'
 import router from './router'
 import i18n from './i18n'
 import { useAuthStore } from './stores/auth'
+import { autosize } from './directives/autosize'
 
 const app = createApp(App)
 
@@ -38,5 +39,6 @@ app.use(PrimeVue, {
     },
   },
 })
+app.directive('autosize', autosize)
 
 app.mount('#app')

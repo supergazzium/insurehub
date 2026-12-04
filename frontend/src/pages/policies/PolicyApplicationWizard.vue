@@ -3422,7 +3422,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
               </FormField>
             </div>
             <FormField :label="t('policyCreate.fulfilment.note')">
-              <textarea v-model="form.approvalNote" rows="2"
+              <textarea v-model="form.approvalNote" v-autosize rows="2"
                 :placeholder="t('policyCreate.fulfilment.approvalNotePlaceholder')"
                 class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
             </FormField>
@@ -3442,7 +3442,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
                 class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
             </FormField>
             <FormField :label="t('policyCreate.fulfilment.note')">
-              <textarea v-model="form.receivedNote" rows="2"
+              <textarea v-model="form.receivedNote" v-autosize rows="2"
                 :placeholder="t('policyCreate.fulfilment.receivedNotePlaceholder')"
                 class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
             </FormField>
@@ -3490,7 +3490,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
                 class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
             </FormField>
             <FormField :label="t('policyCreate.fulfilment.note')">
-              <textarea v-model="form.mailingNote" rows="2"
+              <textarea v-model="form.mailingNote" v-autosize rows="2"
                 :placeholder="t('policyCreate.fulfilment.deliveredNotePlaceholder')"
                 class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
             </FormField>
@@ -3545,7 +3545,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
     <section class="card p-5">
       <h2 class="font-semibold text-slate-900 mb-3">{{ t('policyCreate.step.5') }}</h2>
       <FormField :label="t('policyCreate.notes')">
-        <textarea v-model="form.notes" rows="3"
+        <textarea v-model="form.notes" v-autosize rows="3"
           class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
       </FormField>
     </section>
