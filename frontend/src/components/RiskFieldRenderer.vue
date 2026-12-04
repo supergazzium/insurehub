@@ -489,6 +489,7 @@ onMounted(() => {
             />
 
             <textarea v-else-if="field.type === 'text'"
+              v-autosize
               rows="2"
               :maxlength="field.validation?.max"
               :placeholder="field.placeholder"
