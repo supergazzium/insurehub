@@ -641,9 +641,10 @@ class CommissionPayoutService
      */
     public function byAgent(int $tenantId, ?string $from = null, ?string $to = null): array
     {
-        // v2: group READY ledger lines by beneficiary so uplines (override /
-        // referral) appear alongside the seller's direct commission.
-        $lines = $this->collectLines($tenantId, $from, $to);
+        // Policy-sourced (Option B): the outstanding list reads the policy /
+        // receivables commission (the figures preview() uses), not the empty
+        // commission_ledgers table. See collectPolicyLines().
+        $lines = $this->collectPolicyLines($tenantId, $from, $to);
         $ready = $lines['ready'];
         $byAgent = [];
         foreach ($ready as $line) {
@@ -661,11 +662,12 @@ class CommissionPayoutService
             $byAgent[$key]['itemCount']++;
             $byAgent[$key]['amount'] = round($byAgent[$key]['amount'] + $line['amount'], 2);
         }
-        // Net transfer per beneficiary = gross − WHT (VAT handled per vat_type;
-        // net_transfer excludes VAT, matching money-safety 1A / createBatch).
+        // Net transfer per beneficiary via payeeAmounts() — for a VAT-add agent
+        // (vat_type '2') net = gross*1.07 − WHT, so netAmount must come from the
+        // calculator, not `gross − wht` (BUG-5: the old line dropped the VAT).
         foreach ($byAgent as $key => $a) {
             $m = self::payeeAmounts($a['amount'], 0.0, $a['vatType']);
-            $byAgent[$key]['netAmount'] = round($a['amount'] - $m['wht'], 2);
+            $byAgent[$key]['netAmount'] = $m['net'];
             $byAgent[$key]['whtAmount'] = $m['wht'];
         }
         $agents = array_values($byAgent);
