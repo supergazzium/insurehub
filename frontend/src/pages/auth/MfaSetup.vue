@@ -2,6 +2,7 @@
 import { ref, computed, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { fmtDateTime } from '../../util/dateFormat'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -68,7 +69,7 @@ const backupCodes = [
 ]
 
 function downloadBackup() {
-  const text = `InsureHub – รหัสสำรอง (Backup codes)\nบัญชี: ${account}\nวันที่: ${new Date().toLocaleString('th-TH')}\n\n${backupCodes.join('\n')}\n\nเก็บรหัสเหล่านี้ในที่ปลอดภัย ใช้ได้เพียงครั้งเดียวต่อรหัส.\n`
+  const text = `InsureHub – รหัสสำรอง (Backup codes)\nบัญชี: ${account}\nวันที่: ${fmtDateTime(new Date().toISOString())}\n\n${backupCodes.join('\n')}\n\nเก็บรหัสเหล่านี้ในที่ปลอดภัย ใช้ได้เพียงครั้งเดียวต่อรหัส.\n`
   const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
