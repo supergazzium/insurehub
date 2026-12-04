@@ -10,9 +10,9 @@ step here.** Verify with `docs/REDEPLOY-TEST-PLAN.html` at the end.
 
 | Item | Value |
 |---|---|
-| **Dump** | `insurehub_migrated_full_20261203_1541.sql.gz` (repo root, **gitignored — PII**) |
-| **Dump sha256** | `96b151aa49bc4160171dd034d9a784db667c91b1cde9260c6c08a585b28bbdd3` |
-| **Code** | `main` @ 89fd6a7 — PRs through #131 merged. Since the last cut (#107–#110): payment-flow redesign (plan dialog ⇄ record modal split), installment engine fixes — **rider premium now in the installment base** (#128), **fee/interest applies to 12-งวด** + **new even-split mode D** + **วินาศภัย installments (no frequency gate)** (#129/#130), status-badge inline editor (#126), modal cleanups — payee shown / tax-formula picker removed (#125) / unused พ.ร.บ. field removed (#131). **Frontend AND backend both change this round** (InstallmentSchedule, PolicyResource.mainPlusRider, PolicyController/PolicyRequest mode-D enum). |
+| **Dump** | `insurehub_migrated_full_20261204_0958.sql.gz` (repo root, **gitignored — PII**) |
+| **Dump sha256** | `014b99477f8f146606f805047979b9ac81c8e562a37ce3477da79f4f79842fd7` |
+| **Code** | `main` @ c786112 — PRs through #135 merged. Highlights: payment-flow redesign (plan dialog ⇄ record modal split), installment engine — **rider premium in the base** (#128), **fee/interest on 12-งวด** + **even-split mode D** + **วินาศภัย installments** (#129/#130), status-badge inline editor (#126), modal cleanups (#125/#131/#133), **auto-expand หมายเหตุ** (#134), and the **สลักหลัง 3-type redesign** — ปรับเบี้ย เพิ่ม/ลด + เปลี่ยนความคุ้มครอง + เปลี่ยนวันที่คุ้มครอง (#135). **Frontend AND backend both change this round** — `InstallmentSchedule`, `PolicyResource.mainPlusRider`, `PolicyController`/`PolicyRequest` mode-D enum, and the new `EndorsementController` coverage/date endpoints + `EndorsementRecorder`. Backend MUST be redeployed + restarted. |
 | Rows the dump contains | 20,436 live policies (21,807 incl. soft-deleted), 11,313 customers, 703 agents, **5,877 commission_receivables (฿15.89M expected)**, **17,972 policy_installments (all multi-งวด plans)** |
 | Money | payment sum **฿263,870,196.18** (incl. synthesized legacy rows) |
 | Fixes baked in | license flags (72 agents), commission zero-fill (1,030 policies), collapse, fold, premium backfill, PII encryption, **annual_premium gross fix (468 policies)**, **stale installment-schedule cleanup (92 policies / 153 rows)**, **endorsement source notes (252 events)**, **endorsement re-sequencing to source $N order (22 policies / 199 events)**, **WHT include/exclude restored (5,102 policies)**, **policy_year restored from source (1,957 policies)**, **payment payee restored — InsureHub/Insurance Company (19,986 payments)**, **re-migrated from the 25/11 export (full pipeline via run_migration.sh)**, **same-national-ID customer dedup**, **payment payee re-fixed per-policy from source (104 payments / 44 policies the per-payment backfill missed)**, **installment_term restored from #N/M note (27 policies; A2511240012 11→12 งวด; 2 note-vs-paid conflicts flagged for review)**, **R-1: Rider5 restored on A2608280001 (฿19,800 dropped in flattening)**, **R-2: GM group-master main_premium = group sum — fixes false ชำระเกิน on 5 masters (GM 62/63/64/65)**, **travel trip_start/trip_end seeded from coverage dates (2,066 policies)**, **session UI test policies removed (count 21,801)**, **commission_receivables materialised from carrier amounts (5,360 rows / ฿15.89M — fixes zeroed shell + payout eligibility waiting-bucket)**, **installment schedules backfilled (14,373 policies — all multi-งวด installment policies now have their งวด rows; fixes "can't record งวด 2")** |
@@ -45,7 +45,7 @@ those fields decrypt to garbage (you'll see it on an agent's ข้อมูล�
 Pushing `main` triggers CI → on green, the GitHub `Deploy` workflow fires the
 Coolify webhooks (`COOLIFY_BACKEND_WEBHOOK` / `COOLIFY_FRONTEND_WEBHOOK`).
 
-- Check **GitHub → Actions**: the `CI` then `Deploy` runs for `89fd6a7` should be
+- Check **GitHub → Actions**: the `CI` then `Deploy` runs for `c786112` should be
   green. If `Deploy` says *"COOLIFY_*_WEBHOOK secret is not set"*, the webhooks
   aren't wired — redeploy manually in Coolify (each service → **Redeploy**).
 - Confirm the backend came up: open `https://<your-domain>/up` → expect `200`.
@@ -85,7 +85,7 @@ mysqldump -u root -p --default-character-set=utf8mb4 \
 
 ## 4. Upload the dump to Coolify
 
-Get `insurehub_migrated_full_20261203_1541.sql.gz` onto the Coolify MySQL container. Options:
+Get `insurehub_migrated_full_20261204_0958.sql.gz` onto the Coolify MySQL container. Options:
 
 - **scp** to the host, then `docker cp` into the MySQL container; or
 - Coolify file manager / a mounted volume; or
@@ -94,8 +94,8 @@ Get `insurehub_migrated_full_20261203_1541.sql.gz` onto the Coolify MySQL contai
 Verify the file arrived intact:
 
 ```bash
-sha256sum insurehub_migrated_full_20261203_1541.sql.gz
-# must equal: 96b151aa49bc4160171dd034d9a784db667c91b1cde9260c6c08a585b28bbdd3
+sha256sum insurehub_migrated_full_20261204_0958.sql.gz
+# must equal: 014b99477f8f146606f805047979b9ac81c8e562a37ce3477da79f4f79842fd7
 ```
 
 If the sha256 doesn't match, the upload corrupted — re-upload. Do not restore a
@@ -118,7 +118,7 @@ mysql -u root -p -e "DROP DATABASE IF EXISTS insurehub;
   CREATE DATABASE insurehub CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 
 # 5b. restore
-gunzip -c insurehub_migrated_full_20261203_1541.sql.gz | \
+gunzip -c insurehub_migrated_full_20261204_0958.sql.gz | \
   mysql -u root -p --default-character-set=utf8mb4 insurehub
 ```
 
