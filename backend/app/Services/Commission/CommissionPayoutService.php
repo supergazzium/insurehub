@@ -312,6 +312,89 @@ class CommissionPayoutService
     }
 
     /**
+     * POLICY-source line producer — the Option B replacement for collectLines().
+     *
+     * collectLines() reads commission_ledgers, which were intentionally never
+     * seeded for the migrated book, so the payout page saw ฿13k of the real
+     * ~฿4.19M. This produces the SAME line contract (same keys as collectLines,
+     * so byAgent/agentDetail/createBatch consume it unchanged) but sourced from
+     * the policy/receivables data that preview() already uses: rows() +
+     * PayoutEligibility gates + resolveAmount().
+     *
+     * Commission is paid ONCE per policy (confirmed business rule): the line
+     * amount is the full main+rider hub→agent commission; there is no
+     * ledger/installment slicing. A paid policy drops out because markPaid()
+     * sets policy_rebates.agent_rebate_status='paid' and eligibleQuery()
+     * excludes it. ledgerId is null on every policy-sourced line.
+     *
+     * @return array{ready: list<array<string,mixed>>, waiting: list<array<string,mixed>>}
+     */
+    public function collectPolicyLines(int $tenantId, ?string $from = null, ?string $to = null, ?int $agentId = null): array
+    {
+        $rows = $this->rows($tenantId, $from, $to, $agentId);
+        $policyIds = $rows->pluck('policy_id')->map(fn ($v) => (int) $v)->unique()->values()->all();
+        $gates = $policyIds === [] ? [] : app(PayoutEligibility::class)->evaluate($tenantId, $policyIds);
+
+        $ready = [];
+        $waiting = [];
+        foreach ($rows as $r) {
+            $amt = $this->resolveAmount($r);
+            $commission = round($amt['main'] + $amt['rider'], 2);
+
+            $gate = $gates[(int) $r->policy_id] ?? null;
+            $hasOverride = ($gate['override'] ?? null) !== null;
+            $gateReasons = $hasOverride ? [] : ($gate['gates'] ?? []);
+            $customerReason = $hasOverride ? null : ($gate['customerReason'] ?? null);
+            // Blocked when a hard gate (freelook/insurer) fires OR the customer
+            // hasn't paid enough yet (customerReason). Mirrors partitionPayable's
+            // gateBlocked — commission isn't payable until the customer has paid.
+            $blocked = $gateReasons !== [] || $customerReason !== null;
+            [$num, $den] = $gate['ratio'] ?? [1, 1];
+
+            $line = [
+                'ledgerId' => null,                       // policy-sourced — no ledger row
+                'policyId' => (int) $r->policy_id,
+                'policyNo' => $r->policy_no,
+                'applicationNo' => $r->application_no,
+                'payoutType' => CommissionLedger::TYPE_DIRECT_COMMISSION,
+                'lineType' => 'base',
+                'beneficiaryAgentId' => (int) $r->agent_id,
+                'sourceAgentId' => null,
+                'agentCode' => $r->agent_code,
+                'agentName' => $r->agent_name,
+                'fullAmount' => $commission,
+                'alreadyPaid' => 0.0,
+                'amount' => $commission,
+                'riderCommission' => round($amt['rider'], 2),   // free win: detail view renders this
+                'ratio' => [$num, $den],
+                'ratioLabel' => $gate['ratioLabel'] ?? null,
+                'vatType' => $this->resolveVatType($r),
+                'agentKind' => null,
+                'policyCreatedAt' => $r->policy_created_at,
+                'override' => $gate['override'] ?? null,
+                'reasons' => $gateReasons,
+                'raw' => $r,
+            ];
+
+            // Ready = not gated AND commission > 0. Gated (hard or customer-not-
+            // -paid-yet) or ฿0-rate rows go to waiting with their reason
+            // (฿0-rate is a data error, flagged distinctly).
+            if (! $blocked && $commission > 0) {
+                $ready[] = $line;
+            } else {
+                $line['reasons'] = array_merge(
+                    $gateReasons,
+                    $customerReason ? [$customerReason] : [],
+                    $commission <= 0 ? [['code' => 'no_rate', 'label' => 'ยังไม่ตั้งอัตราค่าคอม (ค่าคอม ฿0)']] : [],
+                );
+                $waiting[] = $line;
+            }
+        }
+
+        return ['ready' => $ready, 'waiting' => $waiting];
+    }
+
+    /**
      * Resolve one policy's frozen agent-commission amount + its source.
      * Precedence: actual rebate → calculated rebate → policy comm column.
      *
