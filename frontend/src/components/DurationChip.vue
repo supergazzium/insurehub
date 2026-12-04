@@ -70,13 +70,29 @@ function addDays(iso: string, days: number): string {
   return `${yy}-${mm}-${dd}`
 }
 
-/** Coverage math per B3 §3: expiry = effective + duration - 1 day. */
+/** Add N calendar years to an ISO date — same day/month, next year.
+ *  3 Nov 2025 +1yr → 3 Nov 2026 (not 2 Nov). Leap-day 29 Feb falls back to
+ *  28 Feb of a non-leap target year (JS Date normalises the overflow). */
+function addYears(iso: string, n: number): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  if (!y || !m || !d) return iso
+  const dt = new Date(y, m - 1, d)
+  dt.setFullYear(dt.getFullYear() + n)
+  const yy = dt.getFullYear()
+  const mm = String(dt.getMonth() + 1).padStart(2, '0')
+  const dd = String(dt.getDate()).padStart(2, '0')
+  return `${yy}-${mm}-${dd}`
+}
+
+/** Coverage end from the start date + duration.
+ *  - year presets: calendar-year math, landing on the SAME day/month next year
+ *    (a 1-year policy from 3 Nov 2025 expires 3 Nov 2026). No −1 day.
+ *  - day presets: effective + (days − 1) so the window covers N calendar days
+ *    inclusive (a 7-day policy from 3 Nov covers 3–9 Nov). */
 function computeExpiry(effective: string, preset: DurationPreset): string {
-  const daysToAdd = preset.unit === 'year' ? preset.value * 365 : preset.value
-  // Approximate year math with 365; the operator can edit the resulting
-  // expiry DateInput manually for leap-year edge cases. Backend stores
-  // only DATE so any minor day drift is user-visible + easy to fix.
-  return addDays(effective, daysToAdd - 1)
+  return preset.unit === 'year'
+    ? addYears(effective, preset.value)
+    : addDays(effective, preset.value - 1)
 }
 
 function pickChip(preset: DurationPreset): void {
