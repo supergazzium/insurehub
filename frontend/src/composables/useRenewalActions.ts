@@ -494,11 +494,12 @@ export function useRenewalActions(policy: Ref<ExpiringPolicy | null>, detail?: R
     const r = policy.value; if (!r) return
     docsLoading.value = true
     try {
-      const [carrier, insurehub] = await Promise.all([
+      const [carrier, insurehub, notice] = await Promise.all([
         fetchPolicyDocuments(r.policyId, 'renewal_quote_carrier'),
         fetchPolicyDocuments(r.policyId, 'renewal_quote_insurehub'),
+        fetchPolicyDocuments(r.policyId, 'renewal_notice'),
       ])
-      docs.value = [...carrier.data, ...insurehub.data]
+      docs.value = [...carrier.data, ...insurehub.data, ...notice.data]
     } catch (e) { flash(false, errText(e, 'โหลดเอกสารล้มเหลว')) }
     finally { docsLoading.value = false }
   }

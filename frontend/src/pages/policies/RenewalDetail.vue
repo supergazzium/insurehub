@@ -95,14 +95,18 @@ async function load(): Promise<void> {
   error.value = null
   try {
     // The expiring-soon row carries the derived stage + all quote* timestamps.
-    // Fetch a wide window and pick this policy. (A dedicated by-id endpoint
-    // would be cleaner; this reuses the exact same derivation the list uses.)
-    const [expiring, detail, pay, ev] = await Promise.all([
-      fetchExpiringSoon({ days: 3650, perPage: 500, q: '' }),
+    // Fetch the policy first, then look it up in expiring-soon BY its
+    // application/policy no so it's always found regardless of list size —
+    // a plain perPage window missed policies past the page and fell back to a
+    // zeroed row (every checklist item read not-done after reload).
+    const [detail, pay, ev] = await Promise.all([
       fetchPolicy(policyId.value).catch(() => null),
       fetchPolicyPayments(policyId.value).catch(() => ({ data: [] as PolicyPaymentRow[] })),
       fetchPolicyEvents(policyId.value).catch(() => ({ data: [] as PolicyEventRow[] })),
     ])
+    const q = (detail?.data as unknown as Record<string, string | null> | undefined)?.applicationNo
+      || (detail?.data as unknown as Record<string, string | null> | undefined)?.policyNo || ''
+    const expiring = await fetchExpiringSoon({ days: 3650, perPage: 50, q })
     const found = expiring.data.find((r) => r.policyId === policyId.value)
     if (!found) {
       // Not in the expiring window (already renewed / far future). Fall back to
