@@ -29,6 +29,7 @@ const fmt = (n: number | null | undefined) => (n ?? 0).toLocaleString('th-TH', {
 const TYPE_CLS: Record<string, string> = {
   base: 'bg-sky-50 text-sky-700', self_mgmt: 'bg-violet-50 text-violet-700',
   referral: 'bg-amber-50 text-amber-700', override: 'bg-emerald-50 text-emerald-700',
+  endorsement: 'bg-indigo-50 text-indigo-700',
 }
 const byType = computed(() => data.value?.totals.byType ?? {})
 
