@@ -48,7 +48,10 @@ final class EndorsementRecorder
                 'void_reason' => $reason,
             ])->save();
 
-            if ($event->type === 'endorsement.premium_change') {
+            if ($event->type === 'endorsement.premium_change'
+                || $event->type === 'endorsement.premium_coverage_change') {
+                // The merged type carries both the premium capture and the
+                // coverage move in after.coverage; resyncPremium restores both.
                 self::resyncPremium($policy);
             } elseif ($event->type === 'endorsement.coverage_change') {
                 self::resyncCoverage($policy);
@@ -64,7 +67,7 @@ final class EndorsementRecorder
     {
         $premiumEvents = PolicyEvent::query()
             ->where('policy_id', $policy->id)
-            ->where('type', 'endorsement.premium_change')
+            ->whereIn('type', ['endorsement.premium_change', 'endorsement.premium_coverage_change'])
             ->orderBy('endorsement_seq')
             ->orderBy('id')
             ->get(['id', 'payload', 'voided_at', 'endorsement_seq']);
