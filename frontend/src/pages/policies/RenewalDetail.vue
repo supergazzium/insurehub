@@ -3,7 +3,7 @@ import { onMounted, ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
-  fetchExpiringSoon, type ExpiringPolicy, type RenewalStage, type FollowupResult,
+  fetchExpiringSoon, type ExpiringPolicy, type FollowupResult,
 } from '../../api/reports'
 import {
   fetchPolicy, fetchPolicyPayments, fetchPolicyEvents, fetchPolicyDocuments, downloadPolicyDocument,
@@ -18,7 +18,7 @@ import {
 import { ApiError } from '../../api/client'
 import { fmtDate, fmtDateTime } from '../../util/dateFormat'
 import {
-  renewalStageMeta, renewalNextAction, RENEWAL_PIPELINE,
+  renewalStageMeta, renewalNextAction,
 } from '../../utils/renewalStage'
 import { useRenewalActions } from '../../composables/useRenewalActions'
 import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
@@ -55,63 +55,39 @@ const ACTION_PANEL: Record<string, PanelKey> = {
   prepare_quote: 'prepare_quote', send_quote: 'send_quote',
 }
 
-/** Map a PIPELINE STAGE to the action panel that stage owns, so the operator
- *  can click any step in the stepper and jump straight to its actions — not
- *  only the current/next step. `renewed` is the goal (no action); terminals
- *  return null and just show the summary. */
-const STAGE_PANEL: Partial<Record<RenewalStage, PanelKey>> = {
-  not_started: 'request_quote',
-  contacted: 'request_quote',
-  quote_requested: 'upload_quote',
-  quote_received: 'prepare_quote',
-  quote_prepared: 'send_quote',
-  quote_sent: 'send_quote',
-}
-/** Open the panel a stepper stage owns (no-op for stages without one). */
-function goToStage(stage: RenewalStage): void {
-  const key = STAGE_PANEL[stage] ?? null
-  if (key) openPanel(key)
-}
-
-// Stepper cells — each on-track stage with its done/current/future state + ts.
-const STAGE_TS: Record<RenewalStage, keyof ExpiringPolicy | null> = {
-  not_started: null,
-  contacted: 'lastContactedAt',
-  quote_requested: 'quoteRequestedAt',
-  quote_received: 'quoteReceivedAt',
-  quote_prepared: 'quotePreparedAt',
-  quote_sent: 'quoteSentAt',
-  renewed: 'renewalStartedAt',
-  declined: 'renewalDeclinedAt',
-  expired: null,
-}
-const stepper = computed(() => {
-  const cur = renewalStageMeta(row.value?.renewalStage).order
-  return RENEWAL_PIPELINE.map((stage) => {
-    const m = renewalStageMeta(stage)
-    const tsField = STAGE_TS[stage]
-    const ts = tsField ? (row.value?.[tsField] as string | null | undefined) : null
-    return {
-      stage, meta: m,
-      state: m.order < cur ? 'done' : m.order === cur ? 'current' : 'future',
-      ts: ts ?? null,
-    }
-  })
-})
 
 const isDeclined = computed(() => row.value?.renewalStage === 'declined')
 
-/** Show the "ต่ออายุทันที" shortcut: skip the quote pipeline and go straight to
- *  the prefilled wizard. Available at every stage EXCEPT when the dedicated
- *  start_renewal button is already showing (quote_sent — avoids two renew
- *  buttons), when the customer declined, or when the policy is already
- *  renewed/has a live renewal draft (the "ไปที่ร่าง" chip covers that). */
-const canRenewNow = computed(() =>
-  !isDeclined.value
-  && row.value?.renewalStage !== 'renewed'
-  && !detailPolicy.value?.renewedTo
-  && nextAction.value?.action !== 'start_renewal',
-)
+// ── 4-checklist model (independent, ข้ามขั้นได้) ──────────────────────────
+// Derived from the existing event timestamps + documents — no sequential
+// ladder. Each item is done/not-done on its own.
+const noticeDoc = computed(() => actions.docs.value.find((d) => d.type === 'renewal_notice') ?? null)
+const insurehubQuoteDone = computed(() =>
+  !!(row.value?.quotePreparedAt || row.value?.quoteSentAt))
+const renewalDone = computed(() =>
+  row.value?.renewalStage === 'renewed' || !!detailPolicy.value?.renewedTo || !!row.value?.renewalStartedAt)
+const checklist = computed(() => [
+  { key: 'notice', no: 1, label: 'ใบเตือน', done: !!(noticeDoc.value || row.value?.lastNoticeSentAt) },
+  { key: 'contact', no: 2, label: 'ติดต่อลูกค้า / ตัวแทน', done: !!row.value?.lastContactedAt },
+  { key: 'quote', no: 3, label: 'ออกใบเสนอราคา (หัว InsureHub)', done: insurehubQuoteDone.value },
+  { key: 'renew', no: 4, label: 'ต่ออายุ', done: renewalDone.value },
+] as const)
+
+const noticeFileInput = ref<HTMLInputElement | null>(null)
+async function onNoticeFile(e: Event): Promise<void> {
+  const f = (e.target as HTMLInputElement).files?.[0]
+  if (f && await actions.uploadRenewalNotice(f)) await afterSuccess()
+  if (noticeFileInput.value) noticeFileInput.value.value = ''
+}
+async function downloadNotice(): Promise<void> {
+  if (noticeDoc.value) await downloadFile(noticeDoc.value)
+}
+// ข้อ 4: checkbox "แจ้งบริษัทแล้ว" — reuse the carrier-quote-request mark.
+async function toggleCarrierNotified(): Promise<void> {
+  if (row.value?.quoteRequestedAt) return // already marked
+  if (await actions.manualMark('quote_requested')) await afterSuccess()
+}
+
 
 // ── Load everything ──────────────────────────────────────────────────────
 async function load(): Promise<void> {
@@ -392,36 +368,86 @@ onMounted(load)
         </div>
       </transition>
 
-      <!-- Pipeline stepper --------------------------------------------------- -->
+      <!-- 4-checklist — independent, ข้ามขั้นได้ (ไม่ต้องทำตามลำดับ) ------------ -->
       <div class="mb-4 rounded-lg border border-slate-200 bg-white p-4">
-        <p class="mb-2 text-[10px] text-slate-400">
-          <i class="pi pi-info-circle text-[9px]" /> คลิกที่ขั้นตอนใดก็ได้เพื่อไปยังการดำเนินการของขั้นตอนนั้น
+        <p class="mb-3 text-[10px] text-slate-400">
+          <i class="pi pi-info-circle text-[9px]" /> 4 ขั้นตอน ทำข้อไหนก่อน-หลังก็ได้ ข้ามได้
         </p>
-        <div class="flex items-center overflow-x-auto">
-          <template v-for="(s, i) in stepper" :key="s.stage">
-            <button type="button"
-              :class="['group flex min-w-[92px] flex-col items-center rounded p-1 text-center transition',
-                STAGE_PANEL[s.stage] ? 'cursor-pointer hover:bg-slate-50' : 'cursor-default',
-                panel && STAGE_PANEL[s.stage] === panel ? 'bg-sky-50 ring-1 ring-sky-300' : '']"
-              :disabled="!STAGE_PANEL[s.stage]"
-              :title="STAGE_PANEL[s.stage] ? 'ไปยังขั้นตอนนี้' : ''"
-              @click="goToStage(s.stage)">
-              <div :class="['flex h-7 w-7 items-center justify-center rounded-full border text-[11px]',
-                s.state === 'done' ? 'border-emerald-500 bg-emerald-500 text-white'
-                : s.state === 'current' ? 'border-sky-500 bg-sky-50 text-sky-600'
-                : 'border-slate-300 bg-white text-slate-400',
-                STAGE_PANEL[s.stage] ? 'group-hover:border-sky-400' : '']">
-                <i v-if="s.state === 'done'" class="pi pi-check text-[10px]" />
-                <i v-else :class="['pi', s.meta.icon, 'text-[10px]']" />
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-4">
+          <div v-for="c in checklist" :key="c.key"
+            :class="['rounded-lg border p-3', c.done ? 'border-emerald-300 bg-emerald-50/50' : 'border-slate-200 bg-white']">
+            <div class="flex items-center gap-2">
+              <div :class="['flex h-6 w-6 items-center justify-center rounded-full border text-[11px]',
+                c.done ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-slate-300 bg-white text-slate-400']">
+                <i v-if="c.done" class="pi pi-check text-[10px]" />
+                <span v-else>{{ c.no }}</span>
               </div>
-              <span :class="['mt-1 text-[10px] leading-tight',
-                s.state === 'future' ? 'text-slate-400' : 'text-slate-700']">{{ s.meta.label }}</span>
-              <span class="text-[9px] text-slate-400">{{ s.ts ? fmtDate(s.ts) : '' }}</span>
-            </button>
-            <div v-if="i < stepper.length - 1"
-              :class="['mx-1 h-0.5 min-w-[16px] flex-1',
-                stepper[i + 1].state !== 'future' ? 'bg-emerald-400' : 'bg-slate-200']" />
-          </template>
+              <span class="text-xs font-semibold text-slate-700">{{ c.label }}</span>
+            </div>
+
+            <!-- 1) ใบเตือน — upload PDF; its presence ticks the item. -->
+            <div v-if="c.key === 'notice'" class="mt-2 space-y-1">
+              <input ref="noticeFileInput" type="file" accept="application/pdf" class="hidden" @change="onNoticeFile" />
+              <button type="button" class="w-full rounded bg-sky-50 px-2 py-1 text-[11px] text-sky-700 hover:bg-sky-100"
+                :disabled="actions.saving.value" @click="noticeFileInput?.click()">
+                <i class="pi pi-upload text-[10px]" /> {{ noticeDoc ? 'อัปโหลดใหม่' : 'อัปโหลด PDF ใบเตือน' }}
+              </button>
+              <button v-if="noticeDoc" type="button" class="w-full rounded px-2 py-1 text-[11px] text-slate-500 hover:bg-slate-50"
+                @click="downloadNotice">
+                <i class="pi pi-download text-[10px]" /> โหลดใบเตือน
+              </button>
+              <button type="button" class="w-full rounded px-2 py-1 text-[11px] text-slate-400 hover:bg-slate-50"
+                :disabled="actions.saving.value" @click="doNotice">
+                <i class="pi pi-bell text-[10px]" /> หรือส่งอีเมลแจ้งเตือน
+              </button>
+            </div>
+
+            <!-- 2) ติดต่อ — บันทึกการติดต่อหลายครั้ง (เปิดกล่องเดิม). -->
+            <div v-else-if="c.key === 'contact'" class="mt-2">
+              <button type="button" class="w-full rounded bg-sky-50 px-2 py-1 text-[11px] text-sky-700 hover:bg-sky-100"
+                @click="panel === 'followup' ? (panel = null) : openFollowup()">
+                <i class="pi pi-phone text-[10px]" /> บันทึกการติดต่อ
+              </button>
+              <p v-if="actions.followups.value.length" class="mt-1 text-center text-[10px] text-slate-400">
+                ติดต่อแล้ว {{ actions.followups.value.length }} ครั้ง
+              </p>
+            </div>
+
+            <!-- 3) ใบเสนอราคา InsureHub — เปิด panel เดิม. -->
+            <div v-else-if="c.key === 'quote'" class="mt-2">
+              <button type="button" class="w-full rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-700 hover:bg-amber-100"
+                @click="openPanel('prepare_quote')">
+                <i class="pi pi-file-edit text-[10px]" /> ออก/แก้ใบเสนอราคา
+              </button>
+              <button v-if="insurehubQuoteDone" type="button" class="mt-1 w-full rounded px-2 py-1 text-[11px] text-slate-500 hover:bg-slate-50"
+                @click="openPanel('send_quote')">
+                <i class="pi pi-envelope text-[10px]" /> ส่งให้ลูกค้า
+              </button>
+            </div>
+
+            <!-- 4) ต่ออายุ — ส่งเมลบริษัท + checkbox + สร้างกรมธรรม์. -->
+            <div v-else-if="c.key === 'renew'" class="mt-2 space-y-1">
+              <button type="button" class="w-full rounded bg-violet-50 px-2 py-1 text-[11px] text-violet-700 hover:bg-violet-100"
+                @click="openPanel('request_quote')">
+                <i class="pi pi-send text-[10px]" /> ส่งเมลแจ้งบริษัทประกัน
+              </button>
+              <label class="flex cursor-pointer items-center justify-center gap-1 text-[10px] text-slate-600">
+                <input type="checkbox" :checked="!!row?.quoteRequestedAt" :disabled="!!row?.quoteRequestedAt || actions.saving.value"
+                  class="rounded border-slate-300 text-emerald-600" @change="toggleCarrierNotified" />
+                แจ้งบริษัทแล้ว
+              </label>
+              <button v-if="!renewalDone" type="button" data-testid="renew-now"
+                class="w-full rounded border border-emerald-500 bg-white px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-50"
+                @click="goRenew">
+                <i class="pi pi-bolt text-[10px]" /> สร้างกรมธรรม์ต่ออายุ
+              </button>
+              <button v-else-if="detailPolicy?.renewedTo" type="button"
+                class="w-full rounded bg-emerald-50 px-2 py-1 text-[11px] text-emerald-700 hover:bg-emerald-100"
+                @click="router.push({ name: 'policy-edit-draft', params: { id: detailPolicy.renewedTo.id } })">
+                <i class="pi pi-arrow-right text-[10px]" /> ไปที่ร่างต่ออายุ
+              </button>
+            </div>
+          </div>
         </div>
         <div v-if="isDeclined" class="mt-3 flex items-center justify-center gap-2 rounded bg-rose-50 px-2 py-1 text-xs text-rose-700">
           <i class="pi pi-times-circle text-[10px]" /> ลูกค้าปฏิเสธการต่ออายุ
@@ -444,48 +470,13 @@ onMounted(load)
           {{ actions.msg.value.text }}
         </div>
         <div class="mb-3 flex flex-wrap items-center gap-2">
-          <span class="text-xs font-medium text-slate-500">การดำเนินการ:</span>
-          <button v-if="nextAction && ACTION_PANEL[nextAction.action]" type="button"
-            :class="['rounded px-2.5 py-1.5 text-xs font-medium',
-              panel === ACTION_PANEL[nextAction.action]
-                ? 'bg-sky-600 text-white' : 'bg-sky-50 text-sky-700 hover:bg-sky-100']"
-            @click="openPanel(ACTION_PANEL[nextAction.action])">
-            <i :class="['pi', nextAction.icon, 'text-[10px]']" /> {{ nextAction.label }}
-          </button>
-          <!-- Final step: ต่ออายุ — navigates to the new-policy wizard prefilled
-               from this policy. Not a panel: it's the handoff to renewal. -->
-          <button v-if="nextAction && nextAction.action === 'start_renewal'" type="button"
-            class="rounded bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700"
-            @click="goRenew">
-            <i class="pi pi-arrow-right text-[10px]" /> {{ nextAction.label }}
-          </button>
-          <!-- Shortcut: "ต่ออายุทันที" — skip the quote pipeline entirely for the
-               common "customer just called, renew it" case. The backend has no
-               stage requirement for a renewal, so this is available at EVERY
-               stage. Hidden only when the dedicated start_renewal button above
-               is already showing (avoids two renew buttons) or when a renewal
-               already exists (a "ไปที่ร่าง" chip handles that case elsewhere). -->
-          <button
-            v-if="canRenewNow"
-            type="button" data-testid="renew-now"
-            class="rounded border border-emerald-500 bg-white px-2.5 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50"
-            title="ข้ามขั้นตอนขอใบเสนอราคา แล้วสร้างกรมธรรม์ต่ออายุเลย"
-            @click="goRenew">
-            <i class="pi pi-bolt text-[10px]" /> ต่ออายุทันที
-          </button>
-          <button type="button" data-testid="open-followup"
-            :class="['rounded px-2.5 py-1.5 text-xs', panel === 'followup' ? 'bg-slate-200' : 'bg-slate-50 hover:bg-slate-100']"
-            @click="panel === 'followup' ? (panel = null) : openFollowup()">
-            <i class="pi pi-phone text-[10px]" /> บันทึกการติดตาม
-          </button>
+          <span class="text-xs font-medium text-slate-500">อื่นๆ:</span>
+          <!-- Carrier-quote upload (part of ข้อ 3's quote exchange) + decline live
+               here; the 4 checklist cards above drive the main flow. -->
           <button type="button"
             :class="['rounded px-2.5 py-1.5 text-xs', panel === 'upload_quote' ? 'bg-violet-100 text-violet-700' : 'bg-violet-50 text-violet-600 hover:bg-violet-100']"
             @click="openPanel('upload_quote')">
             <i class="pi pi-upload text-[10px]" /> อัปโหลดใบเสนอราคาบริษัท
-          </button>
-          <button type="button" class="rounded bg-slate-50 px-2.5 py-1.5 text-xs hover:bg-slate-100"
-            :disabled="actions.saving.value" @click="doNotice">
-            <i class="pi pi-bell text-[10px]" /> ส่งแจ้งเตือน
           </button>
           <button v-if="!isDeclined" type="button" data-testid="open-decline"
             :class="['rounded px-2.5 py-1.5 text-xs', panel === 'followup' && actions.followupForm.value.result === 'not_renewing' ? 'bg-rose-100 text-rose-700' : 'bg-rose-50 text-rose-600 hover:bg-rose-100']"
