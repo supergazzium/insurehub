@@ -27,6 +27,9 @@ class CommissionPayoutAdjustment extends Model
 
     public const TYPE_COMMISSION_DEDUCTED = 'commission_deducted';
 
+    /** หักค่าคอมคืนจากสลักหลังลดเบี้ย (negative ENDORSEMENT_COMMISSION ledger). */
+    public const TYPE_ENDORSEMENT_DEDUCT = 'endorsement_deduct';
+
     /**
      * Every adjustment type that REDUCES an agent's payout (vs TYPE_BONUS which
      * adds). Single source of truth so the payee taxable base, the agent
@@ -40,6 +43,7 @@ class CommissionPayoutAdjustment extends Model
         self::TYPE_CORRECTION,
         self::TYPE_COMMISSION_DEDUCTED,
         self::TYPE_INSTALLMENT_COST,
+        self::TYPE_ENDORSEMENT_DEDUCT,
     ];
 
     public const LEDGER_TYPES = [
@@ -52,6 +56,7 @@ class CommissionPayoutAdjustment extends Model
         self::TYPE_SPECIAL_DEDUCT => 'หักพิเศษ',
         self::TYPE_INSTALLMENT_COST => 'ค่าธรรมเนียม/ดอกเบี้ยผ่อนที่ตัวแทนรับภาระ',
         self::TYPE_COMMISSION_DEDUCTED => 'ค่าคอมที่ตัวแทนหักจากเบี้ยไปแล้ว',
+        self::TYPE_ENDORSEMENT_DEDUCT => 'หักค่าคอมจากสลักหลังลดเบี้ย',
     ];
 
     public const STATUS_PENDING = 'pending';

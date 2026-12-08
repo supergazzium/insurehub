@@ -331,6 +331,12 @@ class CommissionPayoutService
                 'raw' => $r,
             ];
 
+            // A negative สลักหลัง commission (ลดเบี้ย) is a clawback, surfaced via
+            // pendingDeductions — not a payable or waiting line here.
+            if ($r->payout_type === CommissionLedger::TYPE_ENDORSEMENT_COMMISSION && $full < 0) {
+                continue;
+            }
+
             // Ready only when NOT hard-blocked AND there is a positive increment
             // to pay this round. Everything else (freelook, customer-unpaid=0,
             // future installments) is waiting.
@@ -1355,6 +1361,28 @@ class CommissionPayoutService
             $out[] = [
                 'type' => $type,
                 'label' => CommissionPayoutAdjustment::TYPE_LABELS[$type] ?? $type,
+                'amount' => abs(round((float) $ledger->amount, 2)),
+                'source' => 'ledger',
+                'reason' => null,
+            ];
+        }
+
+        // สลักหลังลดเบี้ย → NEGATIVE endorsement-commission ledger is a clawback:
+        // deduct it from the agent's net this round (collectLines keeps only
+        // the POSITIVE endorsement lines as payable, so no double-count here).
+        $endoDeducts = CommissionLedger::query()
+            ->where('tenant_id', $tenantId)
+            ->where('beneficiary_agent_id', $agentId)
+            ->where('payout_type', CommissionLedger::TYPE_ENDORSEMENT_COMMISSION)
+            ->where('amount', '<', 0)
+            ->where('status', CommissionLedger::STATUS_UNSETTLED)
+            ->whereNull('payout_batch_id')
+            ->get();
+        foreach ($endoDeducts as $ledger) {
+            $t = CommissionPayoutAdjustment::TYPE_ENDORSEMENT_DEDUCT;
+            $out[] = [
+                'type' => $t,
+                'label' => CommissionPayoutAdjustment::TYPE_LABELS[$t],
                 'amount' => abs(round((float) $ledger->amount, 2)),
                 'source' => 'ledger',
                 'reason' => null,
