@@ -327,6 +327,8 @@ const form = reactive({
   customerYear: null as number | null,  // ปีของลูกค้า — null until stored
   actYear: 1,
   appDate: '' as string,
+  // วันที่สมัคร = create_date (วันที่สร้าง application). Source Access `Create_date`.
+  createDate: '' as string,
   effectiveDate: '' as string,
   expiryDate: '' as string,
   durationChipKey: null as string | null,
@@ -1854,6 +1856,7 @@ function buildDraftPayload(): Record<string, unknown> {
     policyNo: form.policyNo || null,
     notionNo: form.notionNo || null,
     appDate: form.appDate || null,
+    createDate: form.createDate || null,
     effectiveDate: form.effectiveDate || null,
     expiryDate: form.expiryDate || null,
     ...(canEditYears.value && yearsTouched.value
@@ -2136,6 +2139,7 @@ async function hydrateFromDraft(id: string, renewMode = false, preset?: Record<s
     form.policyNo = String(p.policyNo ?? '')
     form.notionNo = String(p.notionNo ?? '')
     form.appDate = String(p.appDate ?? '')
+    form.createDate = String(p.createDate ?? '')
     form.effectiveDate = String(p.effectiveDate ?? '')
     form.expiryDate = String(p.expiryDate ?? '')
     form.coverage = Number(p.coverage ?? 0)
@@ -2835,7 +2839,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
 
       <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mt-4">
         <FormField :label="t('policyCreate.appDate')">
-          <DateInput v-model="form.appDate" />
+          <DateInput v-model="form.createDate" />
         </FormField>
         <FormField :label="t('policyCreate.effectiveDate')" required :class="needsConfirm('effectiveDate') ? confirmRing : ''">
           <DateInput v-model="form.effectiveDate" />

@@ -85,6 +85,7 @@ class PolicyRequest extends FormRequest
             // Dates.
             'quoteDate' => ['sometimes', 'nullable', 'date'],
             'appDate' => ['sometimes', 'nullable', 'date'],
+            'createDate' => ['sometimes', 'nullable', 'date'],
             'effectiveDate' => ['sometimes', 'nullable', 'date'],
             'expiryDate' => ['sometimes', 'nullable', 'date'],
             'issueDate' => ['sometimes', 'nullable', 'date'],
@@ -261,6 +262,7 @@ class PolicyRequest extends FormRequest
             'commOverride' => 'comm_override',
             'quoteDate' => 'quote_date',
             'appDate' => 'app_date',
+            'createDate' => 'create_date',
             'effectiveDate' => 'effective_date',
             'expiryDate' => 'expiry_date',
             'issueDate' => 'issue_date',

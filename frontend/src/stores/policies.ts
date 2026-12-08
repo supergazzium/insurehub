@@ -472,7 +472,7 @@ export const usePolicyStore = defineStore('policies', () => {
         premiumMode: r.premiumMode as Policy['premiumMode'],
         quoteDate: '',
         appDate: r.appDate ?? null,
-        createDate: null,
+        createDate: r.createDate ?? null,
         effectiveDate: r.effectiveDate,
         expiryDate: r.expiryDate,
         issueDate: r.issueDate,

@@ -224,6 +224,7 @@ const form = reactive({
   effectiveDate: '',
   expiryDate: '',
   appDate: '',
+  createDate: '',
   policyYear: 1,
   actYear: 1,
   netPremium: 0,
@@ -718,6 +719,7 @@ const payload = computed(() => {
     lastDueInstDate: form.lastDueInstDate || null,
     // Dates.
     appDate: form.appDate || null,
+    createDate: form.createDate || null,
     effectiveDate: form.effectiveDate || null,
     expiryDate: form.expiryDate || null,
     policyYear: form.policyYear,
@@ -862,7 +864,7 @@ watch(() => props.open, (v) => {
     customerId: '', insureType: '', carrierId: '', productId: '', writingAgentId: '',
     applicationNo: '', policyNo: '', notionNo: '',
     newOrRenew: 'new', refAppToId: '',
-    coverage: 0, effectiveDate: '', expiryDate: '', appDate: '',
+    coverage: 0, effectiveDate: '', expiryDate: '', appDate: '', createDate: '',
     policyYear: 1, actYear: 1,
     netPremium: 0, mainPremium: 0, dutyStamp: 0, vat: 0, whtAmt: 0,
     totalPremiumPaid: 0, netCustomerPaid: 0, annualPremium: 0,
@@ -1151,7 +1153,7 @@ function back(): void {
         <section v-show="step === 2" class="space-y-4">
           <div class="grid grid-cols-2 gap-4">
             <FormField :label="t('policyCreate.appDate')" error-key="appDate" :errors="fieldErrors">
-              <DateInput v-model="form.appDate" />
+              <DateInput v-model="form.createDate" />
             </FormField>
             <FormField :label="t('policyCreate.coverage')" error-key="coverage" :errors="fieldErrors">
               <input v-model.number="form.coverage" type="number" min="0"

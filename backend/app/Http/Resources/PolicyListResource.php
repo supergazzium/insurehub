@@ -50,6 +50,9 @@ class PolicyListResource extends JsonResource
             'annualPremium' => (float) $this->annual_premium,
             'premiumMode' => $this->premium_mode,
             'appDate' => $this->app_date,
+            // วันที่สมัคร = create_date (Access Create_date); วันที่อนุมัติ = approved_date.
+            'createDate' => $this->create_date,
+            'approvedDate' => $this->approved_date,
             'effectiveDate' => $this->effective_date,
             'expiryDate' => $this->expiry_date,
             'issueDate' => $this->issue_date,

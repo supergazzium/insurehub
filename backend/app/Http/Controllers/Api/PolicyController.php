@@ -69,7 +69,7 @@ class PolicyController extends ApiController
                 // #16 — ระยะชำระเบี้ย / ระยะคุ้มครอง (15/90). policy overrides, product defaults.
                 'p.premium_paying_term', 'p.coverage_to_age', 'p.insured_person_birth_date',
                 'pr.pay_years as product_pay_years', 'pr.coverage_to_age as product_coverage_to_age',
-                'p.app_date', 'p.effective_date', 'p.expiry_date',
+                'p.app_date', 'p.create_date', 'p.approved_date', 'p.effective_date', 'p.expiry_date',
                 'p.issue_date', 'p.cancel_date',
                 'p.freelook_active', 'p.premium_check',
                 // Motor columns surfaced on the list so the UI can show
@@ -626,6 +626,7 @@ class PolicyController extends ApiController
             'periodPaidEnd' => 'period_paid_end',
             'mailingDate' => 'mailing_date',
             'appDate' => 'app_date',
+            'createDate' => 'create_date',
             'policyYear' => 'policy_year',
             'customerYear' => 'customer_year',
             'actYear' => 'act_year',
