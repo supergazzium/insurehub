@@ -2854,8 +2854,9 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       </div>
 
       <!-- #16 — ระยะคุ้มครอง (ประกันชีวิต/สุขภาพ): เลือกฐานคำนวณวันสิ้นสุด
-           ความคุ้มครอง. เว้นว่าง = ใช้ค่าตั้งต้นของแผน (product). -->
-      <div v-if="kind === 'life'" class="grid grid-cols-1 md:grid-cols-4 gap-4 mt-4">
+           ความคุ้มครอง. เว้นว่าง = ใช้ค่าตั้งต้นของแผน (product). วันสิ้นสุด
+           (คำนวณ) แสดงตลอดเมื่อเลือกฐาน + กรอกค่าแล้ว (DD/MM/YYYY). -->
+      <div v-if="kind === 'life' || kind === 'health'" class="grid grid-cols-1 md:grid-cols-4 gap-4 mt-4">
         <FormField label="ประเภทระยะคุ้มครอง">
           <select v-model="form.coverageBasis"
             class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400">
@@ -2874,7 +2875,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
         </FormField>
         <FormField v-if="coverageEndPreview" label="วันสิ้นสุดความคุ้มครอง (คำนวณ)">
           <div class="px-3 py-1.5 text-sm text-indigo-700 bg-indigo-50 rounded-lg">
-            {{ coverageEndPreview }}
+            {{ fmtDate(coverageEndPreview) }}
             <span class="text-[10px] text-indigo-400">
               ({{ effectiveCoverageBasis === 'age' ? 'นับจากวันเกิด' : 'นับจากวันเริ่มคุ้มครอง' }})
             </span>
