@@ -64,12 +64,14 @@ class CommissionPayoutController extends Controller
         $data = $request->validate([
             'fromDate' => ['nullable', 'date'],
             'toDate' => ['nullable', 'date', 'after_or_equal:fromDate'],
+            'kind' => ['nullable', 'in:direct,referral'],
         ]);
 
         $result = $this->service->byAgent(
             $this->tenantId($request),
             $data['fromDate'] ?? null,
             $data['toDate'] ?? null,
+            $data['kind'] ?? 'direct',
         );
 
         return response()->json($result);
@@ -85,6 +87,7 @@ class CommissionPayoutController extends Controller
         $data = $request->validate([
             'fromDate' => ['nullable', 'date'],
             'toDate' => ['nullable', 'date', 'after_or_equal:fromDate'],
+            'kind' => ['nullable', 'in:direct,referral'],
         ]);
 
         $result = $this->service->agentDetail(
@@ -92,6 +95,7 @@ class CommissionPayoutController extends Controller
             $agent,
             $data['fromDate'] ?? null,
             $data['toDate'] ?? null,
+            $data['kind'] ?? 'direct',
         );
         $result['meta'] = [
             'canPay' => (bool) $request->user()?->can('payouts.mark_paid'),
@@ -115,6 +119,7 @@ class CommissionPayoutController extends Controller
             'fromDate' => ['nullable', 'date'],
             'toDate' => ['nullable', 'date', 'after_or_equal:fromDate'],
             'note' => ['nullable', 'string', 'max:255'],
+            'kind' => ['nullable', 'in:direct,referral'],
         ]);
 
         try {
@@ -128,6 +133,7 @@ class CommissionPayoutController extends Controller
                 $data['toDate'] ?? null,
                 $data['note'] ?? null,
                 (bool) $request->user()?->can('payouts.self_approve'),
+                $data['kind'] ?? 'direct',
             );
         } catch (RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
@@ -323,6 +329,7 @@ class CommissionPayoutController extends Controller
             'agentIds.*' => ['integer'],
             'periodLabel' => ['nullable', 'string', 'max:64'],
             'note' => ['nullable', 'string', 'max:1000'],
+            'kind' => ['nullable', 'in:direct,referral'],
         ]);
 
         try {
@@ -335,6 +342,7 @@ class CommissionPayoutController extends Controller
                 null,
                 $data['agentIds'] ?? null,
                 $data['periodLabel'] ?? null,
+                $data['kind'] ?? 'direct',
             );
         } catch (RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 422);

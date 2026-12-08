@@ -14,6 +14,7 @@ const router = useRouter()
 const agentId = computed(() => String(route.params.agentId))
 const fromDate = computed(() => (route.query.from ? String(route.query.from) : undefined))
 const toDate = computed(() => (route.query.to ? String(route.query.to) : undefined))
+const kind = computed<'direct' | 'referral'>(() => (route.query.kind === 'referral' ? 'referral' : 'direct'))
 
 const agent = ref<{ agentId: string; agentCode: string | null; agentName: string; vatType: string | null } | null>(null)
 const items = ref<AgentDetailItem[]>([])
@@ -33,7 +34,7 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    const res = await fetchAgentOutstandingDetail(agentId.value, fromDate.value, toDate.value)
+    const res = await fetchAgentOutstandingDetail(agentId.value, fromDate.value, toDate.value, kind.value)
     agent.value = res.agent
     items.value = res.items
     totals.value = res.totals
@@ -63,6 +64,7 @@ async function doPay(): Promise<void> {
       fromDate: fromDate.value,
       toDate: toDate.value,
       note: note.value || undefined,
+      kind: kind.value,
     })
     // Jump to the created batch so the user sees the audit record + PDFs.
     router.push({ name: 'commission-payout-detail', params: { id: res.data.id } })

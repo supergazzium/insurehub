@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   fetchOutstandingByAgent, fetchPayoutBatches, createPayoutBatch,
-  type AgentOutstandingRow, type BatchRow, type BatchStatus,
+  type AgentOutstandingRow, type BatchRow, type BatchStatus, type PayoutKind,
 } from '../../api/commissionPayouts'
 import { ApiError } from '../../api/client'
 import { fmtDate } from '../../util/dateFormat'
@@ -15,6 +15,20 @@ const totals = ref({ totalAgents: 0, totalItems: 0, totalAmount: 0 })
 const waiting = ref<{ itemCount: number; amount: number; reasons: { code: string; label: string; count: number }[] } | null>(null)
 const loading = ref(true)
 const error = ref<string | null>(null)
+
+// Which commission to pay: direct (own-sale) vs referral (team override + ค่าแนะนำ).
+// Both use the same batch flow; the engine switches the line source.
+const kind = ref<PayoutKind>('direct')
+const KINDS: { value: PayoutKind; label: string; hint: string }[] = [
+  { value: 'direct', label: 'ค่าคอมขายเอง', hint: 'ค่าคอมจากการขายของตัวแทนเอง' },
+  { value: 'referral', label: 'ค่าแนะนำ / ทีม', hint: 'ค่าแนะนำ + ค่าบริหารทีม (override)' },
+]
+function switchKind(k: PayoutKind): void {
+  if (kind.value === k) return
+  kind.value = k
+  clearSelection()
+  void load()
+}
 
 // Optional date filter (default: all dates).
 const fromDate = ref('')
@@ -40,7 +54,7 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    const res = await fetchOutstandingByAgent(fromDate.value || undefined, toDate.value || undefined)
+    const res = await fetchOutstandingByAgent(fromDate.value || undefined, toDate.value || undefined, kind.value)
     agents.value = res.agents
     totals.value = res.totals
     waiting.value = res.waiting ?? null
@@ -62,7 +76,7 @@ function openAgent(a: AgentOutstandingRow): void {
   router.push({
     name: 'agent-payout-detail',
     params: { agentId: a.agentId },
-    query: { from: fromDate.value || undefined, to: toDate.value || undefined },
+    query: { from: fromDate.value || undefined, to: toDate.value || undefined, kind: kind.value },
   })
 }
 
@@ -105,6 +119,7 @@ async function createBatch(mode: 'selected' | 'all'): Promise<void> {
       fromDate: fromDate.value || undefined,
       toDate: toDate.value || undefined,
       agentIds,
+      kind: kind.value,
     })
     router.push({ name: 'commission-payout-detail', params: { id: res.data.id } })
   } catch (e: unknown) {
@@ -154,6 +169,18 @@ onMounted(load)
         เลือกตัวแทนหลายคน (30–50) เพื่อสร้างรอบจ่ายพร้อมกัน แล้วสร้างเอกสารและบันทึกจ่ายทีละตัวแทน · หรือคลิกชื่อเพื่อทำจ่ายรายตัว
       </p>
     </header>
+
+    <!-- เลือกประเภทค่าคอมที่จะจ่าย: ขายเอง vs ค่าแนะนำ/ทีม (ใช้รอบจ่ายแบบเดียวกัน) -->
+    <div class="mb-4 inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
+      <button
+        v-for="k in KINDS" :key="k.value" type="button"
+        :class="['rounded-lg px-4 py-2 text-sm font-medium transition', kind === k.value ? 'bg-white text-brand-700 shadow-sm ring-1 ring-brand-200' : 'text-slate-500 hover:text-slate-700']"
+        :title="k.hint"
+        @click="switchKind(k.value)">
+        {{ k.label }}
+      </button>
+    </div>
+    <p class="mb-4 text-xs text-slate-400">{{ KINDS.find((k) => k.value === kind)?.hint }}</p>
 
     <!-- Summary cards -->
     <div class="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
