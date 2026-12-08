@@ -74,6 +74,17 @@ const checklist = computed(() => [
 ] as const)
 
 const noticeFileInput = ref<HTMLInputElement | null>(null)
+// Section refs for the icon-bar → scroll-to behaviour.
+const sec_notice = ref<HTMLElement | null>(null)
+const sec_contact = ref<HTMLElement | null>(null)
+const sec_quote = ref<HTMLElement | null>(null)
+const sec_renew = ref<HTMLElement | null>(null)
+function scrollToSection(key: string): void {
+  const map: Record<string, typeof sec_notice> = {
+    notice: sec_notice, contact: sec_contact, quote: sec_quote, renew: sec_renew,
+  }
+  map[key]?.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
 async function onNoticeFile(e: Event): Promise<void> {
   const f = (e.target as HTMLInputElement).files?.[0]
   if (f && await actions.uploadRenewalNotice(f)) await afterSuccess()
@@ -372,136 +383,150 @@ onMounted(load)
         </div>
       </transition>
 
-      <!-- 4-checklist — independent, ข้ามขั้นได้ (ไม่ต้องทำตามลำดับ) ------------ -->
-      <div class="mb-4 rounded-lg border border-slate-200 bg-white p-4">
-        <p class="mb-3 text-[10px] text-slate-400">
-          <i class="pi pi-info-circle text-[9px]" /> 4 ขั้นตอน ทำข้อไหนก่อน-หลังก็ได้ ข้ามได้
-        </p>
-        <div class="grid grid-cols-1 gap-3 md:grid-cols-4">
-          <div v-for="c in checklist" :key="c.key"
-            :class="['rounded-lg border p-3', c.done ? 'border-emerald-300 bg-emerald-50/50' : 'border-slate-200 bg-white']">
-            <div class="flex items-center gap-2">
-              <div :class="['flex h-6 w-6 items-center justify-center rounded-full border text-[11px]',
-                c.done ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-slate-300 bg-white text-slate-400']">
-                <i v-if="c.done" class="pi pi-check text-[10px]" />
-                <span v-else>{{ c.no }}</span>
-              </div>
-              <span class="text-xs font-semibold text-slate-700">{{ c.label }}</span>
+      <!-- Checklist icon bar — glance summary of the 4 steps (เขียว=เสร็จ) ----- -->
+      <div class="mb-5 flex items-center justify-center gap-2 sm:gap-6">
+        <template v-for="(c, i) in checklist" :key="c.key">
+          <button type="button" class="flex flex-col items-center gap-1" :title="c.label" @click="scrollToSection(c.key)">
+            <div :class="['flex h-9 w-9 items-center justify-center rounded-full border-2 text-sm font-semibold transition',
+              c.done ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-slate-300 bg-white text-slate-400']">
+              <i v-if="c.done" class="pi pi-check text-sm" />
+              <span v-else>{{ c.no }}</span>
             </div>
-
-            <!-- 1) ใบเตือน — upload PDF; its presence ticks the item. -->
-            <div v-if="c.key === 'notice'" class="mt-2 space-y-1">
-              <input ref="noticeFileInput" type="file" accept="application/pdf" class="hidden" @change="onNoticeFile" />
-              <button type="button" class="w-full rounded bg-sky-50 px-2 py-1 text-[11px] text-sky-700 hover:bg-sky-100"
-                :disabled="actions.saving.value" @click="noticeFileInput?.click()">
-                <i class="pi pi-upload text-[10px]" /> {{ noticeDoc ? 'อัปโหลดใหม่' : 'อัปโหลด PDF ใบเตือน' }}
-              </button>
-              <button v-if="noticeDoc" type="button" class="w-full rounded px-2 py-1 text-[11px] text-slate-500 hover:bg-slate-50"
-                @click="downloadNotice">
-                <i class="pi pi-download text-[10px]" /> โหลดใบเตือน
-              </button>
-              <button type="button" class="w-full rounded px-2 py-1 text-[11px] text-slate-400 hover:bg-slate-50"
-                :disabled="actions.saving.value" @click="doNotice">
-                <i class="pi pi-bell text-[10px]" /> หรือส่งอีเมลแจ้งเตือน
-              </button>
-            </div>
-
-            <!-- 2) ติดต่อ — บันทึกการติดต่อหลายครั้ง (เปิดกล่องเดิม). -->
-            <div v-else-if="c.key === 'contact'" class="mt-2">
-              <button type="button" class="w-full rounded bg-sky-50 px-2 py-1 text-[11px] text-sky-700 hover:bg-sky-100"
-                @click="panel === 'followup' ? (panel = null) : openFollowup()">
-                <i class="pi pi-phone text-[10px]" /> บันทึกการติดต่อ
-              </button>
-              <p v-if="actions.followups.value.length" class="mt-1 text-center text-[10px] text-slate-400">
-                ติดต่อแล้ว {{ actions.followups.value.length }} ครั้ง
-              </p>
-            </div>
-
-            <!-- 3) ใบเสนอราคา InsureHub — เปิด panel เดิม. -->
-            <div v-else-if="c.key === 'quote'" class="mt-2">
-              <button type="button" class="w-full rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-700 hover:bg-amber-100"
-                @click="openPanel('prepare_quote')">
-                <i class="pi pi-file-edit text-[10px]" /> ออก/แก้ใบเสนอราคา
-              </button>
-              <button v-if="insurehubQuoteDone" type="button" class="mt-1 w-full rounded px-2 py-1 text-[11px] text-slate-500 hover:bg-slate-50"
-                @click="openPanel('send_quote')">
-                <i class="pi pi-envelope text-[10px]" /> ส่งให้ลูกค้า
-              </button>
-            </div>
-
-            <!-- 4) ต่ออายุ — ส่งเมลบริษัท + checkbox + สร้างกรมธรรม์. -->
-            <div v-else-if="c.key === 'renew'" class="mt-2 space-y-1">
-              <button type="button" class="w-full rounded bg-violet-50 px-2 py-1 text-[11px] text-violet-700 hover:bg-violet-100"
-                @click="openPanel('request_quote')">
-                <i class="pi pi-send text-[10px]" /> ส่งเมลแจ้งบริษัทประกัน
-              </button>
-              <label class="flex cursor-pointer items-center justify-center gap-1 text-[10px] text-slate-600">
-                <input type="checkbox" :checked="!!row?.quoteRequestedAt" :disabled="!!row?.quoteRequestedAt || actions.saving.value"
-                  class="rounded border-slate-300 text-emerald-600" @change="toggleCarrierNotified" />
-                แจ้งบริษัทแล้ว
-              </label>
-              <button v-if="!renewalDone" type="button" data-testid="renew-now"
-                class="w-full rounded border border-emerald-500 bg-white px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-50"
-                @click="goRenew">
-                <i class="pi pi-bolt text-[10px]" /> สร้างกรมธรรม์ต่ออายุ
-              </button>
-              <button v-else-if="detailPolicy?.renewedTo" type="button"
-                class="w-full rounded bg-emerald-50 px-2 py-1 text-[11px] text-emerald-700 hover:bg-emerald-100"
-                @click="router.push({ name: 'policy-edit-draft', params: { id: detailPolicy.renewedTo.id } })">
-                <i class="pi pi-arrow-right text-[10px]" /> ไปที่ร่างต่ออายุ
-              </button>
-            </div>
-          </div>
-        </div>
-        <div v-if="isDeclined" class="mt-3 flex items-center justify-center gap-2 rounded bg-rose-50 px-2 py-1 text-xs text-rose-700">
-          <i class="pi pi-times-circle text-[10px]" /> ลูกค้าปฏิเสธการต่ออายุ
-          <span v-if="latestFollowup?.reasonLabel" class="text-rose-600">— {{ latestFollowup.reasonLabel }}</span>
-          <button type="button" class="ml-2 rounded border border-rose-300 bg-white px-2 py-0.5 text-[11px] text-rose-700 hover:bg-rose-100"
-            data-testid="reopen-followup" :disabled="actions.saving.value" @click="doReopen">
-            <i class="pi pi-replay text-[10px]" /> เปิดติดตามใหม่
+            <span :class="['max-w-[72px] text-center text-[10px] leading-tight', c.done ? 'text-emerald-700' : 'text-slate-500']">{{ c.label }}</span>
           </button>
-        </div>
+          <div v-if="i < checklist.length - 1" :class="['h-0.5 w-5 sm:w-10', checklist[i + 1].done || c.done ? 'bg-emerald-300' : 'bg-slate-200']" />
+        </template>
       </div>
 
-      <!-- Action bar --------------------------------------------------------- -->
-      <div class="mb-4 rounded-lg border border-slate-200 bg-white p-4">
-        <!-- Action result banner (#50) — previously the notice/contact result
-             was set but never shown, so the buttons felt like they did nothing. -->
-        <div v-if="actions.msg.value"
-          :class="['mb-3 rounded px-3 py-2 text-xs',
-            actions.msg.value.ok ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700']">
-          <i :class="['pi text-[10px]', actions.msg.value.ok ? 'pi-check-circle' : 'pi-exclamation-circle']" />
-          {{ actions.msg.value.text }}
-        </div>
-        <div class="mb-3 flex flex-wrap items-center gap-2">
-          <span class="text-xs font-medium text-slate-500">อื่นๆ:</span>
-          <!-- Carrier-quote upload (part of ข้อ 3's quote exchange) + decline live
-               here; the 4 checklist cards above drive the main flow. -->
-          <button type="button"
-            :class="['rounded px-2.5 py-1.5 text-xs', panel === 'upload_quote' ? 'bg-violet-100 text-violet-700' : 'bg-violet-50 text-violet-600 hover:bg-violet-100']"
-            @click="openPanel('upload_quote')">
-            <i class="pi pi-upload text-[10px]" /> อัปโหลดใบเสนอราคาบริษัท
-          </button>
-          <button v-if="!isDeclined" type="button" data-testid="open-decline"
-            :class="['rounded px-2.5 py-1.5 text-xs', panel === 'followup' && actions.followupForm.value.result === 'not_renewing' ? 'bg-rose-100 text-rose-700' : 'bg-rose-50 text-rose-600 hover:bg-rose-100']"
-            @click="openFollowup('not_renewing')">
-            <i class="pi pi-times text-[10px]" /> ลูกค้าปฏิเสธ
-          </button>
-        </div>
+      <div v-if="isDeclined" class="mb-4 flex items-center justify-center gap-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">
+        <i class="pi pi-times-circle text-[10px]" /> ลูกค้าปฏิเสธการต่ออายุ
+        <span v-if="latestFollowup?.reasonLabel" class="text-rose-600">— {{ latestFollowup.reasonLabel }}</span>
+        <button type="button" class="ml-2 rounded border border-rose-300 bg-white px-2 py-0.5 text-[11px] text-rose-700 hover:bg-rose-100"
+          data-testid="reopen-followup" :disabled="actions.saving.value" @click="doReopen">
+          <i class="pi pi-replay text-[10px]" /> เปิดติดตามใหม่
+        </button>
+      </div>
 
-        <!-- Manual advance -->
-        <div class="mb-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2">
-          <span class="text-[10px] text-slate-400">ทำนอกระบบแล้ว? ทำเครื่องหมายขั้นตอน:</span>
-          <button v-for="st in (['contacted','quote_requested','quote_received','quote_prepared','quote_sent'] as const)"
-            :key="st" type="button"
-            class="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] text-slate-500 hover:bg-slate-50"
-            :disabled="actions.saving.value" @click="doManual(st)">
-            {{ renewalStageMeta(st).label }}
-          </button>
-        </div>
+      <!-- 4 sections, stacked vertically ------------------------------------- -->
+      <div class="space-y-4">
+        <!-- ① ใบเตือน -->
+        <section ref="sec_notice" class="rounded-xl border border-slate-200 bg-white p-4">
+          <div class="mb-3 flex items-center gap-2">
+            <div :class="['flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold',
+              checklist[0].done ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-500']">
+              <i v-if="checklist[0].done" class="pi pi-check text-[11px]" /><span v-else>1</span>
+            </div>
+            <h2 class="text-sm font-semibold text-slate-800">ใบเตือน</h2>
+          </div>
+          <input ref="noticeFileInput" type="file" accept="application/pdf" class="hidden" @change="onNoticeFile" />
+          <div class="flex flex-wrap gap-2">
+            <button type="button" class="rounded-lg bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-700 hover:bg-sky-100"
+              :disabled="actions.saving.value" @click="noticeFileInput?.click()">
+              <i class="pi pi-upload text-[10px]" /> {{ noticeDoc ? 'อัปโหลดใหม่' : 'อัปโหลด PDF ใบเตือน' }}
+            </button>
+            <button v-if="noticeDoc" type="button" class="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50" @click="downloadNotice">
+              <i class="pi pi-download text-[10px]" /> โหลดใบเตือน
+            </button>
+            <button type="button" class="rounded-lg px-3 py-1.5 text-xs text-slate-400 hover:bg-slate-50"
+              :disabled="actions.saving.value" @click="doNotice">
+              <i class="pi pi-bell text-[10px]" /> หรือส่งอีเมลแจ้งเตือนลูกค้า
+            </button>
+          </div>
+        </section>
 
-        <!-- ─── Inline panels ─────────────────────────────────────────────── -->
-        <div v-if="panel === 'followup'" class="rounded border border-slate-200 bg-slate-50 p-3" data-testid="followup-panel">
+        <!-- ② ติดต่อลูกค้า / ตัวแทน -->
+        <section ref="sec_contact" class="rounded-xl border border-slate-200 bg-white p-4">
+          <div class="mb-3 flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <div :class="['flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold',
+                checklist[1].done ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-500']">
+                <i v-if="checklist[1].done" class="pi pi-check text-[11px]" /><span v-else>2</span>
+              </div>
+              <h2 class="text-sm font-semibold text-slate-800">ติดต่อลูกค้า / ตัวแทน</h2>
+            </div>
+            <span v-if="actions.followups.value.length" class="text-[11px] text-slate-400">ติดต่อแล้ว {{ actions.followups.value.length }} ครั้ง</span>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" data-testid="open-followup"
+              :class="['rounded-lg px-3 py-1.5 text-xs font-medium', panel === 'followup' ? 'bg-sky-600 text-white' : 'bg-sky-50 text-sky-700 hover:bg-sky-100']"
+              @click="panel === 'followup' ? (panel = null) : openFollowup()">
+              <i class="pi pi-phone text-[10px]" /> บันทึกการติดต่อ
+            </button>
+            <button v-if="!isDeclined" type="button" data-testid="open-decline"
+              class="rounded-lg bg-rose-50 px-3 py-1.5 text-xs text-rose-600 hover:bg-rose-100"
+              @click="openFollowup('not_renewing')">
+              <i class="pi pi-times text-[10px]" /> ลูกค้าปฏิเสธ
+            </button>
+          </div>
+          <div id="renewal-panel-contact" />
+        </section>
+
+        <!-- ③ ออกใบเสนอราคา (หัว InsureHub) -->
+        <section ref="sec_quote" class="rounded-xl border border-slate-200 bg-white p-4">
+          <div class="mb-3 flex items-center gap-2">
+            <div :class="['flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold',
+              checklist[2].done ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-500']">
+              <i v-if="checklist[2].done" class="pi pi-check text-[11px]" /><span v-else>3</span>
+            </div>
+            <h2 class="text-sm font-semibold text-slate-800">ออกใบเสนอราคา (หัว InsureHub)</h2>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button type="button"
+              :class="['rounded-lg px-3 py-1.5 text-xs font-medium', panel === 'prepare_quote' ? 'bg-amber-500 text-white' : 'bg-amber-50 text-amber-700 hover:bg-amber-100']"
+              @click="panel === 'prepare_quote' ? (panel = null) : openPanel('prepare_quote')">
+              <i class="pi pi-file-edit text-[10px]" /> ออก / แก้ใบเสนอราคา
+            </button>
+            <button v-if="insurehubQuoteDone" type="button"
+              :class="['rounded-lg px-3 py-1.5 text-xs', panel === 'send_quote' ? 'bg-teal-600 text-white' : 'bg-teal-50 text-teal-700 hover:bg-teal-100']"
+              @click="panel === 'send_quote' ? (panel = null) : openPanel('send_quote')">
+              <i class="pi pi-envelope text-[10px]" /> ส่งให้ลูกค้า
+            </button>
+            <button type="button"
+              :class="['rounded-lg px-3 py-1.5 text-xs', panel === 'upload_quote' ? 'bg-violet-100 text-violet-700' : 'bg-violet-50 text-violet-600 hover:bg-violet-100']"
+              @click="panel === 'upload_quote' ? (panel = null) : openPanel('upload_quote')">
+              <i class="pi pi-upload text-[10px]" /> อัปโหลดใบเสนอราคาบริษัท
+            </button>
+          </div>
+          <div id="renewal-panel-quote" />
+        </section>
+
+        <!-- ④ ต่ออายุ -->
+        <section ref="sec_renew" class="rounded-xl border border-slate-200 bg-white p-4">
+          <div class="mb-3 flex items-center gap-2">
+            <div :class="['flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold',
+              checklist[3].done ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-500']">
+              <i v-if="checklist[3].done" class="pi pi-check text-[11px]" /><span v-else>4</span>
+            </div>
+            <h2 class="text-sm font-semibold text-slate-800">ต่ออายุ</h2>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button"
+              :class="['rounded-lg px-3 py-1.5 text-xs font-medium', panel === 'request_quote' ? 'bg-violet-600 text-white' : 'bg-violet-50 text-violet-700 hover:bg-violet-100']"
+              @click="panel === 'request_quote' ? (panel = null) : openPanel('request_quote')">
+              <i class="pi pi-send text-[10px]" /> ส่งเมลแจ้งบริษัทประกัน
+            </button>
+            <label class="flex cursor-pointer items-center gap-1.5 text-xs text-slate-600">
+              <input type="checkbox" :checked="!!row?.quoteRequestedAt" :disabled="!!row?.quoteRequestedAt || actions.saving.value"
+                class="rounded border-slate-300 text-emerald-600" @change="toggleCarrierNotified" />
+              แจ้งบริษัทแล้ว
+            </label>
+            <button v-if="!renewalDone" type="button" data-testid="renew-now"
+              class="rounded-lg border border-emerald-500 bg-white px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50" @click="goRenew">
+              <i class="pi pi-bolt text-[10px]" /> สร้างกรมธรรม์ต่ออายุ
+            </button>
+            <button v-else-if="detailPolicy?.renewedTo" type="button"
+              class="rounded-lg bg-emerald-50 px-3 py-1.5 text-xs text-emerald-700 hover:bg-emerald-100"
+              @click="router.push({ name: 'policy-edit-draft', params: { id: detailPolicy.renewedTo.id } })">
+              <i class="pi pi-arrow-right text-[10px]" /> ไปที่ร่างต่ออายุ
+            </button>
+          </div>
+          <div id="renewal-panel-renew" />
+        </section>
+      </div>
+
+      <!-- Each step panel teleports INTO its own section target -->
+        <Teleport v-if="panel === 'followup'" to="#renewal-panel-contact">
+        <div class="rounded border border-slate-200 bg-slate-50 p-3" data-testid="followup-panel">
           <p class="mb-2 text-xs font-medium text-slate-600">บันทึกผลการติดตามลูกค้า</p>
           <div class="grid gap-3 sm:grid-cols-[170px_1fr]">
             <label class="text-[11px] text-slate-500">ช่องทาง
@@ -567,9 +592,11 @@ onMounted(load)
             <button type="button" class="rounded px-3 py-1.5 text-xs text-slate-500 hover:bg-white" @click="panel = null">ยกเลิก</button>
           </div>
         </div>
+        </Teleport>
 
         <!-- Request quote -->
-        <div v-else-if="panel === 'request_quote'" class="rounded border border-slate-200 bg-slate-50 p-3">
+        <Teleport v-if="panel === 'request_quote'" to="#renewal-panel-renew">
+        <div class="rounded border border-slate-200 bg-slate-50 p-3">
           <p class="mb-2 text-xs font-medium text-slate-600">ขอใบเสนอราคาต่ออายุจากบริษัทประกัน</p>
           <!-- Carrier email list -->
           <div class="mb-2">
@@ -618,9 +645,11 @@ onMounted(load)
               :disabled="actions.saving.value" @click="doRequest('manual')">ฉันส่งเองแล้ว — บันทึก</button>
           </div>
         </div>
+        </Teleport>
 
         <!-- Upload carrier quote -->
-        <div v-else-if="panel === 'upload_quote'" class="rounded border border-slate-200 bg-slate-50 p-3">
+        <Teleport v-if="panel === 'upload_quote'" to="#renewal-panel-quote">
+        <div class="rounded border border-slate-200 bg-slate-50 p-3">
           <p class="mb-1 text-xs font-medium text-slate-600">อัปโหลดใบเสนอราคาที่ได้รับจากบริษัทประกัน</p>
           <p class="mb-2 text-[11px] text-slate-500">
             เลือกไฟล์ PDF หรือรูปภาพที่บริษัทประกันส่งกลับมา — เมื่ออัปโหลดแล้ว สถานะจะเปลี่ยนเป็น “ได้รับใบเสนอราคา”
@@ -650,8 +679,10 @@ onMounted(load)
             </ul>
           </div>
         </div>
+        </Teleport>
 
-        <div v-else-if="panel === 'prepare_quote' && actions.prepareForm.value" class="rounded border border-slate-200 bg-slate-50 p-3" data-testid="notice-form">
+        <Teleport v-if="panel === 'prepare_quote' && actions.prepareForm.value" to="#renewal-panel-quote">
+        <div class="rounded border border-slate-200 bg-slate-50 p-3" data-testid="notice-form">
           <p class="mb-1 text-xs font-medium text-slate-600">จัดทำใบเตือนต่ออายุ InsureHub</p>
           <p class="mb-3 text-[11px] text-slate-500">
             กรอกราคาตามใบเตือนที่ได้จากบริษัทประกัน
@@ -718,9 +749,11 @@ onMounted(load)
               :disabled="actions.preparing.value || splitMismatch" @click="doPrepare(true)">สร้าง + ดาวน์โหลด</button>
           </div>
         </div>
+        </Teleport>
 
         <!-- Send quote to customer -->
-        <div v-else-if="panel === 'send_quote'" class="rounded border border-slate-200 bg-slate-50 p-3">
+        <Teleport v-if="panel === 'send_quote'" to="#renewal-panel-quote">
+        <div class="rounded border border-slate-200 bg-slate-50 p-3">
           <p class="mb-2 text-xs font-medium text-slate-600">ส่งใบเสนอราคาให้ลูกค้า</p>
           <label class="mb-2 block">
             <span class="mb-1 block text-[11px] text-slate-500">อีเมลลูกค้า</span>
@@ -744,8 +777,7 @@ onMounted(load)
               :disabled="actions.saving.value" @click="doManual('quote_sent')">ส่งเองแล้ว — บันทึก</button>
           </div>
         </div>
-
-      </div>
+        </Teleport>
 
       <div class="mb-4 grid gap-4 md:grid-cols-5">
         <div class="rounded-lg border border-slate-200 bg-white p-4 md:col-span-3" data-testid="last-year-policy">
