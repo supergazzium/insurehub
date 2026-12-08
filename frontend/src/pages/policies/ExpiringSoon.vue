@@ -14,7 +14,7 @@ import { toCsv, downloadCsv } from '../../util/csvExport'
 import DateInput from '../../components/DateInput.vue'
 import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
 import { fmtDate } from '../../util/dateFormat'
-import { renewalStageMeta, RENEWAL_PIPELINE } from '../../utils/renewalStage'
+import { renewalStageMeta, CHECKLIST_STEPS, stageToChecklistStep, checklistStepMeta, type ChecklistStep } from '../../utils/renewalStage'
 import type { RenewalStage, ExpiringSoonQuery } from '../../api/reports'
 import { followupResultMeta, followupChannelMeta, isFollowupOverdue } from '../../utils/renewalFollowup'
 
@@ -48,21 +48,17 @@ const viewMode = ref<'table' | 'board'>('table')
  *  declined/expired from the board's active columns and surface them via the
  *  stage pill inside each card. We map every row to one of RENEWAL_PIPELINE. */
 const boardColumns = computed(() => {
-  const buckets: Record<RenewalStage, ExpiringPolicy[]> = {
-    not_started: [], contacted: [], quote_requested: [], quote_received: [],
-    quote_prepared: [], quote_sent: [], renewed: [], declined: [], expired: [],
+  // 4-step kanban (same vocabulary as the detail page), + a declined column.
+  const buckets: Record<ChecklistStep, ExpiringPolicy[]> = {
+    notice: [], contact: [], quote: [], renew: [], declined: [],
   }
   for (const r of displayRows.value) {
-    const stage = (r.renewalStage ?? 'not_started') as RenewalStage
-    ;(buckets[stage] ?? buckets.not_started).push(r)
+    buckets[stageToChecklistStep(r.renewalStage)].push(r)
   }
-  // Board shows the 7 on-track columns; declined + expired collapse into the
-  // first column so nothing is hidden (their pill still reads declined/expired).
-  buckets.not_started = [...buckets.not_started, ...buckets.expired, ...buckets.declined]
-  return RENEWAL_PIPELINE.map((stage) => ({
-    stage,
-    meta: renewalStageMeta(stage),
-    rows: buckets[stage],
+  return CHECKLIST_STEPS.map((s) => ({
+    stage: s.key,
+    meta: { label: s.no ? `${s.no}. ${s.label}` : s.label, badgeClass: s.badgeClass, icon: s.icon },
+    rows: buckets[s.key],
   }))
 })
 
@@ -84,8 +80,9 @@ const filters = reactive({
   productSubCategory: '',
   followupDue: false,
   insureType: '' as '' | 'life' | 'non-life' | 'tax',
-  // #48 — renewal-stage filter. renewalStage is a derived field (not a stored
-  // column), so this filters the loaded rows client-side. '' = every stage.
+  // 4-step checklist filter (unifies the queue with the detail page). '' = all.
+  checklistStep: '' as '' | ChecklistStep,
+  // Legacy exact-stage filter kept for internal/debug use; UI now uses checklistStep.
   renewalStage: '' as '' | RenewalStage,
   // #48 — "ต่ออายุไปแล้วน่าจะไม่ต้องแสดงแล้ว": default-hide rows already
   // renewed so the queue shows only what still needs work. Off shows them.
@@ -179,26 +176,6 @@ function applyUrgent(): void {
   const week = new Date(today.getTime() + 7 * 86_400_000)
   filters.fromDate = iso(today)
   filters.toDate = iso(week)
-}
-function applyThisMonth(): void {
-  preset.value = 'custom'
-  const now = new Date()
-  filters.fromDate = iso(new Date(now.getFullYear(), now.getMonth(), 1))
-  filters.toDate = iso(new Date(now.getFullYear(), now.getMonth() + 1, 0))
-}
-function applyNextMonth(): void {
-  preset.value = 'custom'
-  const now = new Date()
-  filters.fromDate = iso(new Date(now.getFullYear(), now.getMonth() + 1, 1))
-  filters.toDate = iso(new Date(now.getFullYear(), now.getMonth() + 2, 0))
-}
-function applyNextQuarter(): void {
-  preset.value = 'custom'
-  const now = new Date()
-  const currentQ = Math.floor(now.getMonth() / 3)
-  const startMonth = (currentQ + 1) * 3
-  filters.fromDate = iso(new Date(now.getFullYear(), startMonth, 1))
-  filters.toDate = iso(new Date(now.getFullYear(), startMonth + 3, 0))
 }
 
 // Initial window — 60 days from today. Populated before first load.
@@ -357,8 +334,14 @@ const hasActiveFilters = computed(() =>
   filters.writingAgentId !== '' || filters.productCategory !== '' || filters.productSubCategory !== '' ||
   filters.followupDue || filters.insureType !== '' ||
   // #48 — a stage pick, or un-hiding renewed (non-default), counts as active.
-  filters.renewalStage !== '' || filters.hideRenewed !== true,
+  filters.renewalStage !== '' || filters.checklistStep !== '' || filters.hideRenewed !== true,
 )
+// Advanced filters (carrier/plan/category/subcategory/agent) collapse by default
+// so first paint is scannable; a badge shows how many are active.
+const showAdvanced = ref(false)
+const advancedFilterCount = computed(() =>
+  [filters.carrierId, filters.productId, filters.productCategory, filters.productSubCategory, filters.writingAgentId]
+    .filter((v) => v !== '').length)
 function clearFilters(): void {
   filters.q = ''
   filters.carrierId = ''; filters.productId = ''
@@ -366,7 +349,7 @@ function clearFilters(): void {
   filters.productCategory = ''; filters.productSubCategory = ''
   filters.followupDue = false
   filters.insureType = ''
-  filters.renewalStage = ''; filters.hideRenewed = true
+  filters.renewalStage = ''; filters.checklistStep = ''; filters.hideRenewed = true
   applyPreset(60)
   // A cleared filter shouldn't carry a stale multi-page selection.
   clearSelection()
@@ -418,6 +401,7 @@ function queryParams(): ExpiringSoonQuery {
     // A3/A7 — stage + hide-renewed now filter server-side so the summary count,
     // pagination AND the exports all match the on-screen view.
     renewalStage: filters.renewalStage || undefined,
+    checklistStep: filters.checklistStep || undefined,
     hideRenewed: filters.hideRenewed || undefined,
   }
 }
@@ -483,7 +467,7 @@ watch(
     filters.carrierId, filters.productId, filters.writingAgentId, filters.productCategory, filters.productSubCategory,
     filters.followupDue, filters.insureType,
     // A3 — stage + hide-renewed now drive a server reload (were client-only).
-    filters.renewalStage, filters.hideRenewed,
+    filters.renewalStage, filters.checklistStep, filters.hideRenewed,
     perPage.value,
   ],
   scheduleReload,
@@ -495,7 +479,7 @@ watch(
     filters.q, filters.fromDate, filters.toDate,
     filters.carrierId, filters.productId, filters.writingAgentId, filters.productCategory, filters.productSubCategory,
     filters.followupDue, filters.insureType,
-    filters.renewalStage, filters.hideRenewed,
+    filters.renewalStage, filters.checklistStep, filters.hideRenewed,
     preset.value, sortBy.value, sortDir.value, perPage.value,
   ],
   saveState,
@@ -784,18 +768,20 @@ const windowLabel = computed(() => meta.value ? `${fmtDate(meta.value.from)} →
     <!-- A5 — the renewal-stage strip is now a real FILTER, not a static legend:
          click a stage to filter to it (click again to clear). The selected pill
          is ringed. -->
-    <div class="flex items-center gap-1 flex-wrap text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-      <span class="text-slate-400 mr-1">กรองตามขั้นตอน:</span>
-      <template v-for="(stage, i) in RENEWAL_PIPELINE" :key="stage">
-        <button type="button"
-          @click="filters.renewalStage = filters.renewalStage === stage ? '' : stage"
-          :class="['inline-flex items-center gap-1 px-1.5 py-0.5 rounded cursor-pointer transition', renewalStageMeta(stage).badgeClass,
-            filters.renewalStage === stage ? 'ring-2 ring-brand-400 ring-offset-1' : 'hover:opacity-80']">
-          <i :class="['pi', renewalStageMeta(stage).icon, 'text-[9px]']" />
-          {{ renewalStageMeta(stage).label }}
-        </button>
-        <i v-if="i < RENEWAL_PIPELINE.length - 1" class="pi pi-angle-right text-[9px] text-slate-300" />
-      </template>
+    <!-- 4-step checklist filter — same vocabulary as the detail page. -->
+    <div class="flex items-center gap-1.5 flex-wrap text-xs bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+      <span class="text-slate-400 mr-1">สถานะ:</span>
+      <button type="button" @click="filters.checklistStep = ''; filters.renewalStage = ''"
+        :class="['rounded px-2 py-0.5 transition', filters.checklistStep === '' ? 'bg-brand-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200']">
+        ทั้งหมด
+      </button>
+      <button v-for="s in CHECKLIST_STEPS" :key="s.key" type="button"
+        @click="filters.checklistStep = filters.checklistStep === s.key ? '' : s.key; filters.renewalStage = ''"
+        :class="['inline-flex items-center gap-1 rounded px-2 py-0.5 transition',
+          filters.checklistStep === s.key ? [s.badgeClass, 'ring-2 ring-brand-400 ring-offset-1 font-medium'] : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200']">
+        <i :class="['pi', s.icon, 'text-[9px]']" />
+        <span v-if="s.no" class="opacity-60">{{ s.no }}.</span> {{ s.label }}
+      </button>
     </div>
 
     <!-- Filter card -->
@@ -815,12 +801,6 @@ const windowLabel = computed(() => meta.value ? `${fmtDate(meta.value.from)} →
           class="px-3 py-1 rounded-full border border-slate-200 text-xs text-slate-600 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 transition-colors">
           ด่วน (7 วัน)
         </button>
-        <button type="button" @click="applyThisMonth"
-          class="px-3 py-1 rounded-full border border-slate-200 text-xs text-slate-600 hover:bg-slate-50">เดือนนี้</button>
-        <button type="button" @click="applyNextMonth"
-          class="px-3 py-1 rounded-full border border-slate-200 text-xs text-slate-600 hover:bg-slate-50">เดือนหน้า</button>
-        <button type="button" @click="applyNextQuarter"
-          class="px-3 py-1 rounded-full border border-slate-200 text-xs text-slate-600 hover:bg-slate-50">ไตรมาสหน้า</button>
         <span v-if="preset === 'custom'" class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] uppercase tracking-wider">custom</span>
         <span class="mx-1 text-slate-300">·</span>
         <button type="button" @click="toggleFollowupDue" data-testid="followup-due-chip"
@@ -873,7 +853,15 @@ const windowLabel = computed(() => meta.value ? `${fmtDate(meta.value.from)} →
         </div>
       </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+      <!-- Advanced filters collapse by default — keeps first paint scannable. -->
+      <button type="button" class="text-xs text-slate-500 hover:text-brand-600 flex items-center gap-1"
+        @click="showAdvanced = !showAdvanced">
+        <i :class="['pi text-[10px]', showAdvanced ? 'pi-chevron-up' : 'pi-chevron-down']" />
+        ตัวกรองเพิ่มเติม
+        <span v-if="advancedFilterCount" class="rounded-full bg-brand-100 px-1.5 text-[10px] text-brand-700">{{ advancedFilterCount }}</span>
+      </button>
+
+      <div v-show="showAdvanced" class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
         <div class="md:col-span-4">
           <label class="text-xs font-medium text-slate-500 mb-1 block">บริษัทประกัน</label>
           <select v-model="filters.carrierId" class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white">
@@ -927,15 +915,7 @@ const windowLabel = computed(() => meta.value ? `${fmtDate(meta.value.from)} →
         </div>
 
         <!-- #48 — renewal-stage filter + hide-renewed toggle -->
-        <div class="md:col-span-1">
-          <label class="text-xs font-medium text-slate-500 mb-1 block">สถานะต่ออายุ</label>
-          <select v-model="filters.renewalStage" class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white">
-            <option value="">ทั้งหมด</option>
-            <option v-for="s in RENEWAL_PIPELINE" :key="s" :value="s">{{ renewalStageMeta(s).label }}</option>
-            <option value="declined">{{ renewalStageMeta('declined').label }}</option>
-            <option value="expired">{{ renewalStageMeta('expired').label }}</option>
-          </select>
-        </div>
+        <!-- สถานะต่ออายุ dropdown removed — the 4-step filter above replaces it. -->
         <div class="md:col-span-1 flex items-end">
           <label class="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer select-none pb-1.5">
             <input type="checkbox" v-model="filters.hideRenewed"
@@ -1098,9 +1078,10 @@ const windowLabel = computed(() => meta.value ? `${fmtDate(meta.value.from)} →
               <td class="px-4 py-2 text-xs text-slate-500">
                 <!-- Derived pipeline stage — the single source of "where is this
                      renewal" for the operator. Detail timestamps sit below. -->
-                <span :class="['inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium', renewalStageMeta(r.renewalStage).badgeClass]">
-                  <i :class="['pi', renewalStageMeta(r.renewalStage).icon, 'text-[10px]']" />
-                  {{ renewalStageMeta(r.renewalStage).label }}
+                <span :class="['inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium', checklistStepMeta(stageToChecklistStep(r.renewalStage)).badgeClass]">
+                  <i :class="['pi', checklistStepMeta(stageToChecklistStep(r.renewalStage)).icon, 'text-[10px]']" />
+                  <template v-if="checklistStepMeta(stageToChecklistStep(r.renewalStage)).no">{{ checklistStepMeta(stageToChecklistStep(r.renewalStage)).no }}.</template>
+                  {{ checklistStepMeta(stageToChecklistStep(r.renewalStage)).label }}
                 </span>
                 <!-- Only the latest step, so the column stays clean -->
                 <div v-if="r.lastFollowup" class="mt-1 flex items-center gap-1 flex-wrap" data-testid="col-last-followup">

@@ -464,6 +464,21 @@ class ReportController extends ApiController
         if ($stage !== '') {
             $q->whereRaw($this->renewalStageSql().' = ?', [$stage]);
         }
+        // 4-step checklist filter (unifies queue with the detail page). Each step
+        // maps to its bucket of fine-grained stages; the single-stage filter above
+        // still works for anyone passing an exact stage.
+        $step = (string) $request->input('checklistStep', '');
+        $stepStages = [
+            'notice' => ['not_started', 'expired'],
+            'contact' => ['contacted'],
+            'quote' => ['quote_requested', 'quote_received', 'quote_prepared', 'quote_sent'],
+            'renew' => ['renewed'],
+            'declined' => ['declined'],
+        ];
+        if ($step !== '' && isset($stepStages[$step])) {
+            $placeholders = implode(',', array_fill(0, count($stepStages[$step]), '?'));
+            $q->whereRaw($this->renewalStageSql()." IN ({$placeholders})", $stepStages[$step]);
+        }
         if ($request->boolean('hideRenewed')) {
             $q->whereRaw($this->renewalStageSql()." <> 'renewed'");
         }
