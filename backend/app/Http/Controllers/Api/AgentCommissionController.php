@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api;
 use App\Models\Agent;
 use App\Models\CommissionPayoutBatch;
 use App\Models\CommissionPayoutPayee;
+use App\Services\Commission\CommissionPayoutService;
 use App\Support\AgentLicense;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -23,7 +24,7 @@ use Illuminate\Support\Facades\DB;
  */
 class AgentCommissionController extends ApiController
 {
-    public function show(Request $request, string $agentCode): JsonResponse
+    public function show(Request $request, string $agentCode, CommissionPayoutService $payouts): JsonResponse
     {
         $tenantId = $this->tenantId($request);
         $agent = Agent::query()
@@ -97,6 +98,25 @@ class AgentCommissionController extends ApiController
 
         $downlineTree = $this->buildDownlineTree((int) $agent->id, $tenantId);
 
+        // Pending commission (รอจ่าย / รอเงื่อนไข) — sourced from the SAME
+        // policy-based payout engine the agent portal uses, because
+        // commission_ledgers is intentionally not seeded for migrated data.
+        // Keeps the admin per-agent view consistent with /portal/earnings.
+        $detail = $payouts->agentDetail($tenantId, (int) $agent->id);
+        $pendingTotals = $detail['totals'] ?? [];
+        $pending = [
+            'ready' => $detail['items'] ?? [],
+            'waiting' => $detail['waiting'] ?? [],
+            'totals' => [
+                'readyAmount' => round((float) ($pendingTotals['totalAmount'] ?? 0), 2),
+                'readyNet' => round((float) ($pendingTotals['netAmount'] ?? ($pendingTotals['totalAmount'] ?? 0)), 2),
+                'readyCount' => (int) ($pendingTotals['itemCount'] ?? 0),
+                'waitingAmount' => round((float) ($pendingTotals['waitingAmount'] ?? 0), 2),
+                'waitingCount' => (int) ($pendingTotals['waitingCount'] ?? 0),
+                'whtAmount' => round((float) ($pendingTotals['whtAmount'] ?? 0), 2),
+            ],
+        ];
+
         return response()->json([
             'agent' => [
                 'id' => (string) $agent->id,
@@ -109,6 +129,7 @@ class AgentCommissionController extends ApiController
             ],
             'uplineChain' => $uplineChain,
             'downlineTree' => $downlineTree,
+            'pending' => $pending,
             'ledger' => $rows->map(fn ($r) => [
                 'id' => (string) $r->id,
                 'payoutType' => $r->payout_type,
