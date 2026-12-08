@@ -135,6 +135,7 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     Route::delete('admin/roles/{role}', [AdminRoleController::class, 'destroy']);
     Route::get('admin/permissions', [AdminRoleController::class, 'permissions']);
     Route::get('admin/users', [AdminUserController::class, 'index']);
+    Route::post('admin/users', [AdminUserController::class, 'store']);
     Route::get('admin/users/{user}', [AdminUserController::class, 'show']);
     Route::patch('admin/users/{user}/role', [AdminUserController::class, 'setRole']);
     Route::post('admin/users/{user}/overrides', [AdminUserController::class, 'addOverride']);

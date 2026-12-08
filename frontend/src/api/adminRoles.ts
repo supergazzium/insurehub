@@ -106,6 +106,23 @@ export async function fetchUser(id: string): Promise<AdminUserRow> {
   return res.data
 }
 
+export async function createUser(body: {
+  name: string
+  email: string
+  password: string
+  roleId: string
+  active?: boolean
+}): Promise<AdminUserRow> {
+  const res = await api.post<{ data: AdminUserRow }>('admin/users', {
+    name: body.name,
+    email: body.email,
+    password: body.password,
+    roleId: Number(body.roleId),
+    active: body.active ?? true,
+  })
+  return res.data
+}
+
 export async function setUserRole(userId: string, roleId: string): Promise<AdminUserRow> {
   const res = await api.patch<{ data: AdminUserRow }>(`admin/users/${userId}/role`, { roleId: Number(roleId) })
   return res.data

@@ -9,13 +9,13 @@
 //
 // Tab state is reflected in the URL query string (?tab=...) so a URL
 // deep-link into a specific tab works and browser back/forward is sane.
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
   fetchRoles, fetchRole, fetchPermissions,
   createRole, updateRole, setRolePermissions, deleteRole,
-  fetchUsers, fetchUser, setUserRole, addUserOverride, removeUserOverride,
+  fetchUsers, fetchUser, createUser, setUserRole, addUserOverride, removeUserOverride,
   type AdminRoleRow, type AdminPermissionGroup, type AdminUserRow,
 } from '../../api/adminRoles'
 import { ApiError } from '../../api/client'
@@ -122,6 +122,45 @@ async function changeUserRole(user: AdminUserRow, newRoleId: string): Promise<vo
     usersError.value = e instanceof ApiError ? e.message : 'Failed to change role.'
   } finally {
     savingUserId.value = null
+  }
+}
+
+// ── Create-user form ──────────────────────────────────────────────────────
+const showCreate = ref(false)
+const creating = ref(false)
+const createError = ref<string | null>(null)
+const createForm = reactive({ name: '', email: '', password: '', roleId: '' })
+function openCreate(): void {
+  createForm.name = ''
+  createForm.email = ''
+  createForm.password = ''
+  createForm.roleId = roles.value[0]?.id ?? ''
+  createError.value = null
+  showCreate.value = true
+}
+const createValid = computed(() =>
+  createForm.name.trim() !== ''
+  && /^\S+@\S+\.\S+$/.test(createForm.email.trim())
+  && createForm.password.length >= 8
+  && createForm.roleId !== '')
+async function submitCreate(): Promise<void> {
+  if (!createValid.value || creating.value) return
+  creating.value = true
+  createError.value = null
+  try {
+    const created = await createUser({
+      name: createForm.name.trim(),
+      email: createForm.email.trim(),
+      password: createForm.password,
+      roleId: createForm.roleId,
+    })
+    users.value = [created, ...users.value]
+    void loadRoles()
+    showCreate.value = false
+  } catch (e: unknown) {
+    createError.value = e instanceof ApiError ? e.message : 'สร้างผู้ใช้ไม่สำเร็จ'
+  } finally {
+    creating.value = false
   }
 }
 
@@ -323,6 +362,51 @@ const roleOptions = computed(() =>
           <option value="all">{{ t('accessControl.users.allRoles') }}</option>
           <option v-for="r in roleOptions" :key="r.id" :value="r.id">{{ r.label }}</option>
         </select>
+        <button type="button" data-testid="create-user-btn"
+          class="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-700"
+          @click="openCreate">
+          <i class="pi pi-user-plus text-xs" /> สร้างผู้ใช้
+        </button>
+      </div>
+
+      <!-- Create-user modal -->
+      <div v-if="showCreate" class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/40 p-4"
+        @click.self="showCreate = false">
+        <div class="w-full max-w-md rounded-xl bg-white p-5 shadow-xl" data-testid="create-user-modal">
+          <h3 class="mb-4 text-base font-semibold text-slate-800">สร้างผู้ใช้ใหม่</h3>
+          <div v-if="createError" class="mb-3 rounded-md bg-rose-50 border border-rose-200 px-3 py-2 text-sm text-rose-700">
+            {{ createError }}
+          </div>
+          <div class="space-y-3">
+            <label class="block text-xs text-slate-500">ชื่อ *
+              <input v-model="createForm.name" type="text" data-testid="create-user-name"
+                class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-brand-500" />
+            </label>
+            <label class="block text-xs text-slate-500">อีเมล *
+              <input v-model="createForm.email" type="email" inputmode="email" autocomplete="off" data-testid="create-user-email"
+                class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-brand-500" />
+            </label>
+            <label class="block text-xs text-slate-500">รหัสผ่านเริ่มต้น * (อย่างน้อย 8 ตัว)
+              <input v-model="createForm.password" type="text" autocomplete="off" data-testid="create-user-password"
+                class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-brand-500" />
+            </label>
+            <label class="block text-xs text-slate-500">บทบาท (Role) *
+              <select v-model="createForm.roleId" data-testid="create-user-role"
+                class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-brand-500">
+                <option v-for="r in roleOptions" :key="r.id" :value="r.id">{{ r.label }}</option>
+              </select>
+            </label>
+          </div>
+          <div class="mt-5 flex justify-end gap-2">
+            <button type="button" class="rounded-lg px-3 py-2 text-sm text-slate-600 hover:bg-slate-100"
+              @click="showCreate = false">ยกเลิก</button>
+            <button type="button" data-testid="create-user-submit"
+              class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50"
+              :disabled="!createValid || creating" @click="submitCreate">
+              {{ creating ? 'กำลังสร้าง…' : 'สร้างผู้ใช้' }}
+            </button>
+          </div>
+        </div>
       </div>
 
       <div v-if="usersError" class="px-3 py-2 rounded-md bg-rose-50 border border-rose-200 text-rose-700 text-sm">
