@@ -108,6 +108,11 @@ watch(() => props.open, (open) => {
     additionalPremium.value = props.initial.additionalPremium || null
     additionalDutyStamp.value = props.initial.additionalDutyStamp || null
     additionalVat.value = props.initial.additionalVat || null
+    additionalGrandTotal.value = round2(
+      (props.initial.additionalPremium || 0)
+      + (props.initial.additionalDutyStamp || 0)
+      + (props.initial.additionalVat || 0),
+    ) || null
     newCoverage.value = props.initial.newCoverage || null
     newExpiryDate.value = props.initial.newExpiryDate || ''
   } else {
@@ -118,17 +123,78 @@ watch(() => props.open, (open) => {
     additionalPremium.value = null
     additionalDutyStamp.value = null
     additionalVat.value = null
+    additionalGrandTotal.value = null
     newCoverage.value = props.currentCoverage || null
     newExpiryDate.value = props.expiryDate ?? ''
   }
 })
 
-// Sum of the positive magnitudes (the sign is applied server-side from direction).
-const additionalTotal = computed<number>(() =>
-  Math.round(((Number(additionalPremium.value) || 0)
+// รวมเบี้ยที่ต้องชำระ/คืน — an editable field, two-way bound to the 3 parts.
+const additionalGrandTotal = ref<number | null>(null)
+const VAT_RATE = 0.07
+const STAMP_PER = 250   // อากรแสตมป์ 1 บาท / เบี้ย 250 บาท (ปัดเศษขึ้น)
+const round2 = (n: number): number => Math.round(n * 100) / 100
+const dutyFor = (net: number): number => Math.ceil(net / STAMP_PER)          // 1 บาท/250 บาท
+const vatFor = (net: number, duty: number): number => round2((net + duty) * VAT_RATE) // ฐาน = สุทธิ+อากร
+
+// `syncing` guards the mutual watchers from ping-ponging when one side writes
+// the others. Only ONE edited field drives the rest per user action.
+let syncing = false
+
+/** Forward: เบี้ยสุทธิ → อากร → VAT → รวม. */
+function recalcFromNet(): void {
+  if (syncing) return
+  syncing = true
+  const net = Number(additionalPremium.value) || 0
+  const duty = dutyFor(net)
+  const vat = vatFor(net, duty)
+  additionalDutyStamp.value = net > 0 ? duty : 0
+  additionalVat.value = net > 0 ? vat : 0
+  additionalGrandTotal.value = net > 0 ? round2(net + duty + vat) : 0
+  syncing = false
+}
+
+/** Reverse: รวม → เบี้ยสุทธิ (+ อากร + VAT). รวม = (net + ceil(net/250))·1.07,
+ *  so estimate net = รวม/1.07 then nudge ±1 บาท until net+duty+vat === รวม
+ *  (the duty step function makes it non-closed-form — a tiny search nails it). */
+function recalcFromTotal(): void {
+  if (syncing) return
+  syncing = true
+  const total = Number(additionalGrandTotal.value) || 0
+  if (total <= 0) {
+    additionalPremium.value = 0; additionalDutyStamp.value = 0; additionalVat.value = 0
+  } else {
+    // total = (net + ceil(net/250)) × 1.07. Approximate ceil(net/250) ≈ net/250,
+    // so net ≈ total / (1.07 × (1 + 1/250)); then search ±3 บาท at 0.01 for the
+    // exact net (the duty step function makes it non-closed-form).
+    const est = round2(total / ((1 + VAT_RATE) * (1 + 1 / STAMP_PER)))
+    let best = est, bestDiff = Infinity
+    for (let cand = Math.max(0, round2(est - 3)); cand <= est + 3; cand = round2(cand + 0.01)) {
+      const duty = dutyFor(cand)
+      const built = round2(cand + duty + vatFor(cand, duty))
+      const diff = Math.abs(built - total)
+      if (diff < bestDiff) { bestDiff = diff; best = cand }
+      if (diff === 0) break
+    }
+    const duty = dutyFor(best)
+    additionalPremium.value = best
+    additionalDutyStamp.value = duty
+    additionalVat.value = vatFor(best, duty)
+  }
+  syncing = false
+}
+
+// Editing อากร or VAT by hand just re-totals (operator override of the auto value).
+function recalcTotalOnly(): void {
+  if (syncing) return
+  syncing = true
+  additionalGrandTotal.value = round2(
+    (Number(additionalPremium.value) || 0)
     + (Number(additionalDutyStamp.value) || 0)
-    + (Number(additionalVat.value) || 0)) * 100) / 100,
-)
+    + (Number(additionalVat.value) || 0),
+  )
+  syncing = false
+}
 
 // ── Validation ───────────────────────────────────────────────────────────
 const canSubmit = computed<boolean>(() => {
@@ -244,26 +310,36 @@ function typeKey(full: string): string {
               :class="direction==='decrease' ? 'bg-rose-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'"
               class="px-3 py-1.5 text-sm">{{ t('endorsement.dir.decrease') }}</button>
           </div>
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <FormField :label="direction==='increase' ? t('endorsement.addlToCollect') : t('endorsement.addlToRefund')"
-              required errorKey="additionalPremium" :errors="errors">
+          <!-- 4 fields สัมพันธ์กัน 2 ทาง: กรอกเบี้ยสุทธิ → คำนวณ อากร/VAT/รวม,
+               หรือกรอกรวม → แตกกลับเป็น สุทธิ/อากร/VAT. ทุกช่องแก้ไขได้. -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <FormField :label="t('endorsement.netPremium')" required errorKey="additionalPremium" :errors="errors">
               <input type="number" min="0" step="0.01" v-model.number="additionalPremium" data-testid="endorsement-additional"
+                @input="recalcFromNet"
                 class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
             </FormField>
             <FormField :label="t('endorsement.additionalDuty')">
-              <input type="number" min="0" step="0.01" v-model.number="additionalDutyStamp"
+              <input type="number" min="0" step="0.01" v-model.number="additionalDutyStamp" @input="recalcTotalOnly"
                 class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
             </FormField>
             <FormField :label="t('endorsement.additionalVat')">
-              <input type="number" min="0" step="0.01" v-model.number="additionalVat"
+              <input type="number" min="0" step="0.01" v-model.number="additionalVat" @input="recalcTotalOnly"
                 class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
             </FormField>
+            <FormField :label="direction==='increase' ? t('endorsement.grandTotalCollect') : t('endorsement.grandTotalRefund')"
+              required errorKey="additionalGrandTotal" :errors="errors">
+              <input type="number" min="0" step="0.01" v-model.number="additionalGrandTotal" data-testid="endorsement-grand-total"
+                @input="recalcFromTotal"
+                :class="[
+                  'w-full border rounded-lg px-3 py-1.5 text-sm font-medium focus:outline-none',
+                  direction==='increase' ? 'border-emerald-300 text-emerald-700 focus:border-emerald-500'
+                                         : 'border-rose-300 text-rose-700 focus:border-rose-500',
+                ]" />
+            </FormField>
           </div>
-          <div class="flex justify-between text-sm font-medium pt-1 border-t border-slate-100"
-            :class="direction==='increase' ? 'text-emerald-700' : 'text-rose-700'">
-            <span>{{ direction==='increase' ? t('endorsement.addlTotalCollect') : t('endorsement.addlTotalRefund') }}</span>
-            <span>{{ direction==='increase' ? '+' : '−' }}{{ fmt(additionalTotal) }}</span>
-          </div>
+          <p class="text-[11px] text-slate-400">
+            <i class="pi pi-info-circle mr-1" />{{ t('endorsement.premiumBreakdownHint') }}
+          </p>
         </div>
 
         <!-- C) เปลี่ยนวันที่คุ้มครอง (expiry only) -->
