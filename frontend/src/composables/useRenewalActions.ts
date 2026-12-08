@@ -291,6 +291,22 @@ export function useRenewalActions(policy: Ref<ExpiringPolicy | null>, detail?: R
     finally { saving.value = false }
   }
 
+  // ── ข้อ 1: ใบเตือน — upload a PDF; its presence ticks the checklist item. ──
+  async function uploadRenewalNotice(file: File): Promise<boolean> {
+    const r = policy.value; if (!r) return false
+    saving.value = true
+    try {
+      await uploadPolicyDocument(r.policyId, 'renewal_notice', file)
+      // Reuse lastNoticeSentAt as the "ใบเตือนพร้อม/ส่งแล้ว" timestamp so the
+      // checklist item reads done without a new field.
+      r.lastNoticeSentAt = new Date().toISOString()
+      await loadDocs()
+      flash(true, 'อัปโหลดใบเตือนแล้ว')
+      return true
+    } catch (e) { flash(false, errText(e, 'อัปโหลดใบเตือนล้มเหลว')); return false }
+    finally { saving.value = false }
+  }
+
   // ── Prepare the InsureHub-branded quotation (PDF) ─────────────────────────
   const prepareForm = ref<RenewalNoticeForm | null>(null)
   const preparing = ref(false)
@@ -536,6 +552,7 @@ export function useRenewalActions(policy: Ref<ExpiringPolicy | null>, detail?: R
     copyQuoteToClipboard, submitQuoteRequest,
     // upload
     uploadCarrierQuote,
+    uploadRenewalNotice,
     // prepare
     prepareForm, preparing, prepareErrors, initPrepareForm, submitPrepareQuote, splitPremium,
     notices, latestNotice, loadNotices,

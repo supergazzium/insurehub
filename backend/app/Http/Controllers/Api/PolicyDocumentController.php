@@ -24,7 +24,7 @@ class PolicyDocumentController extends ApiController
      * `renewal_quote_*` types feed the renewal quotation pipeline: uploading
      * one advances the policy's renewal stage (see recordRenewalStageEvent).
      */
-    private const DOC_TYPES = 'application,policy,receipt,medical,endorsement,cancellation,renewal_quote_carrier,renewal_quote_insurehub,freelook,other';
+    private const DOC_TYPES = 'application,policy,receipt,medical,endorsement,cancellation,renewal_quote_carrier,renewal_quote_insurehub,renewal_notice,freelook,other';
 
     /**
      * List a policy's documents, newest first. Optional `?type=` filter (e.g.
