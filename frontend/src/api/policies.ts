@@ -45,6 +45,10 @@ export interface PolicyListRow {
   annualPremium: number
   premiumMode: string
   appDate: string | null
+  /** วันที่สมัคร = create_date (Access Create_date). */
+  createDate: string | null
+  /** วันที่อนุมัติ = approved_date. */
+  approvedDate: string | null
   effectiveDate: string | null
   expiryDate: string | null
   issueDate: string | null
