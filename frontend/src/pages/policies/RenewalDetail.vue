@@ -511,6 +511,26 @@ onMounted(load)
             </button>
           </div>
           <div id="renewal-panel-contact" />
+          <!-- Contact records show inline right here, newest first -->
+          <ol v-if="actions.followups.value.length" class="mt-3 space-y-3" data-testid="followup-thread">
+            <li v-for="(f, i) in actions.followups.value" :key="f.id"
+              :class="['border-l-2 pl-3', f.result === 'not_renewing' ? 'border-rose-300' : f.result === 'interested' ? 'border-emerald-300' : 'border-slate-200']">
+              <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span :class="['inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium', followupResultMeta(f.result).badgeClass]">
+                  <i :class="['pi', followupResultMeta(f.result).icon, 'text-[9px]']" /> {{ followupResultMeta(f.result).label }}
+                </span>
+                <span class="text-slate-500"><i :class="['pi', followupChannelMeta(f.channel).icon, 'text-[9px]']" /> {{ followupChannelMeta(f.channel).label }}</span>
+                <span class="text-slate-400">· {{ fmtDateTime(f.createdAt) }}<span v-if="f.byUserName"> · {{ f.byUserName }}</span></span>
+              </div>
+              <div v-if="f.reasonLabel" class="mt-0.5 text-xs text-rose-700">เหตุผล: {{ f.reasonLabel }}<span v-if="f.reasonNote"> — {{ f.reasonNote }}</span></div>
+              <div v-if="f.note" class="mt-0.5 whitespace-pre-line text-xs text-slate-700">{{ f.note }}</div>
+              <div v-if="f.nextFollowupAt" :class="['mt-0.5 text-[11px]', i === 0 && isFollowupOverdue(f.nextFollowupAt) ? 'font-medium text-rose-600' : 'text-slate-500']">
+                <i class="pi pi-calendar text-[9px]" /> นัดครั้งถัดไป {{ fmtDate(f.nextFollowupAt) }}
+                <span v-if="i === 0 && isFollowupOverdue(f.nextFollowupAt)">(ถึงกำหนดแล้ว)</span>
+              </div>
+            </li>
+          </ol>
+          <p v-else-if="actions.followupsLoading.value" class="mt-3 text-xs text-slate-400">กำลังโหลด…</p>
         </section>
 
         <!-- ③ ออกใบเสนอราคา (หัว InsureHub) -->
@@ -947,35 +967,8 @@ onMounted(load)
           </div>
         </div>
 
-        <!-- Timeline + documents -->
+        <!-- Timeline + documents (ประวัติการติดตาม now lives inline in ②) -->
         <div class="space-y-4">
-          <div class="rounded-lg border border-slate-200 bg-white p-4" data-testid="followup-thread">
-            <div class="mb-3 flex items-center justify-between">
-              <h2 class="text-sm font-semibold text-slate-700">ประวัติการติดตาม <span class="font-normal text-slate-400">({{ actions.followups.value.length }})</span></h2>
-              <button type="button" class="rounded bg-sky-50 px-2 py-0.5 text-[11px] text-sky-700 hover:bg-sky-100" @click="openFollowup()">
-                <i class="pi pi-plus text-[9px]" /> บันทึก
-              </button>
-            </div>
-            <ol v-if="actions.followups.value.length" class="space-y-3">
-              <li v-for="(f, i) in actions.followups.value" :key="f.id"
-                :class="['border-l-2 pl-3', f.result === 'not_renewing' ? 'border-rose-300' : f.result === 'interested' ? 'border-emerald-300' : 'border-slate-200']">
-                <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-                  <span :class="['inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium', followupResultMeta(f.result).badgeClass]">
-                    <i :class="['pi', followupResultMeta(f.result).icon, 'text-[9px]']" /> {{ followupResultMeta(f.result).label }}
-                  </span>
-                  <span class="text-slate-500"><i :class="['pi', followupChannelMeta(f.channel).icon, 'text-[9px]']" /> {{ followupChannelMeta(f.channel).label }}</span>
-                  <span class="text-slate-400">· {{ fmtDateTime(f.createdAt) }}<span v-if="f.byUserName"> · {{ f.byUserName }}</span></span>
-                </div>
-                <div v-if="f.reasonLabel" class="mt-0.5 text-xs text-rose-700">เหตุผล: {{ f.reasonLabel }}<span v-if="f.reasonNote"> — {{ f.reasonNote }}</span></div>
-                <div v-if="f.note" class="mt-0.5 whitespace-pre-line text-xs text-slate-700">{{ f.note }}</div>
-                <div v-if="f.nextFollowupAt" :class="['mt-0.5 text-[11px]', i === 0 && isFollowupOverdue(f.nextFollowupAt) ? 'font-medium text-rose-600' : 'text-slate-500']">
-                  <i class="pi pi-calendar text-[9px]" /> นัดครั้งถัดไป {{ fmtDate(f.nextFollowupAt) }}
-                  <span v-if="i === 0 && isFollowupOverdue(f.nextFollowupAt)">(ถึงกำหนดแล้ว)</span>
-                </div>
-              </li>
-            </ol>
-            <p v-else class="text-xs text-slate-400">{{ actions.followupsLoading.value ? 'กำลังโหลด…' : 'ยังไม่มีการติดตาม' }}</p>
-          </div>
 
           <div class="rounded-lg border border-slate-200 bg-white p-4">
             <h2 class="mb-3 text-sm font-semibold text-slate-700">ประวัติการดำเนินการ</h2>
