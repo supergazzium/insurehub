@@ -91,7 +91,7 @@ class ProductTypeController extends ApiController
             // Drives the wizard's Step 3 dynamic risk renderer + the
             // policies.risk_data writer/reader shim (C-4). Enum kept in
             // sync with docs/audit-2026-08-21/B4-risk-schema.md §2.
-            'kind' => ['sometimes', 'nullable', 'string', 'in:motor,travel,fire,health,life,misc'],
+            'kind' => ['sometimes', 'nullable', 'string', 'in:motor,travel,fire,health,life,misc,cargo_land'],
             // JSON schema authored by admin. Shape validated at the
             // renderer boundary rather than here — this keeps the
             // request layer thin. See B4 for the contract.

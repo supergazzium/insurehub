@@ -56,6 +56,15 @@ class PolicyRiskShim
             'no_passenger' => 'motor_no_passenger',
             'notes' => 'motor_notes',
         ],
+        // ประกันขนส่งทางบก — reuses the motor_* vehicle columns for the
+        // transport vehicle (ยี่ห้อ/รุ่น/ทะเบียน/ปีจดทะเบียน). Distinct kind so
+        // it carries its own trimmed schema (no driver/chassis/engine/seats).
+        'cargo_land' => [
+            'vehicle_brand' => 'motor_vehicle_brand',
+            'vehicle_model' => 'motor_vehicle_model',
+            'license_no' => 'motor_license_no',
+            'register_year' => 'motor_register_year',
+        ],
         // Fire + misc share the same 3-section property/contact/coverage
         // shape post-C-20 (§1 contact, §2 sum insured, §3 notes). Column
         // names keep their legacy `property_` prefix — renaming columns

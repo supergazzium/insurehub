@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "kind": "cargo_land",
+  "sections": [
+    {
+      "key": "vehicle",
+      "label_th": "รายละเอียดยานพาหนะขนส่ง",
+      "label_en": "Transport vehicle",
+      "fields": [
+        {
+          "key": "vehicle_brand",
+          "label_th": "ยี่ห้อรถ",
+          "label_en": "Vehicle brand",
+          "type": "remote_select",
+          "required": true,
+          "storage": "column",
+          "column_name": "motor_vehicle_brand",
+          "remote_url": "lookups/vehicle-brands",
+          "placeholder": "พิมพ์เพื่อค้นหายี่ห้อ...",
+          "prior_autofill": true
+        },
+        {
+          "key": "vehicle_model",
+          "label_th": "รุ่นรถ",
+          "label_en": "Vehicle model",
+          "type": "remote_select",
+          "required": true,
+          "storage": "column",
+          "column_name": "motor_vehicle_model",
+          "remote_url": "lookups/vehicle-models",
+          "remote_deps": [{ "field": "vehicle_brand", "param": "brand" }],
+          "placeholder": "พิมพ์เพื่อค้นหารุ่น...",
+          "placeholder_disabled": "เลือกยี่ห้อรถก่อน",
+          "prior_autofill": true
+        },
+        {
+          "key": "license_no",
+          "label_th": "ทะเบียนรถ",
+          "label_en": "License plate",
+          "type": "string",
+          "required": true,
+          "storage": "column",
+          "column_name": "motor_license_no",
+          "placeholder": "กข 1234",
+          "validation": { "min": 1, "max": 32 },
+          "prior_autofill": true
+        },
+        {
+          "key": "register_year",
+          "label_th": "ปีจดทะเบียน",
+          "label_en": "Registration year",
+          "type": "year",
+          "storage": "column",
+          "column_name": "motor_register_year",
+          "prior_autofill": true
+        }
+      ],
+      "dedupe_keys": ["license_no"]
+    },
+    {
+      "key": "beneficiaries",
+      "label_th": "ผู้รับผลประโยชน์",
+      "label_en": "Beneficiaries",
+      "fields": [
+        {
+          "key": "rows",
+          "label_th": "รายชื่อผู้รับผลประโยชน์",
+          "label_en": "Beneficiary list",
+          "type": "array_of_objects",
+          "min_rows": 0,
+          "max_rows": 4,
+          "row_validation": { "sum_of": "share", "equals": 100, "empty_ok": true },
+          "fields": [
+            { "key": "name", "label_th": "ชื่อ-นามสกุล", "label_en": "Full name", "type": "string", "required": true },
+            { "key": "relation", "label_th": "ความสัมพันธ์", "label_en": "Relation", "type": "string", "validation": { "max": 64 } },
+            { "key": "share", "label_th": "สัดส่วน (%)", "label_en": "Share (%)", "type": "number", "required": true, "validation": { "min": 0, "max": 100 } }
+          ]
+        }
+      ]
+    }
+  ]
+}
