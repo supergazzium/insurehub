@@ -74,3 +74,48 @@ const NEXT_ACTION: Partial<Record<RenewalStage, RenewalNextAction>> = {
 export function renewalNextAction(stage: RenewalStage | null | undefined): RenewalNextAction | null {
   return (stage && NEXT_ACTION[stage]) || null
 }
+
+// ── Canonical 4-step CHECKLIST model ──────────────────────────────────────
+// The detail page presents 4 INDEPENDENT steps; the queue must speak the same
+// language. This maps the fine-grained 7-stage ladder → the 4 checklist steps
+// (+ the two terminals) so the queue filter, board columns, and badges agree
+// with the detail page. The 7 stages stay for the timeline; everywhere the
+// operator FILTERS or SCANS, present these 4.
+export type ChecklistStep = 'notice' | 'contact' | 'quote' | 'renew' | 'declined'
+
+export interface ChecklistStepMeta {
+  key: ChecklistStep
+  no: number | null       // 1-4 for the steps; null for the terminal
+  label: string
+  badgeClass: string
+  icon: string
+}
+
+export const CHECKLIST_STEPS: ChecklistStepMeta[] = [
+  { key: 'notice', no: 1, label: 'ใบเตือน', badgeClass: 'bg-slate-100 text-slate-600', icon: 'pi-bell' },
+  { key: 'contact', no: 2, label: 'ติดต่อลูกค้า / ตัวแทน', badgeClass: 'bg-sky-50 text-sky-700', icon: 'pi-phone' },
+  { key: 'quote', no: 3, label: 'ใบเสนอราคา', badgeClass: 'bg-amber-50 text-amber-700', icon: 'pi-file-edit' },
+  { key: 'renew', no: 4, label: 'ต่ออายุ', badgeClass: 'bg-emerald-50 text-emerald-700', icon: 'pi-check-circle' },
+  { key: 'declined', no: null, label: 'ลูกค้าปฏิเสธ', badgeClass: 'bg-rose-50 text-rose-700', icon: 'pi-times-circle' },
+]
+
+const STAGE_TO_STEP: Record<RenewalStage, ChecklistStep> = {
+  not_started: 'notice',
+  contacted: 'contact',
+  quote_requested: 'quote',
+  quote_received: 'quote',
+  quote_prepared: 'quote',
+  quote_sent: 'quote',
+  renewed: 'renew',
+  declined: 'declined',
+  expired: 'notice',   // expired-but-unresolved is still at the start
+}
+
+/** Which of the 4 checklist steps a policy's (7-stage) status maps to. */
+export function stageToChecklistStep(stage: RenewalStage | null | undefined): ChecklistStep {
+  return (stage && STAGE_TO_STEP[stage]) || 'notice'
+}
+
+export function checklistStepMeta(step: ChecklistStep): ChecklistStepMeta {
+  return CHECKLIST_STEPS.find((s) => s.key === step) ?? CHECKLIST_STEPS[0]
+}

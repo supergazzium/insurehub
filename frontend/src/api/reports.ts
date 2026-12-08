@@ -288,6 +288,9 @@ export interface ExpiringSoonQuery {
   followupDue?: boolean
   insureType?: string
   renewalStage?: RenewalStage
+  /** 4-step checklist filter (notice/contact/quote/renew/declined) — unifies
+   *  the queue with the detail page. Maps to a bucket of fine-grained stages. */
+  checklistStep?: string
   hideRenewed?: boolean
   page?: number
   perPage?: number
