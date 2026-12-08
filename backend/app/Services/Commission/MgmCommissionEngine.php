@@ -112,15 +112,23 @@ class MgmCommissionEngine
             return [];
         }
 
+        // Rank that drives every mgmt-fee / differential lookup is the agent's
+        // rank AS OF the application date (create_date), not their current
+        // rank. A promotion/demotion that took effect after the policy was
+        // applied for must NOT change this policy's commission — the level is
+        // locked to วันที่สมัคร. Resolved per-agent below via rankIdAsOf().
+        $asOf = $policy->create_date?->toDateString();
+
         // One tier lookup fuels all three flows.
         [$tierId, $referralRate] = $this->resolveTierAndReferralRate($policy);
-        $sellerMgmtFee = $this->resolveMgmtFeeForAgent($tierId, $seller->rank_id);
+        $sellerRankId = $this->rankIdAsOf($seller, $asOf);
+        $sellerMgmtFee = $this->resolveMgmtFeeForAgent($tierId, $sellerRankId);
 
         $created = [];
 
         // 1. DIRECT_COMMISSION — seller keeps base + own mgmt fee.
         $created[] = $this->accrueDirectCommission(
-            $policy, $payment, $seller, $basePremium, $baseRate, $tierId, $sellerMgmtFee,
+            $policy, $payment, $seller, $basePremium, $baseRate, $tierId, $sellerMgmtFee, $sellerRankId,
         );
 
         // 2. REFERRAL_FEE — 1% (or 0% for reduced tiers) to seller's
@@ -130,6 +138,7 @@ class MgmCommissionEngine
             if ($referralUpline !== null) {
                 $created[] = $this->accrueReferralFee(
                     $policy, $payment, $seller, $referralUpline, $basePremium, $referralRate, $tierId,
+                    $this->rankIdAsOf($referralUpline, $asOf),
                 );
             }
         }
@@ -137,7 +146,7 @@ class MgmCommissionEngine
         // 3. MANAGEMENT_DIFFERENTIAL — walk chain from seller's direct
         // upline upward. max_passed accumulates.
         foreach ($this->accrueManagementDifferential(
-            $policy, $payment, $seller, $basePremium, $tierId, $sellerMgmtFee,
+            $policy, $payment, $seller, $basePremium, $tierId, $sellerMgmtFee, $asOf,
         ) as $row) {
             $created[] = $row;
         }
@@ -226,6 +235,40 @@ class MgmCommissionEngine
             ->value('mgmt_fee_rate') ?? 0);
     }
 
+    /**
+     * The agent's rank_id AS OF a given date (วันที่สมัคร / create_date).
+     *
+     * A policy's commission must reflect the agent's level at the time the
+     * application was made — a later promotion/demotion must not change this
+     * policy's payout. Resolution:
+     *   1. The latest APPROVED rank_promotions row with promoted_at <= asOf
+     *      (its to_rank_id is the rank in force on that date).
+     *   2. If no promotion took effect on/before asOf — or asOf is unknown —
+     *      fall back to the agent's current rank_id (the only snapshot we have
+     *      for agents with no promotion history, e.g. all migrated agents).
+     *
+     * `promoted_at` is a timestamp; compare against the end of the as-of day
+     * so a promotion dated the same day as the application counts as in force.
+     */
+    private function rankIdAsOf(Agent $agent, ?string $asOf): ?int
+    {
+        $current = $agent->rank_id !== null ? (int) $agent->rank_id : null;
+        if ($asOf === null) {
+            return $current;
+        }
+
+        $rankId = DB::table('rank_promotions')
+            ->where('agent_id', $agent->id)
+            ->where('status', 'approved')
+            ->whereNotNull('promoted_at')
+            ->where('promoted_at', '<=', $asOf.' 23:59:59')
+            ->orderByDesc('promoted_at')
+            ->orderByDesc('id')
+            ->value('to_rank_id');
+
+        return $rankId !== null ? (int) $rankId : $current;
+    }
+
     // ── Accrual writers ───────────────────────────────────────────────────
 
     /**
@@ -241,6 +284,7 @@ class MgmCommissionEngine
         BaseRate $baseRate,
         ?int $tierId,
         float $sellerMgmtFee,
+        ?int $sellerRankId,
     ): CommissionLedger {
         $directRate = $baseRate->rate + $sellerMgmtFee;
         $amount = round($basePremium * $directRate, 2);
@@ -257,7 +301,9 @@ class MgmCommissionEngine
             standardRate: $baseRate->rate,
             mgmtFeeRate: $sellerMgmtFee,
             tierId: $tierId,
-            rankIdAtAccrual: $seller->rank_id !== null ? (int) $seller->rank_id : null,
+            // Snapshot the rank that was actually applied — the seller's rank
+            // AS OF the application date (create_date), not their current rank.
+            rankIdAtAccrual: $sellerRankId,
             mgmtFeeAmount: round($basePremium * $sellerMgmtFee, 2),
         );
     }
@@ -275,6 +321,7 @@ class MgmCommissionEngine
         float $basePremium,
         float $referralRate,
         ?int $tierId,
+        ?int $uplineRankId,
     ): CommissionLedger {
         $amount = round($basePremium * $referralRate, 2);
 
@@ -290,7 +337,8 @@ class MgmCommissionEngine
             standardRate: null,   // referral is not derived from standard
             mgmtFeeRate: null,    // referral is not a mgmt fee
             tierId: $tierId,
-            rankIdAtAccrual: $upline->rank_id !== null ? (int) $upline->rank_id : null,
+            // Upline rank AS OF the application date (create_date).
+            rankIdAtAccrual: $uplineRankId,
         );
     }
 
@@ -314,6 +362,7 @@ class MgmCommissionEngine
         float $basePremium,
         ?int $tierId,
         float $sellerMgmtFee,
+        ?string $asOf,
     ): array {
         $created = [];
         $maxPassed = $sellerMgmtFee;
@@ -342,7 +391,8 @@ class MgmCommissionEngine
                 continue;
             }
 
-            $uplineMgmtFee = $this->resolveMgmtFeeForAgent($tierId, $upline->rank_id);
+            $uplineRankId = $this->rankIdAsOf($upline, $asOf);
+            $uplineMgmtFee = $this->resolveMgmtFeeForAgent($tierId, $uplineRankId);
             $diffRate = max(0, $uplineMgmtFee - $maxPassed);
             $amount = round($basePremium * $diffRate, 2);
 
@@ -358,7 +408,8 @@ class MgmCommissionEngine
                 standardRate: null,
                 mgmtFeeRate: $uplineMgmtFee,
                 tierId: $tierId,
-                rankIdAtAccrual: $upline->rank_id !== null ? (int) $upline->rank_id : null,
+                // Upline rank AS OF the application date (create_date).
+                rankIdAtAccrual: $uplineRankId,
             );
 
             // Update max_passed AFTER we've written this upline's row.
