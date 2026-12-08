@@ -289,6 +289,145 @@ class EndorsementController extends ApiController
     }
 
     /**
+     * ปรับเบี้ย + ความคุ้มครอง (merged) — one endorsement that both captures the
+     * additional premium (เพิ่ม/ลด, signed by direction) AND updates the policy's
+     * coverage, because every premium change is tied to a coverage change.
+     * Coverage is optional: when `newCoverage` is omitted (or equals the current
+     * value) it's a pure premium adjustment and coverage is left untouched.
+     */
+    public function storePremiumCoverageChange(Request $request, Policy $policy): JsonResponse
+    {
+        $this->authorizeTenant($request, $policy);
+        Gate::authorize('policies.update');
+
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'max:500'],
+            'effectiveDate' => ['required', 'date'],
+            'direction' => ['required', 'in:increase,decrease'],
+            'additionalPremium' => ['required', 'numeric', 'min:0'],
+            'additionalDutyStamp' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'additionalVat' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'newCoverage' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+        ]);
+        if ($blocked = $this->rejectDraft($policy)) {
+            return $blocked;
+        }
+
+        $beforeCoverage = (float) ($policy->coverage ?? 0);
+        $afterCoverage = isset($data['newCoverage']) && $data['newCoverage'] !== null
+            ? (float) $data['newCoverage']
+            : $beforeCoverage;
+        $coverageChanged = abs($afterCoverage - $beforeCoverage) > 0.0001;
+
+        // before/after snapshot — premium/main are unchanged (the ปรับเบี้ย only
+        // captures the additional pro-rata amount); coverage moves เดิม → ใหม่.
+        $before = [
+            'annualPremium' => (float) ($policy->annual_premium ?? 0),
+            'mainPremium' => $policy->main_premium !== null ? (float) $policy->main_premium : null,
+            'coverage' => $beforeCoverage,
+        ];
+        $after = array_merge($before, ['coverage' => $afterCoverage]);
+
+        $sign = $data['direction'] === 'decrease' ? -1 : 1;
+        $addlPremium = $sign * (float) $data['additionalPremium'];
+        $addlDuty = $sign * (isset($data['additionalDutyStamp']) ? (float) $data['additionalDutyStamp'] : 0.0);
+        $addlVat = $sign * (isset($data['additionalVat']) ? (float) $data['additionalVat'] : 0.0);
+        $addlTotal = round($addlPremium + $addlDuty + $addlVat, 2);
+
+        $event = EndorsementRecorder::record($policy, 'endorsement.premium_coverage_change', [
+            'reason' => $data['reason'],
+            'effectiveDate' => $data['effectiveDate'],
+            'direction' => $data['direction'],
+            'before' => $before,
+            'after' => $after,
+            'coverageChanged' => $coverageChanged,
+            'additionalPremium' => round($addlPremium, 2),
+            'additionalDutyStamp' => round($addlDuty, 2),
+            'additionalVat' => round($addlVat, 2),
+            'additionalTotal' => $addlTotal,
+            'policyStatusAtEndorsement' => $policy->status,
+        ], $request->user()?->id, function (Policy $p) use ($afterCoverage, $coverageChanged): void {
+            if ($coverageChanged) {
+                $p->coverage = $afterCoverage;
+                $p->save();
+            }
+        });
+
+        return response()->json([
+            'message' => 'Premium/coverage endorsement recorded.',
+            'data' => $this->row($event->load(['user:id,name'])),
+        ], 201);
+    }
+
+    public function updatePremiumCoverageChange(Request $request, Policy $policy, PolicyEvent $event): JsonResponse
+    {
+        $this->authorizeTenant($request, $policy);
+        $this->authorizeEvent($policy, $event, 'endorsement.premium_coverage_change');
+        Gate::authorize('policies.update');
+        if ($blocked = $this->rejectVoided($event)) {
+            return $blocked;
+        }
+
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'max:500'],
+            'effectiveDate' => ['required', 'date'],
+            'direction' => ['required', 'in:increase,decrease'],
+            'additionalPremium' => ['required', 'numeric', 'min:0'],
+            'additionalDutyStamp' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'additionalVat' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'newCoverage' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+        ]);
+
+        $payload = $event->payload ?? [];
+        // Keep the ORIGINAL before-snapshot so resync/void restore the true
+        // pre-endorsement state even after edits.
+        $before = $payload['before'] ?? [
+            'annualPremium' => (float) ($policy->annual_premium ?? 0),
+            'mainPremium' => $policy->main_premium !== null ? (float) $policy->main_premium : null,
+            'coverage' => (float) ($policy->coverage ?? 0),
+        ];
+        $beforeCoverage = (float) ($before['coverage'] ?? ($policy->coverage ?? 0));
+        $afterCoverage = isset($data['newCoverage']) && $data['newCoverage'] !== null
+            ? (float) $data['newCoverage']
+            : $beforeCoverage;
+        $coverageChanged = abs($afterCoverage - $beforeCoverage) > 0.0001;
+        $after = array_merge($before, ['coverage' => $afterCoverage]);
+
+        $sign = $data['direction'] === 'decrease' ? -1 : 1;
+        $addlPremium = $sign * (float) $data['additionalPremium'];
+        $addlDuty = $sign * (isset($data['additionalDutyStamp']) ? (float) $data['additionalDutyStamp'] : 0.0);
+        $addlVat = $sign * (isset($data['additionalVat']) ? (float) $data['additionalVat'] : 0.0);
+
+        DB::transaction(function () use (
+            $policy, $event, $data, $before, $after, $coverageChanged, $addlPremium, $addlDuty, $addlVat, $payload
+        ) {
+            $event->payload = [
+                'reason' => $data['reason'],
+                'effectiveDate' => $data['effectiveDate'],
+                'direction' => $data['direction'],
+                'before' => $before,
+                'after' => $after,
+                'coverageChanged' => $coverageChanged,
+                'additionalPremium' => round($addlPremium, 2),
+                'additionalDutyStamp' => round($addlDuty, 2),
+                'additionalVat' => round($addlVat, 2),
+                'additionalTotal' => round($addlPremium + $addlDuty + $addlVat, 2),
+                'policyStatusAtEndorsement' => $payload['policyStatusAtEndorsement'] ?? $policy->status,
+                'editedAt' => now()->toIso8601String(),
+            ];
+            $event->save();
+            // resyncPremium already re-points coverage from after.coverage, and
+            // now also handles the merged type, so one call restores both.
+            EndorsementRecorder::resyncPremium($policy);
+        });
+
+        return response()->json([
+            'message' => 'Endorsement updated.',
+            'data' => $this->row($event->fresh(['user:id,name', 'voidedBy:id,name'])),
+        ]);
+    }
+
+    /**
      * เปลี่ยนวันที่คุ้มครอง — writes the policy's `expiry_date` only, and records
      * the before/after so history can show วันหมดอายุเดิม → ใหม่.
      */

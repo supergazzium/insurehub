@@ -372,7 +372,7 @@ class PolicyResource extends JsonResource
         $sum = 0.0;
         $events = PolicyEvent::query()
             ->where('policy_id', $this->id)
-            ->where('type', 'endorsement.premium_change')
+            ->whereIn('type', ['endorsement.premium_change', 'endorsement.premium_coverage_change'])
             ->whereNull('voided_at')
             ->get(['payload']);
         foreach ($events as $e) {

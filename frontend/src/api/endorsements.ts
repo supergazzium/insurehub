@@ -7,12 +7,12 @@ export type EndorsementType =
   | 'endorsement.cancel_reissue'
   | 'endorsement.other'
   | 'endorsement.premium_change'
+  | 'endorsement.premium_coverage_change'
   | string
 
 export const ENDORSEMENT_TYPES = [
-  'endorsement.premium_change',   // ปรับเบี้ย (เพิ่ม/ลด)
-  'endorsement.coverage_change',  // เปลี่ยนความคุ้มครอง
-  'endorsement.date_change',      // เปลี่ยนวันที่คุ้มครอง
+  'endorsement.premium_coverage_change', // ปรับเบี้ย + ความคุ้มครอง (รวม)
+  'endorsement.date_change',             // เปลี่ยนวันที่คุ้มครอง
 ] as const
 
 export interface Endorsement {
@@ -109,6 +109,29 @@ export function createCoverageEndorsement(policyId: string, payload: CoverageEnd
 export function updateCoverageEndorsement(policyId: string, eventId: string, payload: CoverageEndorsementBody) {
   return api.patch<{ message: string; data: Endorsement }>(
     `policies/${policyId}/endorsements/coverage/${eventId}`, payload,
+  )
+}
+
+/** ปรับเบี้ย + ความคุ้มครอง (รวม) — captures the additional premium AND updates
+ *  coverage in one endorsement. `newCoverage` optional: omit (or = current) for
+ *  a pure premium adjustment; set it to also move coverage เดิม → ใหม่. */
+export interface PremiumCoverageEndorsementBody {
+  reason: string
+  effectiveDate: string
+  direction: 'increase' | 'decrease'
+  additionalPremium: number
+  additionalDutyStamp?: number | null
+  additionalVat?: number | null
+  newCoverage?: number | null
+}
+export function createPremiumCoverageEndorsement(policyId: string, payload: PremiumCoverageEndorsementBody) {
+  return api.post<{ message: string; data: Endorsement }>(
+    `policies/${policyId}/endorsements/premium-coverage`, payload,
+  )
+}
+export function updatePremiumCoverageEndorsement(policyId: string, eventId: string, payload: PremiumCoverageEndorsementBody) {
+  return api.patch<{ message: string; data: Endorsement }>(
+    `policies/${policyId}/endorsements/premium-coverage/${eventId}`, payload,
   )
 }
 

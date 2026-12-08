@@ -363,6 +363,9 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     Route::patch('policies/{policy}/endorsements/premium/{event}', [EndorsementController::class, 'updatePremiumChange']);
     Route::post('policies/{policy}/endorsements/coverage', [EndorsementController::class, 'storeCoverageChange']);
     Route::patch('policies/{policy}/endorsements/coverage/{event}', [EndorsementController::class, 'updateCoverageChange']);
+    // ปรับเบี้ย + ความคุ้มครอง (merged) — captures additional premium AND updates coverage.
+    Route::post('policies/{policy}/endorsements/premium-coverage', [EndorsementController::class, 'storePremiumCoverageChange']);
+    Route::patch('policies/{policy}/endorsements/premium-coverage/{event}', [EndorsementController::class, 'updatePremiumCoverageChange']);
     Route::post('policies/{policy}/endorsements/date', [EndorsementController::class, 'storeDateChange']);
     Route::patch('policies/{policy}/endorsements/date/{event}', [EndorsementController::class, 'updateDateChange']);
     Route::patch('policies/{policy}/endorsements/{event}', [EndorsementController::class, 'update']);

@@ -4,11 +4,11 @@ import FormField from '../../components/FormField.vue'
 import DateInput from '../../components/DateInput.vue'
 import { useI18n } from 'vue-i18n'
 
-// Exactly the 3 endorsement types the operator can pick, in display order.
+// ปรับเบี้ย + ความคุ้มครอง are merged into one type (premium changes drive
+// coverage changes); วันที่คุ้มครอง stays separate.
 const ENDORSEMENT_PICK = [
-  'endorsement.premium_change',   // ปรับเบี้ย
-  'endorsement.coverage_change',  // เปลี่ยนความคุ้มครอง
-  'endorsement.date_change',      // เปลี่ยนวันที่คุ้มครอง
+  'endorsement.premium_coverage_change', // ปรับเบี้ย / ความคุ้มครอง (รวม)
+  'endorsement.date_change',             // เปลี่ยนวันที่คุ้มครอง
 ] as const
 
 const { t } = useI18n()
@@ -39,12 +39,12 @@ export interface EndorsementSubmit {
   type: string
   reason: string
   effectiveDate: string
-  // premium_change
+  // premium_change / merged premium_coverage_change
   direction?: 'increase' | 'decrease'
   additionalPremium?: number
   additionalDutyStamp?: number | null
   additionalVat?: number | null
-  // coverage_change
+  // coverage_change / merged premium_coverage_change
   newCoverage?: number | null
   // date_change
   newExpiryDate?: string | null
@@ -78,9 +78,12 @@ const emit = defineEmits<{
   (e: 'submit', payload: EndorsementSubmit): void
 }>()
 
-const type = ref<string>('endorsement.premium_change')
-const isPremium = computed(() => type.value === 'endorsement.premium_change')
-const isCoverage = computed(() => type.value === 'endorsement.coverage_change')
+const type = ref<string>('endorsement.premium_coverage_change')
+// Merged premium+coverage form. Legacy rows (premium_change / coverage_change)
+// still open in edit mode and render their own fields via these flags.
+const isMerged = computed(() => type.value === 'endorsement.premium_coverage_change')
+const isPremium = computed(() => type.value === 'endorsement.premium_change' || isMerged.value)
+const isCoverage = computed(() => type.value === 'endorsement.coverage_change' || isMerged.value)
 const isDate = computed(() => type.value === 'endorsement.date_change')
 const seqLabel = computed<number | null>(() => (props.initial ? props.initial.seq : props.nextSeq ?? null))
 
@@ -108,7 +111,7 @@ watch(() => props.open, (open) => {
     newCoverage.value = props.initial.newCoverage || null
     newExpiryDate.value = props.initial.newExpiryDate || ''
   } else {
-    type.value = 'endorsement.premium_change'
+    type.value = 'endorsement.premium_coverage_change'
     reason.value = ''
     endorsementDate.value = ''
     direction.value = 'increase'
@@ -130,8 +133,12 @@ const additionalTotal = computed<number>(() =>
 // ── Validation ───────────────────────────────────────────────────────────
 const canSubmit = computed<boolean>(() => {
   if (props.saving || reason.value.trim().length === 0 || !endorsementDate.value) return false
-  if (isPremium.value) return additionalPremium.value !== null && Number(additionalPremium.value) >= 0
-  if (isCoverage.value) return newCoverage.value !== null && Number(newCoverage.value) >= 0
+  if (isMerged.value) {
+    // Premium adjustment required (can be 0); coverage optional (prefilled).
+    return additionalPremium.value !== null && Number(additionalPremium.value) >= 0
+  }
+  if (type.value === 'endorsement.premium_change') return additionalPremium.value !== null && Number(additionalPremium.value) >= 0
+  if (type.value === 'endorsement.coverage_change') return newCoverage.value !== null && Number(newCoverage.value) >= 0
   if (isDate.value) return !!newExpiryDate.value
   return false
 })
@@ -139,7 +146,16 @@ const canSubmit = computed<boolean>(() => {
 function submit(): void {
   if (!canSubmit.value) return
   const base = { type: type.value, reason: reason.value.trim(), effectiveDate: endorsementDate.value }
-  if (isPremium.value) {
+  if (isMerged.value) {
+    emit('submit', {
+      ...base,
+      direction: direction.value,
+      additionalPremium: Number(additionalPremium.value),
+      additionalDutyStamp: additionalDutyStamp.value !== null ? Number(additionalDutyStamp.value) : null,
+      additionalVat: additionalVat.value !== null ? Number(additionalVat.value) : null,
+      newCoverage: newCoverage.value !== null ? Number(newCoverage.value) : null,
+    })
+  } else if (type.value === 'endorsement.premium_change') {
     emit('submit', {
       ...base,
       direction: direction.value,
@@ -147,7 +163,7 @@ function submit(): void {
       additionalDutyStamp: additionalDutyStamp.value !== null ? Number(additionalDutyStamp.value) : null,
       additionalVat: additionalVat.value !== null ? Number(additionalVat.value) : null,
     })
-  } else if (isCoverage.value) {
+  } else if (type.value === 'endorsement.coverage_change') {
     emit('submit', { ...base, newCoverage: Number(newCoverage.value) })
   } else {
     emit('submit', { ...base, newExpiryDate: newExpiryDate.value })
@@ -205,7 +221,20 @@ function typeKey(full: string): string {
             class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
         </FormField>
 
-        <!-- A) ปรับเบี้ย — เพิ่ม/ลด toggle + amounts -->
+        <!-- A) ความคุ้มครอง (เดิม → ใหม่) — shown first; required only on the
+             legacy coverage_change type, optional on the merged form. -->
+        <div v-if="isCoverage" class="rounded-lg border border-slate-200 p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <FormField :label="t('endorsement.currentCoverage')">
+            <div class="w-full border border-slate-100 bg-slate-50 rounded-lg px-3 py-1.5 text-sm text-slate-600">{{ fmt(baseCoverage) }}</div>
+          </FormField>
+          <FormField :label="t('endorsement.newCoverage2')" :required="!isMerged" errorKey="newCoverage" :errors="errors">
+            <input type="number" min="0" step="1" v-model.number="newCoverage" data-testid="endorsement-new-coverage"
+              class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+            <p v-if="isMerged" class="mt-1 text-[11px] text-slate-400">ไม่เปลี่ยน = คงความคุ้มครองเดิม (ปรับเฉพาะเบี้ย)</p>
+          </FormField>
+        </div>
+
+        <!-- B) ปรับเบี้ย — เพิ่ม/ลด toggle + amounts (own-sale pro-rata) -->
         <div v-if="isPremium" class="rounded-lg border border-slate-200 p-4 space-y-3">
           <div class="inline-flex rounded-lg border border-slate-200 overflow-hidden" data-testid="endorsement-direction">
             <button type="button" @click="direction='increase'" data-testid="endorsement-dir-increase"
@@ -235,17 +264,6 @@ function typeKey(full: string): string {
             <span>{{ direction==='increase' ? t('endorsement.addlTotalCollect') : t('endorsement.addlTotalRefund') }}</span>
             <span>{{ direction==='increase' ? '+' : '−' }}{{ fmt(additionalTotal) }}</span>
           </div>
-        </div>
-
-        <!-- B) เปลี่ยนความคุ้มครอง -->
-        <div v-else-if="isCoverage" class="rounded-lg border border-slate-200 p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-          <FormField :label="t('endorsement.currentCoverage')">
-            <div class="w-full border border-slate-100 bg-slate-50 rounded-lg px-3 py-1.5 text-sm text-slate-600">{{ fmt(baseCoverage) }}</div>
-          </FormField>
-          <FormField :label="t('endorsement.newCoverage2')" required errorKey="newCoverage" :errors="errors">
-            <input type="number" min="0" step="1" v-model.number="newCoverage" data-testid="endorsement-new-coverage"
-              class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
-          </FormField>
         </div>
 
         <!-- C) เปลี่ยนวันที่คุ้มครอง (expiry only) -->

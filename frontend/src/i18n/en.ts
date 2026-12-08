@@ -847,6 +847,7 @@ export default {
     typeLabel: 'Endorsement type',
     auditOnlyNote: 'This endorsement type records a note only — it does not change the policy (only "Premium change" adjusts real values).',
     types: {
+      premium_coverage_change: 'Premium / coverage',
       premium_change: 'Additional premium',
       coverage_change: 'Coverage change',
       date_change: 'Coverage date change',

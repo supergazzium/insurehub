@@ -51,6 +51,8 @@ import {
   updatePremiumEndorsement,
   createCoverageEndorsement,
   updateCoverageEndorsement,
+  createPremiumCoverageEndorsement,
+  updatePremiumCoverageEndorsement,
   createDateEndorsement,
   updateDateEndorsement,
   type Endorsement,
@@ -1360,7 +1362,18 @@ async function submitEndorsement(payload: EndorsementSubmit): Promise<void> {
   const eid = editingEndorsementId.value
   const common = { reason: payload.reason, effectiveDate: payload.effectiveDate }
   try {
-    if (payload.type === 'endorsement.premium_change') {
+    if (payload.type === 'endorsement.premium_coverage_change') {
+      const body = {
+        ...common,
+        direction: payload.direction ?? 'increase',
+        additionalPremium: payload.additionalPremium ?? 0,
+        additionalDutyStamp: payload.additionalDutyStamp,
+        additionalVat: payload.additionalVat,
+        newCoverage: payload.newCoverage ?? null,
+      }
+      if (eid) await updatePremiumCoverageEndorsement(id, eid, body)
+      else await createPremiumCoverageEndorsement(id, body)
+    } else if (payload.type === 'endorsement.premium_change') {
       const body = {
         ...common,
         direction: payload.direction ?? 'increase',
@@ -3422,7 +3435,21 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
               <!-- ปรับเบี้ย — signed collect(+, green)/refund(−, red) in the
                    additional column. Legacy folded rows that also changed the
                    annual premium still show the premium diff in the first cell. -->
-              <template v-if="ev.type === 'endorsement.premium_change'">
+              <!-- ปรับเบี้ย + ความคุ้มครอง (รวม) — coverage เดิม→ใหม่ + signed เบี้ยเพิ่ม/ลด -->
+              <template v-if="ev.type === 'endorsement.premium_coverage_change'">
+                <td class="py-2 pr-3 text-right text-slate-300">—</td>
+                <td :class="['py-2 pr-3 text-right whitespace-nowrap', ev.voidedAt ? 'line-through' : 'text-slate-600']">
+                  <template v-if="endoBeforeNum(ev,'coverage') !== endoAfterNum(ev,'coverage')">
+                    {{ fmtMoney(endoBeforeNum(ev,'coverage')) }} <span class="text-slate-400">→</span>
+                    <span :class="ev.voidedAt ? '' : 'text-slate-800 font-medium'">{{ fmtMoney(endoAfterNum(ev,'coverage')) }}</span>
+                  </template>
+                  <template v-else>—</template>
+                </td>
+                <td :class="['py-2 px-3 text-right whitespace-nowrap font-medium', ev.voidedAt ? 'line-through' : (endoTotal(ev) < 0 ? 'text-rose-600' : 'text-emerald-600')]">
+                  {{ endoTotal(ev) < 0 ? '−' : '+' }}{{ fmtMoney(endoAbs(endoTotal(ev))) }}
+                </td>
+              </template>
+              <template v-else-if="ev.type === 'endorsement.premium_change'">
                 <td :class="['py-2 pr-3 text-right whitespace-nowrap', ev.voidedAt ? 'line-through' : '']">
                   <template v-if="endoBeforeNum(ev,'annualPremium') !== endoAfterNum(ev,'annualPremium')">
                     <span class="text-slate-400">{{ fmtMoney(endoBeforeNum(ev,'annualPremium')) }}</span>
@@ -3695,7 +3722,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
         </div>
         <div class="p-5 space-y-3 text-sm">
           <p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
-            {{ t('endorsement.voidHint', { n: voidTarget.seq ?? '?' }) }}<template v-if="voidTarget.type === 'endorsement.premium_change'"> · {{ t('endorsement.voidPremiumHint') }}</template>
+            {{ t('endorsement.voidHint', { n: voidTarget.seq ?? '?' }) }}<template v-if="voidTarget.type === 'endorsement.premium_change' || voidTarget.type === 'endorsement.premium_coverage_change'"> · {{ t('endorsement.voidPremiumHint') }}</template>
           </p>
           <div>
             <label class="text-xs font-medium text-slate-600 mb-1 block">{{ t('endorsement.voidReason') }} <span class="text-rose-500">*</span></label>
