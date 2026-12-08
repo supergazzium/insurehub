@@ -37,6 +37,7 @@ import DurationChip from '../../components/DurationChip.vue'
 import RiskFieldRenderer from '../../components/RiskFieldRenderer.vue'
 import EntityPicker from '../../components/EntityPicker.vue'
 import ProductSearchSelect from '../../components/ProductSearchSelect.vue'
+import SearchSelect, { type SearchOption } from '../../components/SearchSelect.vue'
 import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
 import RenewalSourceSearchModal from '../../components/RenewalSourceSearchModal.vue'
 import CustomerCreateModal from '../customers/CustomerCreateModal.vue'
@@ -442,6 +443,10 @@ const carriers = ref<CarrierListRow[]>([])
 const products = ref<ProductListRow[]>([])
 const carriersLoading = ref(false)
 const productsLoading = ref(false)
+// บริษัทประกัน as a searchable dropdown — the list can be long, so type-to-filter.
+const carrierOptions = computed<SearchOption[]>(() =>
+  carriers.value.map((c) => ({ value: String(c.id), label: `${c.code} · ${c.name}`, sublabel: c.name })),
+)
 
 const customerPicked = ref<CustomerListRow | null>(null)
 const agentPicked = ref<AgentListRow | null>(null)
@@ -2799,17 +2804,13 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
           <!-- Tier-3 #12 — the carrier list only populates after an insurance type
                is chosen; disable + say so, instead of showing an empty required
                dropdown the operator can't use and isn't told why. -->
-          <select v-model="form.carrierId" :disabled="!form.insureType"
-            class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:border-brand-400 disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed">
-            <option value="">
-              {{ !form.insureType ? t('policyCreate.carrierNeedsType')
-                 : carriersLoading ? t('policyCreate.carrierLoading')
-                 : t('policyCreate.carrierPlaceholder') }}
-            </option>
-            <option v-for="c in carriers" :key="c.id" :value="c.id">
-              {{ c.code }} · {{ c.name }}
-            </option>
-          </select>
+          <SearchSelect
+            v-model="form.carrierId"
+            :options="carrierOptions"
+            :disabled="!form.insureType"
+            :disabled-hint="t('policyCreate.carrierNeedsType')"
+            :placeholder="carriersLoading ? t('policyCreate.carrierLoading') : t('policyCreate.carrierPlaceholder')"
+          />
         </FormField>
 
         <FormField :label="t('policyCreate.product')" required>
@@ -3125,10 +3126,14 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
           </p>
         </FormField>
         <FormField :label="t('policyCreate.whtAmt')">
-          <label class="flex items-center gap-1.5 text-xs text-slate-600 mb-1 cursor-pointer select-none">
-            <input type="checkbox" v-model="whtEnabled" class="rounded border-slate-300 text-brand-600 focus:ring-brand-400" />
-            หัก ณ ที่จ่าย (1%)
-          </label>
+          <!-- The เปิด/ปิด toggle rides the label row (label-extra slot) so the
+               WHT input aligns with ส่วนลด / รับสุทธิ on either side. -->
+          <template #label-extra>
+            <label class="ml-1 flex items-center gap-1 text-[11px] font-normal text-slate-600 cursor-pointer select-none">
+              <input type="checkbox" v-model="whtEnabled" class="rounded border-slate-300 text-brand-600 focus:ring-brand-400" />
+              หัก ณ ที่จ่าย (1%)
+            </label>
+          </template>
           <MoneyInput v-model="form.whtAmt" :disabled="!whtEnabled" @update:model-value="touched.whtAmt = true"
             :input-class="'w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400 disabled:bg-slate-100 disabled:text-slate-400'" />
           <p class="text-[10px] text-slate-500 mt-1">

@@ -92,8 +92,7 @@
           "key": "register_year",
           "label_th": "ปีจดทะเบียน",
           "label_en": "Registration year",
-          "type": "string",
-          "validation": { "pattern": "^\\d{4}$" },
+          "type": "year",
           "prior_autofill": true
         },
         {

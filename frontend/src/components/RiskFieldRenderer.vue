@@ -47,6 +47,13 @@ const emit = defineEmits<{
 
 const locale = computed(() => props.locale ?? 'th')
 
+// ปีจดทะเบียน (and any `type: "year"` field): ปีปัจจุบัน ย้อนหลัง 60 ปี (ค.ศ.),
+// newest first. A dropdown prevents typo'd registration years (human error).
+const CURRENT_YEAR = new Date().getFullYear()
+const yearOptions = computed<number[]>(() =>
+  Array.from({ length: 61 }, (_, i) => CURRENT_YEAR - i),
+)
+
 /** Sections to render in THIS instance. `only` (whitelist) and `exclude`
  *  (blacklist) let the wizard split one schema across two cards — e.g.
  *  render beneficiaries + riders in the Product section and everything else
@@ -401,6 +408,16 @@ onMounted(() => {
               <option v-for="opt in (field.options ?? [])" :key="opt.value" :value="opt.value">
                 {{ locale === 'en' ? opt.label_en : opt.label_th }}
               </option>
+            </select>
+
+            <!-- ปีจดทะเบียน — dropdown of year options (ปัจจุบัน + ย้อนหลัง 60 ปี). -->
+            <select v-else-if="field.type === 'year'"
+              :value="(modelValue[valueKey(section.key, field.key)] as string | undefined) ?? ''"
+              class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:border-brand-400"
+              @change="setValue(valueKey(section.key, field.key), ($event.target as HTMLSelectElement).value)"
+            >
+              <option value="">—</option>
+              <option v-for="y in yearOptions" :key="y" :value="String(y)">{{ y }}</option>
             </select>
 
             <!-- radio group — pill-style buttons matching the wizard's
