@@ -200,6 +200,8 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     // Per-item exclude / re-include before pay.
     Route::post('commission-payout-batches/{batch}/items/{item}/exclude', fn (\Illuminate\Http\Request $r, \App\Models\CommissionPayoutBatch $batch, int $item) => app(CommissionPayoutController::class)->setItemExcluded($r, $batch, $item, true));
     Route::post('commission-payout-batches/{batch}/items/{item}/include', fn (\Illuminate\Http\Request $r, \App\Models\CommissionPayoutBatch $batch, int $item) => app(CommissionPayoutController::class)->setItemExcluded($r, $batch, $item, false));
+    Route::post('commission-payout-batches/{batch}/agents/{agentId}/exclude', fn (\Illuminate\Http\Request $r, \App\Models\CommissionPayoutBatch $batch, int $agentId) => app(CommissionPayoutController::class)->setAgentExcluded($r, $batch, $agentId, true));
+    Route::post('commission-payout-batches/{batch}/agents/{agentId}/include', fn (\Illuminate\Http\Request $r, \App\Models\CommissionPayoutBatch $batch, int $agentId) => app(CommissionPayoutController::class)->setAgentExcluded($r, $batch, $agentId, false));
 
     // บัญชี — Withholding-tax (ภาษีหัก ณ ที่จ่าย) report for tax filing.
     Route::get('wht-report', [\App\Http\Controllers\Api\WhtReportController::class, 'index']);

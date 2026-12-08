@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   fetchPayoutBatch, addPayoutAdjustment, markPayoutBatchPaid, cancelPayoutBatch,
   approvePayoutBatch, unapprovePayoutBatch, markAgentPaid,
-  reversePayoutBatch, reversePayoutAgent, reissuePayoutBatch, setItemExcluded,
+  reversePayoutBatch, reversePayoutAgent, reissuePayoutBatch, setItemExcluded, setAgentExcluded,
   downloadAgentPdf, generatePayoutPdfs, exportCsvUrl,
   type BatchDetail, type BatchStatus, type BatchAgentRow, type AdjustmentType, type BatchItemRow,
 } from '../../api/commissionPayouts'
@@ -139,6 +139,29 @@ async function toggleItem(it: BatchItemRow): Promise<void> {
     error.value = e instanceof ApiError ? e.message : 'แก้ไขรายการไม่สำเร็จ'
   } finally {
     itemBusy.value = null
+  }
+}
+
+// ── Whole-agent exclude / include (drop an agent from the batch in one click;
+//    the records return to the payable list). ───────────────────────────────
+const agentBusy = ref<string | null>(null)
+/** All of this agent's non-paid items are currently excluded? */
+function agentExcluded(a: BatchAgentRow): boolean {
+  const live = (a.items ?? []).filter((it) => it.status !== 'paid')
+  return live.length > 0 && live.every((it) => it.status === 'excluded')
+}
+async function toggleAgent(a: BatchAgentRow): Promise<void> {
+  const aid = a.agentId
+  if (!aid) return
+  agentBusy.value = aid
+  error.value = null
+  try {
+    await setAgentExcluded(id, aid, !agentExcluded(a))
+    await load()
+  } catch (e: unknown) {
+    error.value = e instanceof ApiError ? e.message : 'ปรับรายการตัวแทนไม่สำเร็จ'
+  } finally {
+    agentBusy.value = null
   }
 }
 
@@ -425,6 +448,12 @@ onMounted(load)
                   <button type="button" class="mr-2 text-xs text-slate-500 hover:text-brand-700" @click.stop="openAgentPdf(a.agentCode, 'direct')"><i class="pi pi-file-pdf" /> PDF ขายเอง</button>
                   <button type="button" class="mr-2 text-xs text-slate-500 hover:text-brand-700" @click.stop="openAgentPdf(a.agentCode, 'referral')"><i class="pi pi-file-pdf" /> PDF แนะนำ</button>
                   <button v-if="isEditable && !a.paid" type="button" class="mr-2 text-xs text-brand-600 hover:text-brand-700" @click="openAdj(a)">ปรับปรุง</button>
+                  <button v-if="isEditable && !a.paid" type="button"
+                    :disabled="agentBusy === a.agentId"
+                    :class="['mr-2 text-xs', agentExcluded(a) ? 'text-brand-600 hover:text-brand-700' : 'text-rose-500 hover:text-rose-700']"
+                    @click="toggleAgent(a)">
+                    <i :class="agentExcluded(a) ? 'pi pi-undo' : 'pi pi-times-circle'" /> {{ agentExcluded(a) ? 'นำกลับทั้งราย' : 'ตัดออกทั้งราย' }}
+                  </button>
                   <button v-if="isApproved && !a.paid" type="button" class="text-xs font-medium text-emerald-700 hover:text-emerald-800" @click="openPayAgent(a)"><i class="pi pi-check" /> จ่าย</button>
                   <button v-if="a.paid && !a.reversed" type="button" class="text-xs text-amber-700 hover:text-amber-800" @click="openReverseAgent(a)"><i class="pi pi-undo" /> ย้อนกลับ</button>
                   <span v-if="a.paid && a.paymentReference" class="ml-2 text-xs text-slate-400">({{ a.paymentReference }})</span>

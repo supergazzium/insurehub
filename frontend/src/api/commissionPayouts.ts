@@ -264,6 +264,12 @@ export function setItemExcluded(id: string, itemId: string, excluded: boolean) {
     `commission-payout-batches/${id}/items/${itemId}/${excluded ? 'exclude' : 'include'}`, {},
   )
 }
+/** Exclude / re-include a whole agent's items in the batch in one action. */
+export function setAgentExcluded(id: string, agentId: string, excluded: boolean) {
+  return api.post<{ data: BatchRow }>(
+    `commission-payout-batches/${id}/agents/${agentId}/${excluded ? 'exclude' : 'include'}`, {},
+  )
+}
 export function approvePayoutBatch(id: string) {
   return api.post<{ data: BatchRow }>(`commission-payout-batches/${id}/approve`, {})
 }
