@@ -13,6 +13,7 @@ use App\Rbac\Rbac;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\Rule;
 
 /**
  * Admin CRUD for user role assignment + per-user permission overrides.
@@ -67,6 +68,47 @@ class AdminUserController extends ApiController
                 ])->all(),
             ]),
         ]);
+    }
+
+    /**
+     * POST /admin/users — create a new login user and assign its role in one
+     * step. Email is unique per tenant. Password is hashed by the model cast.
+     */
+    public function store(Request $request): JsonResponse
+    {
+        Gate::authorize('admin.users');
+        $tenantId = $this->tenantId($request);
+
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:120'],
+            'email' => [
+                'required', 'email', 'max:190',
+                // Unique within this tenant (two tenants may reuse an email).
+                Rule::unique('users', 'email')->where(fn ($q) => $q->where('tenant_id', $tenantId)),
+            ],
+            'password' => ['required', 'string', 'min:8', 'max:72'],
+            'roleId' => ['required', 'integer', 'exists:roles,id'],
+            'active' => ['sometimes', 'boolean'],
+        ]);
+
+        $role = Role::query()->findOrFail($data['roleId']);
+
+        $user = User::create([
+            'tenant_id' => $tenantId,
+            'name' => $data['name'],
+            'email' => $data['email'],
+            'password' => $data['password'], // hashed by the 'hashed' cast
+            'role_id' => $role->id,
+            'role' => $role->key,            // keep the legacy string column in sync
+            'active' => $data['active'] ?? true,
+        ]);
+
+        $this->audit($request, 'user.created', 'user:'.$user->id, [
+            'email' => $user->email,
+            'role' => $role->key,
+        ]);
+
+        return response()->json(['data' => $this->shape($user->fresh(['roleRel']))], 201);
     }
 
     /** PATCH /admin/users/{user}/role */
