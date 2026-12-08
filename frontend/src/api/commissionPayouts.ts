@@ -126,22 +126,25 @@ export interface AgentDetailResult {
   totals: { itemCount: number; totalAmount: number; whtAmount?: number; netAmount?: number }
 }
 
-/** Agent-first outstanding list — every agent with unpaid commission. */
-export function fetchOutstandingByAgent(fromDate?: string, toDate?: string) {
+/** Commission kind the payout page pays separately. */
+export type PayoutKind = 'direct' | 'referral'
+
+/** Agent-first outstanding list — every agent with unpaid commission of this kind. */
+export function fetchOutstandingByAgent(fromDate?: string, toDate?: string, kind: PayoutKind = 'direct') {
   return api.get<AgentOutstandingResult>(
-    `commission-payout-batches/by-agent${buildQuery({ fromDate, toDate })}`,
+    `commission-payout-batches/by-agent${buildQuery({ fromDate, toDate, kind })}`,
   )
 }
-/** One agent's outstanding line items. */
-export function fetchAgentOutstandingDetail(agentId: string, fromDate?: string, toDate?: string) {
+/** One agent's outstanding line items (of this kind). */
+export function fetchAgentOutstandingDetail(agentId: string, fromDate?: string, toDate?: string, kind: PayoutKind = 'direct') {
   return api.get<AgentDetailResult>(
-    `commission-payout-batches/by-agent/${agentId}${buildQuery({ fromDate, toDate })}`,
+    `commission-payout-batches/by-agent/${agentId}${buildQuery({ fromDate, toDate, kind })}`,
   )
 }
 /** Pay one agent — creates a single-agent batch, approves, marks paid. */
 export function payAgent(
   agentId: string,
-  payload: { paymentDate: string; reference?: string; fromDate?: string; toDate?: string; note?: string },
+  payload: { paymentDate: string; reference?: string; fromDate?: string; toDate?: string; note?: string; kind?: PayoutKind },
 ) {
   return api.post<{ data: BatchRow }>(`commission-payout-batches/by-agent/${agentId}/pay`, payload)
 }
@@ -222,6 +225,7 @@ export function createPayoutBatch(payload: {
   agentIds?: number[]
   periodLabel?: string
   note?: string
+  kind?: PayoutKind
 }) {
   return api.post<{ data: BatchRow }>('commission-payout-batches', payload)
 }

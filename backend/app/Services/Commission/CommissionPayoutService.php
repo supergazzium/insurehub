@@ -430,6 +430,41 @@ class CommissionPayoutService
         return ['ready' => $ready, 'waiting' => $waiting];
     }
 
+    /** Line kinds the payout page can pay separately. */
+    public const KIND_DIRECT = 'direct';
+    public const KIND_REFERRAL = 'referral';
+    /** referral = upline override + referral fee; direct = own-sale base. */
+    private const KIND_LINE_TYPES = [
+        self::KIND_REFERRAL => ['override', 'referral'],
+    ];
+
+    /**
+     * Dispatch to the right line producer for a payout kind, so byAgent /
+     * agentDetail / createBatch share one switch:
+     *   - 'direct'   → collectPolicyLines() (policy-sourced own-sale base commission)
+     *   - 'referral' → collectLines() (ledger-sourced upline override + referral),
+     *                  filtered to the referral/override line types.
+     * Both producers return the SAME {ready, waiting} line contract.
+     *
+     * @return array{ready: list<array<string,mixed>>, waiting: list<array<string,mixed>>}
+     */
+    private function collectForKind(int $tenantId, ?string $from, ?string $to, string $kind, ?int $agentId = null): array
+    {
+        if ($kind === self::KIND_REFERRAL) {
+            $lines = $this->collectLines($tenantId, $from, $to, $agentId);
+            $wanted = self::KIND_LINE_TYPES[self::KIND_REFERRAL];
+            $keep = fn (array $l) => in_array($l['lineType'] ?? 'base', $wanted, true);
+
+            return [
+                'ready' => array_values(array_filter($lines['ready'], $keep)),
+                'waiting' => array_values(array_filter($lines['waiting'], $keep)),
+            ];
+        }
+
+        // Default/direct: own-sale base commission from the policy source.
+        return $this->collectPolicyLines($tenantId, $from, $to, $agentId);
+    }
+
     /**
      * Resolve one policy's frozen agent-commission amount + its source.
      * Precedence: actual rebate → calculated rebate → policy comm column.
@@ -675,12 +710,11 @@ class CommissionPayoutService
      *
      * @return array{agents: array<int, array<string, mixed>>, totals: array<string, mixed>}
      */
-    public function byAgent(int $tenantId, ?string $from = null, ?string $to = null): array
+    public function byAgent(int $tenantId, ?string $from = null, ?string $to = null, string $kind = self::KIND_DIRECT): array
     {
-        // Policy-sourced (Option B): the outstanding list reads the policy /
-        // receivables commission (the figures preview() uses), not the empty
-        // commission_ledgers table. See collectPolicyLines().
-        $lines = $this->collectPolicyLines($tenantId, $from, $to);
+        // 'direct' (default) → policy-sourced own-sale commission; 'referral' →
+        // ledger-sourced upline override + referral. Same {ready,waiting} shape.
+        $lines = $this->collectForKind($tenantId, $from, $to, $kind);
         $ready = $lines['ready'];
         $byAgent = [];
         foreach ($ready as $line) {
@@ -731,8 +765,9 @@ class CommissionPayoutService
 
         // BUG-3/4: policies held by a live DRAFT/APPROVED batch are excluded from
         // eligibleQuery (no double-pay) — surface them as a waiting reason instead
-        // of letting them vanish with no explanation.
-        $held = $this->heldInBatch($tenantId);
+        // of letting them vanish with no explanation. Policy-held is a direct
+        // (policy-sourced) concept; referral lines come from ledgers, so skip it there.
+        $held = $kind === self::KIND_DIRECT ? $this->heldInBatch($tenantId) : collect();
         if ($held->isNotEmpty()) {
             $reasonCounts['held_in_batch'] = [
                 'code' => 'held_in_batch',
@@ -764,12 +799,13 @@ class CommissionPayoutService
      *
      * @return array{agent: array<string,mixed>|null, items: array<int,array<string,mixed>>, totals: array<string,mixed>}
      */
-    public function agentDetail(int $tenantId, int $agentId, ?string $from = null, ?string $to = null): array
+    public function agentDetail(int $tenantId, int $agentId, ?string $from = null, ?string $to = null, string $kind = self::KIND_DIRECT): array
     {
-        // Policy-sourced (Option B): ready lines are payable commission (full
-        // per-policy amount — paid once); waiting lines are gated (freelook /
-        // insurer / customer-not-paid-enough) or a ฿0-rate data error.
-        $lines = $this->collectPolicyLines($tenantId, $from, $to, $agentId);
+        // 'direct' (default): policy-sourced own-sale commission (full per-policy
+        // amount — paid once); 'referral': ledger-sourced upline override +
+        // referral. waiting lines are gated (freelook / insurer /
+        // customer-not-paid-enough) or a ฿0-rate data error.
+        $lines = $this->collectForKind($tenantId, $from, $to, $kind, $agentId);
         $agent = null;
         $items = [];
         $total = 0.0;
@@ -826,7 +862,9 @@ class CommissionPayoutService
 
         // BUG-3/4: show policies held by a live (unpaid) batch for this agent as
         // waiting rows with a reason, instead of them vanishing from the list.
-        foreach ($this->heldInBatch($tenantId, $agentId) as $h) {
+        // Policy-held is a direct concept only — referral comes from ledgers.
+        $heldRows = $kind === self::KIND_DIRECT ? $this->heldInBatch($tenantId, $agentId) : collect();
+        foreach ($heldRows as $h) {
             $setAgent([
                 'beneficiaryAgentId' => (int) $h->agent_id,
                 'agentCode' => $h->agent_code,
@@ -904,6 +942,7 @@ class CommissionPayoutService
         ?string $to = null,
         ?string $note = null,
         bool $allowSelfApprove = false,
+        string $kind = self::KIND_DIRECT,
     ): CommissionPayoutBatch {
         // One user does create→approve→pay in one shot, so this path INHERENTLY
         // self-approves — it requires the payouts.self_approve capability.
@@ -911,8 +950,8 @@ class CommissionPayoutService
             throw new RuntimeException('จ่ายทันที (สร้าง+อนุมัติ+จ่ายในคนเดียว) ต้องมีสิทธิ์ "อนุมัติรอบที่ตัวเองสร้าง" — ไม่งั้นให้สร้างรอบแล้วให้คนอื่นอนุมัติ');
         }
 
-        return DB::transaction(function () use ($tenantId, $agentId, $paymentDate, $reference, $userId, $from, $to, $note): CommissionPayoutBatch {
-            $batch = $this->createBatch($tenantId, $from, $to, $userId, $note, $agentId);
+        return DB::transaction(function () use ($tenantId, $agentId, $paymentDate, $reference, $userId, $from, $to, $note, $kind): CommissionPayoutBatch {
+            $batch = $this->createBatch($tenantId, $from, $to, $userId, $note, $agentId, null, null, $kind);
             $batch = $this->approveBatch($batch, $userId, allowSelfApprove: true);
 
             return $this->markPaid($batch, $paymentDate, $reference, $userId);
@@ -941,13 +980,13 @@ class CommissionPayoutService
         ?int $agentId = null,
         ?array $agentIds = null,
         ?string $periodLabel = null,
+        string $kind = self::KIND_DIRECT,
     ): CommissionPayoutBatch {
-        // Policy-sourced (Option B): snapshot the READY payable policy lines
-        // (one batch item per policy, grouped by beneficiary). Items carry
-        // policy_id with ledger_id = null; no ledger is consumed (there are none
-        // on this path — the paid-state source of truth is policy_rebates, set
-        // by markPaid, excluded by eligibleQuery). See collectPolicyLines().
-        $ready = $this->collectPolicyLines($tenantId, $from, $to, $agentId);
+        // Snapshot the READY payable lines for this kind (one batch item per
+        // policy/ledger, grouped by beneficiary). 'direct' = policy-sourced
+        // own-sale base (ledger_id null, paid-state in policy_rebates); 'referral'
+        // = ledger-sourced upline override + referral (ledger_id set + consumed).
+        $ready = $this->collectForKind($tenantId, $from, $to, $kind, $agentId);
         $lines = collect($ready['ready']);
         if ($agentIds !== null && $agentIds !== []) {
             $lines = $lines->filter(fn ($l) => in_array($l['beneficiaryAgentId'], $agentIds, true))->values();
