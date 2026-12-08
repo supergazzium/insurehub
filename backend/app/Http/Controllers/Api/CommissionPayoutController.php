@@ -498,6 +498,20 @@ class CommissionPayoutController extends Controller
         return response()->json(['data' => $this->batchRow($batch)]);
     }
 
+    /** POST /commission-payout-batches/{batch}/agents/{agentId}/exclude|include —
+     *  drop (or restore) a whole agent's items from the batch in one action. */
+    public function setAgentExcluded(Request $request, CommissionPayoutBatch $batch, int $agentId, bool $excluded): JsonResponse
+    {
+        $this->authorizeTenant($request, $batch);
+        try {
+            $batch = $this->service->setAgentExcluded($batch, $agentId, $excluded, $request->user()?->id);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json(['data' => $this->batchRow($batch)]);
+    }
+
     /** GET /commission-payout-batches/{batch}/agents/{code}/pdf — one agent. */
     public function agentPdf(Request $request, CommissionPayoutBatch $batch, string $code, ?string $doc = null): Response
     {

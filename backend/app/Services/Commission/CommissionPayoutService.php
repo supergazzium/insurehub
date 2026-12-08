@@ -137,6 +137,9 @@ class CommissionPayoutService
                     ->join('commission_payout_batches as b', 'b.id', '=', 'bi.batch_id')
                     ->whereColumn('bi.policy_id', 'p.id')
                     ->where('bi.tenant_id', $tenantId)
+                    // An EXCLUDED item no longer holds the policy — excluding it
+                    // (per-item or whole-agent) returns the record to payable.
+                    ->where('bi.item_status', '!=', CommissionPayoutBatchItem::ITEM_EXCLUDED)
                     ->whereNotIn('b.status', [
                         CommissionPayoutBatch::STATUS_CANCELLED,
                         CommissionPayoutBatch::STATUS_REVERSED,
@@ -1905,15 +1908,55 @@ class CommissionPayoutService
         });
     }
 
+    /**
+     * Exclude (or re-include) EVERY not-yet-paid item of one agent in the batch
+     * in a single action — so an operator can drop a whole agent from a draft
+     * without clicking ตัดออก on each line. Excluded items leave the batch
+     * roll-up and return to the payable list (eligibleQuery / heldInBatch treat
+     * ITEM_EXCLUDED as not held). PAID items are never touched.
+     */
+    public function setAgentExcluded(CommissionPayoutBatch $batch, int $agentId, bool $excluded, ?int $userId): CommissionPayoutBatch
+    {
+        if (! $batch->isEditable()) {
+            throw new RuntimeException('แก้ไขรายการได้เฉพาะ batch ที่ยังไม่จ่าย');
+        }
+
+        return DB::transaction(function () use ($batch, $agentId, $excluded, $userId): CommissionPayoutBatch {
+            $target = $excluded
+                ? CommissionPayoutBatchItem::ITEM_EXCLUDED
+                : CommissionPayoutBatchItem::ITEM_PENDING;
+            $from = $excluded
+                ? CommissionPayoutBatchItem::ITEM_PENDING
+                : CommissionPayoutBatchItem::ITEM_EXCLUDED;
+
+            $affected = $batch->items()
+                ->where('agent_id', $agentId)
+                ->where('item_status', $from)   // never touch PAID; only flip the opposite state
+                ->update(['item_status' => $target]);
+
+            if ($affected === 0) {
+                throw new RuntimeException('ไม่พบรายการที่ปรับได้ของตัวแทนรายนี้ใน batch');
+            }
+
+            $this->recomputeAgentRollup($batch, $agentId);
+            $this->recomputeBatchTotals($batch);
+            $this->audit($batch->tenant_id, $userId, 'commission_payout.agent_' . ($excluded ? 'exclude' : 'include'), "batch:{$batch->id}", [
+                'agent' => $agentId, 'items' => $affected,
+            ]);
+
+            return $batch->fresh();
+        });
+    }
+
     /** Recompute one agent's roll-up row from its non-excluded items + adjustments. */
     private function recomputeAgentRollup(CommissionPayoutBatch $batch, int $agentId): void
     {
-        $agentRow = $batch->agentRows()->where('agent_id', $agentId ?: null)->first();
+        $agentRow = $batch->agentRows()->where('agent_id', $agentId)->first();
         if ($agentRow === null) {
             return;
         }
         $items = $batch->items()
-            ->where('agent_id', $agentId ?: null)
+            ->where('agent_id', $agentId)
             ->where('item_status', '!=', CommissionPayoutBatchItem::ITEM_EXCLUDED)
             ->get();
 
@@ -1929,10 +1972,10 @@ class CommissionPayoutService
         }
         // Bonuses add to the payout; special_deduct / correction subtract.
         $bonus = (float) $batch->adjustments()
-            ->where('agent_id', $agentId ?: null)
+            ->where('agent_id', $agentId)
             ->where('type', CommissionPayoutAdjustment::TYPE_BONUS)->sum('amount');
         $subtractAdj = (float) $batch->adjustments()
-            ->where('agent_id', $agentId ?: null)
+            ->where('agent_id', $agentId)
             ->whereIn('type', [CommissionPayoutAdjustment::TYPE_SPECIAL_DEDUCT, CommissionPayoutAdjustment::TYPE_CORRECTION])
             ->sum('amount');
         $deduct = round($payoffCard + $subtractAdj, 2);
