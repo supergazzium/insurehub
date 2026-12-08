@@ -291,8 +291,13 @@ export interface DashboardKpi {
   agentMgmPaid: number
   expectedMargin: number
   realizedMargin: number
+  // OV = ค่าคอม override = รายได้ล้วนของอินชัวร์ฮับ (ไม่จ่ายตัวแทน)
+  ovExpected: number
+  ovReceived: number
+  ovOutstanding: number
+  ovOpenCount: number
 }
-export interface MonthlyPoint { month: string; expected: number; received: number }
+export interface MonthlyPoint { month: string; expected: number; received: number; ovExpected: number; ovReceived: number }
 export interface InsurerOutstanding { insurer: string; amount: number }
 export interface ReasonSummary { reason: DiffReason; label: string; count: number; difference: number }
 export interface PolicyReconRow {

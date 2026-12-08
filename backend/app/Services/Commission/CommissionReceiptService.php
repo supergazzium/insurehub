@@ -898,7 +898,13 @@ class CommissionReceiptService
             SUM(CASE WHEN cr.status = 'No Commission' THEN 1 ELSE 0 END) as no_commission_count,
             SUM(CASE WHEN cr.commission_type = 'ADJ' AND cr.status = 'Received' THEN cr.received_amount ELSE 0 END) as adjustment_received,
             SUM(CASE WHEN cr.commission_type = 'ADJ' AND cr.status IN ('Pending','Matched','Mismatch') THEN COALESCE(cr.statement_amount, cr.expected_amount) ELSE 0 END) as adjustment_open,
-            SUM(CASE WHEN cr.status = 'Received' AND cr.diff_reason IS NOT NULL THEN 1 ELSE 0 END) as received_with_diff
+            SUM(CASE WHEN cr.status = 'Received' AND cr.diff_reason IS NOT NULL THEN 1 ELSE 0 END) as received_with_diff,
+            -- OV = ค่าคอม override = รายได้ของอินชัวร์ฮับ (ไม่จ่ายตัวแทน). Break it out
+            -- so revenue can be read apart from MAIN, which is folded into the totals above.
+            SUM(CASE WHEN cr.commission_type = 'OV' AND cr.status <> 'No Commission' THEN cr.expected_amount ELSE 0 END) as ov_expected,
+            SUM(CASE WHEN cr.commission_type = 'OV' AND cr.status = 'Received' THEN cr.received_amount ELSE 0 END) as ov_received,
+            SUM(CASE WHEN cr.commission_type = 'OV' AND cr.status IN ('Pending','Matched','Mismatch') THEN COALESCE(cr.statement_amount, cr.expected_amount) ELSE 0 END) as ov_outstanding,
+            SUM(CASE WHEN cr.commission_type = 'OV' AND cr.status NOT IN ('Received','No Commission') THEN 1 ELSE 0 END) as ov_open_count
         ")->first();
 
         return [
@@ -911,6 +917,10 @@ class CommissionReceiptService
             'adjustmentReceived' => round((float) ($row->adjustment_received ?? 0), 2),
             'adjustmentOpen' => round((float) ($row->adjustment_open ?? 0), 2),
             'receivedWithDiff' => (int) ($row->received_with_diff ?? 0),
+            'ovExpected' => round((float) ($row->ov_expected ?? 0), 2),
+            'ovReceived' => round((float) ($row->ov_received ?? 0), 2),
+            'ovOutstanding' => round((float) ($row->ov_outstanding ?? 0), 2),
+            'ovOpenCount' => (int) ($row->ov_open_count ?? 0),
         ];
     }
 
@@ -954,9 +964,17 @@ class CommissionReceiptService
             ->selectRaw("DATE_FORMAT(p.effective_date, '%Y-%m') as ym")
             ->selectRaw("SUM(CASE WHEN cr.commission_type <> 'ADJ' THEN cr.expected_amount ELSE 0 END) as expected")
             ->selectRaw("SUM(CASE WHEN cr.status = 'Received' THEN cr.received_amount ELSE 0 END) as received")
+            ->selectRaw("SUM(CASE WHEN cr.commission_type = 'OV' THEN cr.expected_amount ELSE 0 END) as ov_expected")
+            ->selectRaw("SUM(CASE WHEN cr.commission_type = 'OV' AND cr.status = 'Received' THEN cr.received_amount ELSE 0 END) as ov_received")
             ->groupBy('ym')->orderBy('ym')
             ->get()
-            ->map(fn ($r): array => ['month' => $r->ym, 'expected' => round((float) $r->expected, 2), 'received' => round((float) $r->received, 2)]);
+            ->map(fn ($r): array => [
+                'month' => $r->ym,
+                'expected' => round((float) $r->expected, 2),
+                'received' => round((float) $r->received, 2),
+                'ovExpected' => round((float) $r->ov_expected, 2),
+                'ovReceived' => round((float) $r->ov_received, 2),
+            ]);
 
         $outstandingByInsurer = $recBase()
             ->leftJoin('carriers as ca', 'ca.id', '=', 'cr.insurer_id')
@@ -999,6 +1017,11 @@ class CommissionReceiptService
                 'agentMgmPaid' => round($agentMgmPaid, 2),
                 'expectedMargin' => round($ins['expected'] - $agentPayable, 2),
                 'realizedMargin' => round($ins['received'] + $ins['adjustmentReceived'] - $agentPaid - $agentMgmPaid, 2),
+                // OV = รายได้ override ของอินชัวร์ฮับ (ไม่จ่ายตัวแทน) — รายได้ล้วน.
+                'ovExpected' => $ins['ovExpected'],
+                'ovReceived' => $ins['ovReceived'],
+                'ovOutstanding' => $ins['ovOutstanding'],
+                'ovOpenCount' => $ins['ovOpenCount'],
             ],
             'monthly' => $monthly,
             'outstandingByInsurer' => $outstandingByInsurer,

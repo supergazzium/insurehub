@@ -78,6 +78,29 @@ onMounted(load)
         </div>
       </div>
 
+      <!-- รายได้ OV (override) — รายได้ล้วนของอินชัวร์ฮับ ไม่ได้จ่ายตัวแทน -->
+      <div class="mb-5 rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
+        <div class="mb-3 flex items-center gap-2">
+          <h3 class="text-sm font-semibold text-indigo-800">รายได้ค่าคอม OV (override)</h3>
+          <span class="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] text-indigo-700">รายได้ของอินชัวร์ฮับ · ไม่จ่ายตัวแทน</span>
+        </div>
+        <div class="grid grid-cols-2 gap-3 lg:grid-cols-3">
+          <div class="rounded-lg border border-indigo-200 bg-white p-3">
+            <div class="text-xs text-slate-500">OV ควรได้รับ</div>
+            <div class="mt-1 text-xl font-semibold text-indigo-700">{{ money(data.kpi.ovExpected) }}</div>
+          </div>
+          <div class="rounded-lg border border-indigo-200 bg-white p-3">
+            <div class="text-xs text-slate-500">OV รับแล้ว</div>
+            <div class="mt-1 text-xl font-semibold text-emerald-700">{{ money(data.kpi.ovReceived) }}</div>
+          </div>
+          <div class="rounded-lg border border-indigo-200 bg-white p-3">
+            <div class="text-xs text-slate-500">OV ค้างรับ</div>
+            <div class="mt-1 text-xl font-semibold text-amber-700">{{ money(data.kpi.ovOutstanding) }}</div>
+            <div class="text-[11px] text-slate-400">{{ data.kpi.ovOpenCount }} รายการ</div>
+          </div>
+        </div>
+      </div>
+
       <div class="mb-4 rounded-xl border border-slate-200 bg-white p-4">
         <h3 class="mb-3 text-sm font-semibold text-slate-700">สรุปเคสยอดไม่ตรงตามสาเหตุ</h3>
         <div v-if="reasonTotal === 0 && data.unresolvedMismatch.count === 0" class="py-3 text-center text-xs text-slate-400">ยังไม่มีเคสยอดไม่ตรง</div>
