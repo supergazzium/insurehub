@@ -779,9 +779,17 @@ function vectorAmount(direction: 'carrierToHub' | 'hubToAgent', year: string): n
  *  (0..100) back to the stored 0..1 fraction and marks the rate touched. */
 function onCommRatePct(key: 'commCarrierToHubRate' | 'commHubToAgentRate', raw: string): void {
   const pct = raw === '' ? null : Number(raw)
-  form[key] = pct == null || Number.isNaN(pct) ? null : Math.round((pct / 100) * 100000) / 100000
-  const touchedKey = key === 'commCarrierToHubRate' ? 'commCarrierToHubRate' : 'commHubToAgentRate'
-  touched[touchedKey] = true
+  const rate = pct == null || Number.isNaN(pct) ? null : Math.round((pct / 100) * 100000) / 100000
+  form[key] = rate
+  touched[key] = true
+  // Editing the % is an explicit intent to change the amount — recompute it
+  // from the new rate × netPremium, overriding any hydration/previous value.
+  // (The rate watcher alone skips this once the amount is flagged touched,
+  // which it always is in edit mode — so recompute directly here and clear
+  // the amount's touched flag so it keeps tracking further rate edits.)
+  const amtKey = key === 'commCarrierToHubRate' ? 'commCarrierToHubAmount' : 'commHubToAgentAmount'
+  form[amtKey] = rate != null ? Math.round(rate * (Number(form.netPremium) || 0) * 100) / 100 : null
+  touched[amtKey] = false
 }
 
 /** Map a carrier insure_type of any casing ("non-life", "Non-Life", "NON-LIFE")
