@@ -195,11 +195,39 @@ export function fetchAgentPayoutBatches(agentCode: string) {
   return api.get<{ data: AgentPayoutBatchRow[]; agentCode: string }>(`agents/${encodeURIComponent(agentCode)}/payout-batches`)
 }
 
+/** One pending commission line (รอจ่าย / รอเงื่อนไข) from the policy-sourced engine. */
+export interface AgentCommissionPendingLine {
+  policyId: number
+  policyNo: string | null
+  applicationNo: string | null
+  customerName?: string | null
+  lineType: string
+  lineLabel?: string
+  amount: number
+  ratioLabel?: string | null
+  reasons?: { code: string; label: string }[]
+  policyDate: string | null
+}
+export interface AgentCommissionPending {
+  ready: AgentCommissionPendingLine[]
+  waiting: AgentCommissionPendingLine[]
+  totals: {
+    readyAmount: number
+    readyNet: number
+    readyCount: number
+    waitingAmount: number
+    waitingCount: number
+    whtAmount: number
+  }
+}
+
 export interface AgentCommissionResponse {
   agent: AgentCommissionAgent
   uplineChain: AgentCommissionUplineLink[]
   downlineTree: AgentDownlineNode[]
   ledger: AgentCommissionLedgerRow[]
+  /** รอจ่าย/รอเงื่อนไข — from the policy payout engine (same source as /portal/earnings). */
+  pending?: AgentCommissionPending
   totals: {
     directCommission: number
     referralFee: number

@@ -114,7 +114,12 @@ const fullAddress = computed(() => [str('address'), str('subDistrict'), str('dis
 // Header summary stats — "คนนี้เป็นยังไง" at a glance.
 const teamSize = computed(() => relations.value?.downline.length ?? 0)
 const threeMonthVolume = computed(() => progress.value?.currentVolume ?? 0)
-const commissionTotal = computed(() => commission.value?.totals.grandTotal ?? 0)
+// Pending (รอจ่าย/รอเงื่อนไข) + ได้รับแล้ว — policy-sourced, matches /portal/earnings.
+const pending = computed(() => commission.value?.pending ?? null)
+const paidTotal = computed(() => payoutBatches.value.reduce((s, b) => s + (b.net ?? 0), 0))
+const headlineTotal = computed(
+  () => (pending.value?.totals.readyAmount ?? 0) + (pending.value?.totals.waitingAmount ?? 0) + paidTotal.value,
+)
 
 // Select options for the inline-edit cards.
 const AGENT_TYPE_OPTS = [{ value: 'AG', label: 'AG — ตัวแทน' }, { value: 'IN', label: 'IN — นายหน้า' }]
@@ -391,7 +396,7 @@ watch(() => route.params.id, () => { if (route.name === 'agent-detail') { editCa
         <div class="mt-3 grid grid-cols-3 gap-2 text-center">
           <div class="rounded-lg bg-slate-50 py-2"><div class="text-[10px] text-slate-500">ยอดทีม 3 เดือน</div><div class="text-sm font-semibold text-slate-800">฿{{ money(threeMonthVolume) }}</div></div>
           <div class="rounded-lg bg-slate-50 py-2"><div class="text-[10px] text-slate-500">ลูกทีม</div><div class="text-sm font-semibold text-slate-800">{{ teamSize }}</div></div>
-          <div class="rounded-lg bg-slate-50 py-2"><div class="text-[10px] text-slate-500">ค่าคอมทั้งหมด</div><div class="text-sm font-semibold text-slate-800">฿{{ money2(commissionTotal) }}</div></div>
+          <div class="rounded-lg bg-slate-50 py-2"><div class="text-[10px] text-slate-500">ค่าคอมทั้งหมด</div><div class="text-sm font-semibold text-slate-800">฿{{ money2(headlineTotal) }}</div></div>
         </div>
       </div>
 
@@ -645,8 +650,54 @@ watch(() => route.params.id, () => { if (route.name === 'agent-detail') { editCa
       </div>
 
       <!-- ── ค่าคอม ── -->
-      <div v-else-if="tab === 'commission'">
-        <section v-if="commission" class="rounded-lg border border-slate-200 bg-white p-4">
+      <div v-else-if="tab === 'commission'" class="space-y-4">
+        <!-- รอจ่าย / รอเงื่อนไข / ได้รับแล้ว — จากกรมธรรม์จริง (ตรงกับหน้าตัวแทน) -->
+        <section v-if="pending" class="rounded-lg border border-slate-200 bg-white p-4">
+          <h2 class="mb-3 text-sm font-semibold text-slate-700">ค่าคอมของตัวแทน</h2>
+          <div class="grid grid-cols-3 gap-2">
+            <div class="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+              <div class="text-[10px] text-emerald-700">พร้อมจ่ายรอบถัดไป</div>
+              <div class="text-base font-semibold text-emerald-700">฿{{ money2(pending.totals.readyAmount) }}</div>
+              <div class="text-[10px] text-emerald-600/70">{{ pending.totals.readyCount }} รายการ</div>
+            </div>
+            <div class="rounded-lg border border-amber-200 bg-amber-50 p-3">
+              <div class="text-[10px] text-amber-700">รอเงื่อนไข</div>
+              <div class="text-base font-semibold text-amber-700">฿{{ money2(pending.totals.waitingAmount) }}</div>
+              <div class="text-[10px] text-amber-600/70">{{ pending.totals.waitingCount }} รายการ · รอลูกค้าชำระ / พ้น Freelook</div>
+            </div>
+            <div class="rounded-lg border border-slate-200 p-3">
+              <div class="text-[10px] text-slate-500">ได้รับแล้ว (สุทธิ)</div>
+              <div class="text-base font-semibold text-slate-900">฿{{ money2(paidTotal) }}</div>
+              <div class="text-[10px] text-slate-400">{{ payoutBatches.length }} รอบจ่าย</div>
+            </div>
+          </div>
+
+          <div v-if="pending.ready.length" class="mt-4">
+            <div class="mb-1 text-xs font-semibold text-emerald-700">พร้อมจ่ายรอบถัดไป ({{ pending.ready.length }})</div>
+            <table class="w-full text-sm">
+              <tbody class="divide-y divide-slate-100">
+                <tr v-for="l in pending.ready" :key="`r-${l.policyId}-${l.lineType}`">
+                  <td class="py-1.5 text-slate-700">{{ l.policyNo || l.applicationNo }}<span class="ml-1 text-[10px] text-slate-400">{{ l.lineLabel || l.lineType }}</span></td>
+                  <td class="py-1.5 text-right font-medium">฿{{ money2(l.amount) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div v-if="pending.waiting.length" class="mt-4">
+            <div class="mb-1 text-xs font-semibold text-amber-700">รอเงื่อนไข ({{ pending.waiting.length }})</div>
+            <ul class="max-h-64 space-y-1 overflow-auto text-xs">
+              <li v-for="l in pending.waiting" :key="`w-${l.policyId}-${l.lineType}`"
+                class="flex items-center justify-between gap-2 rounded bg-amber-50 px-2 py-1">
+                <span class="truncate">{{ l.policyNo || l.applicationNo }} — <span class="text-amber-700">{{ (l.reasons || []).map((r) => r.label).join(' · ') }}</span></span>
+                <span class="whitespace-nowrap font-medium text-slate-700">฿{{ money2(l.amount) }}</span>
+              </li>
+            </ul>
+          </div>
+          <p v-if="!pending.ready.length && !pending.waiting.length" class="mt-3 text-xs text-slate-400">— ยังไม่มีค่าคอมรอจ่าย —</p>
+        </section>
+
+        <section v-if="commission && commission.ledger.length" class="rounded-lg border border-slate-200 bg-white p-4">
           <h2 class="mb-3 text-sm font-semibold text-slate-700">ยอดขาย &amp; ค่าคอมมิชชั่น</h2>
           <div class="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
             <div class="rounded-lg border border-slate-200 p-3"><div class="text-[10px] text-slate-500">ค่าคอมผู้ขาย</div><div class="text-base font-semibold text-sky-700">฿{{ money2(commission.totals.directCommission) }}</div></div>
@@ -654,8 +705,8 @@ watch(() => route.params.id, () => { if (route.name === 'agent-detail') { editCa
             <div class="rounded-lg border border-slate-200 p-3"><div class="text-[10px] text-slate-500">ส่วนต่างบริหาร</div><div class="text-base font-semibold text-amber-700">฿{{ money2(commission.totals.managementDifferential) }}</div></div>
             <div class="rounded-lg border border-brand-200 bg-brand-50 p-3"><div class="text-[10px] text-brand-600">รวมทั้งหมด</div><div class="text-base font-semibold text-brand-700">฿{{ money2(commission.totals.grandTotal) }}</div></div>
           </div>
-          <div v-if="commission.ledger.length === 0" class="text-xs text-slate-400">— ยังไม่มีรายการค่าคอม —</div>
-          <table v-else class="min-w-full divide-y divide-slate-200 text-sm">
+          <p class="mb-2 text-[11px] text-slate-400">รายการค่าคอมที่ลงบัญชีไว้ (ledger)</p>
+          <table class="min-w-full divide-y divide-slate-200 text-sm">
             <tbody class="divide-y divide-slate-100">
               <tr v-for="l in commission.ledger" :key="l.id">
                 <td class="py-1.5 pr-3 text-xs text-slate-500">{{ fmtDateThai(l.paymentDate || l.createdAt) }}</td>
@@ -679,7 +730,6 @@ watch(() => route.params.id, () => { if (route.name === 'agent-detail') { editCa
             </tbody>
           </table>
         </section>
-        <p v-else class="rounded-lg border border-slate-200 bg-white p-4 text-xs text-slate-400">— ยังไม่มีข้อมูลค่าคอม —</p>
 
         <!-- ประวัติการจ่าย + ดาวน์โหลดใบจ่าย PDF (ขายเอง / แนะนำ) -->
         <section class="mt-4 rounded-lg border border-slate-200 bg-white p-4" data-testid="agent-payout-batches">
