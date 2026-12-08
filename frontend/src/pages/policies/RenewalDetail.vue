@@ -458,7 +458,7 @@ onMounted(load)
               <i class="pi pi-times text-[10px]" /> ลูกค้าปฏิเสธ
             </button>
           </div>
-          <!-- followup panel renders inline below (see panels block) -->
+          <div id="renewal-panel-contact" />
         </section>
 
         <!-- ③ ออกใบเสนอราคา (หัว InsureHub) -->
@@ -487,6 +487,7 @@ onMounted(load)
               <i class="pi pi-upload text-[10px]" /> อัปโหลดใบเสนอราคาบริษัท
             </button>
           </div>
+          <div id="renewal-panel-quote" />
         </section>
 
         <!-- ④ ต่ออายุ -->
@@ -519,13 +520,13 @@ onMounted(load)
               <i class="pi pi-arrow-right text-[10px]" /> ไปที่ร่างต่ออายุ
             </button>
           </div>
+          <div id="renewal-panel-renew" />
         </section>
       </div>
 
-      <!-- Active panel (notice/followup/quote/etc.) renders below the sections --->
-      <div v-if="panel" class="mt-4 rounded-xl border border-slate-200 bg-white p-4">
-        <!-- ─── Inline panels ─────────────────────────────────────────────── -->
-        <div v-if="panel === 'followup'" class="rounded border border-slate-200 bg-slate-50 p-3" data-testid="followup-panel">
+      <!-- Each step panel teleports INTO its own section target -->
+        <Teleport v-if="panel === 'followup'" to="#renewal-panel-contact">
+        <div class="rounded border border-slate-200 bg-slate-50 p-3" data-testid="followup-panel">
           <p class="mb-2 text-xs font-medium text-slate-600">บันทึกผลการติดตามลูกค้า</p>
           <div class="grid gap-3 sm:grid-cols-[170px_1fr]">
             <label class="text-[11px] text-slate-500">ช่องทาง
@@ -591,9 +592,11 @@ onMounted(load)
             <button type="button" class="rounded px-3 py-1.5 text-xs text-slate-500 hover:bg-white" @click="panel = null">ยกเลิก</button>
           </div>
         </div>
+        </Teleport>
 
         <!-- Request quote -->
-        <div v-else-if="panel === 'request_quote'" class="rounded border border-slate-200 bg-slate-50 p-3">
+        <Teleport v-if="panel === 'request_quote'" to="#renewal-panel-renew">
+        <div class="rounded border border-slate-200 bg-slate-50 p-3">
           <p class="mb-2 text-xs font-medium text-slate-600">ขอใบเสนอราคาต่ออายุจากบริษัทประกัน</p>
           <!-- Carrier email list -->
           <div class="mb-2">
@@ -642,9 +645,11 @@ onMounted(load)
               :disabled="actions.saving.value" @click="doRequest('manual')">ฉันส่งเองแล้ว — บันทึก</button>
           </div>
         </div>
+        </Teleport>
 
         <!-- Upload carrier quote -->
-        <div v-else-if="panel === 'upload_quote'" class="rounded border border-slate-200 bg-slate-50 p-3">
+        <Teleport v-if="panel === 'upload_quote'" to="#renewal-panel-quote">
+        <div class="rounded border border-slate-200 bg-slate-50 p-3">
           <p class="mb-1 text-xs font-medium text-slate-600">อัปโหลดใบเสนอราคาที่ได้รับจากบริษัทประกัน</p>
           <p class="mb-2 text-[11px] text-slate-500">
             เลือกไฟล์ PDF หรือรูปภาพที่บริษัทประกันส่งกลับมา — เมื่ออัปโหลดแล้ว สถานะจะเปลี่ยนเป็น “ได้รับใบเสนอราคา”
@@ -674,8 +679,10 @@ onMounted(load)
             </ul>
           </div>
         </div>
+        </Teleport>
 
-        <div v-else-if="panel === 'prepare_quote' && actions.prepareForm.value" class="rounded border border-slate-200 bg-slate-50 p-3" data-testid="notice-form">
+        <Teleport v-if="panel === 'prepare_quote' && actions.prepareForm.value" to="#renewal-panel-quote">
+        <div class="rounded border border-slate-200 bg-slate-50 p-3" data-testid="notice-form">
           <p class="mb-1 text-xs font-medium text-slate-600">จัดทำใบเตือนต่ออายุ InsureHub</p>
           <p class="mb-3 text-[11px] text-slate-500">
             กรอกราคาตามใบเตือนที่ได้จากบริษัทประกัน
@@ -742,9 +749,11 @@ onMounted(load)
               :disabled="actions.preparing.value || splitMismatch" @click="doPrepare(true)">สร้าง + ดาวน์โหลด</button>
           </div>
         </div>
+        </Teleport>
 
         <!-- Send quote to customer -->
-        <div v-else-if="panel === 'send_quote'" class="rounded border border-slate-200 bg-slate-50 p-3">
+        <Teleport v-if="panel === 'send_quote'" to="#renewal-panel-quote">
+        <div class="rounded border border-slate-200 bg-slate-50 p-3">
           <p class="mb-2 text-xs font-medium text-slate-600">ส่งใบเสนอราคาให้ลูกค้า</p>
           <label class="mb-2 block">
             <span class="mb-1 block text-[11px] text-slate-500">อีเมลลูกค้า</span>
@@ -768,8 +777,7 @@ onMounted(load)
               :disabled="actions.saving.value" @click="doManual('quote_sent')">ส่งเองแล้ว — บันทึก</button>
           </div>
         </div>
-
-      </div>
+        </Teleport>
 
       <div class="mb-4 grid gap-4 md:grid-cols-5">
         <div class="rounded-lg border border-slate-200 bg-white p-4 md:col-span-3" data-testid="last-year-policy">
