@@ -4,7 +4,7 @@
 
 import type { DurationPreset } from '../components/DurationChip.vue'
 
-export type WizardKind = 'motor' | 'ctpl' | 'travel' | 'fire' | 'health' | 'pa' | 'life' | 'misc'
+export type WizardKind = 'motor' | 'ctpl' | 'travel' | 'fire' | 'health' | 'pa' | 'life' | 'misc' | 'cargo_land'
 
 export interface DurationConfig {
   presets: DurationPreset[]
@@ -37,6 +37,7 @@ const CONFIG_BY_KIND: Record<WizardKind, DurationConfig> = {
   pa: { presets: [YEAR_1], defaultKey: 'y1', allowCustomYears: false },
   life: { presets: [YEAR_1], defaultKey: 'y1', allowCustomYears: true },
   misc: { presets: [], defaultKey: null, allowCustomYears: false },
+  cargo_land: { presets: [YEAR_1], defaultKey: 'y1', allowCustomYears: false },
 }
 
 /** Resolve the preset config for a wizard-branch kind. Falls back to the

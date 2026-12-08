@@ -187,7 +187,7 @@ class PolicyRequest extends FormRequest
             // be one of the known 6; data is any assoc array (renderer
             // enforces types).
             'risk' => ['sometimes', 'nullable', 'array'],
-            'risk.kind' => ['required_with:risk', 'string', 'in:motor,travel,fire,health,life,misc'],
+            'risk.kind' => ['required_with:risk', 'string', 'in:motor,travel,fire,health,life,misc,cargo_land'],
             'risk.data' => ['required_with:risk', 'array'],
         ];
     }

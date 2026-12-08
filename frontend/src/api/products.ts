@@ -64,7 +64,7 @@ export interface ProductDetail extends ProductListRow {
     id: string
     code: string
     nameTh: string
-    kind: 'motor' | 'travel' | 'fire' | 'health' | 'life' | 'misc' | null
+    kind: 'motor' | 'travel' | 'fire' | 'health' | 'life' | 'misc' | 'cargo_land' | null
     riskSchema: Record<string, unknown> | null
   } | null
   commissionTierId: string | null
