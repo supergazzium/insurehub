@@ -1,103 +1,168 @@
 {
-  "version": 3,
-  "kind": "fire",
-  "sections": [
-    {
-      "key": "contact",
-      "label_th": "ผู้ติดต่อ",
-      "label_en": "Contact",
-      "fields": [
+    "version": 3,
+    "kind": "fire",
+    "sections": [
         {
-          "key": "contact_name",
-          "label_th": "ชื่อผู้ติดต่อ",
-          "label_en": "Contact name",
-          "type": "string",
-          "required": true,
-          "storage": "column",
-          "column_name": "property_insured_name",
-          "validation": { "max": 128 }
+            "key": "contact",
+            "label_th": "ผู้ติดต่อ",
+            "label_en": "Contact",
+            "fields": [
+                {
+                    "key": "contact_name",
+                    "label_th": "ชื่อผู้ติดต่อ",
+                    "label_en": "Contact name",
+                    "type": "string",
+                    "required": true,
+                    "storage": "column",
+                    "column_name": "property_insured_name",
+                    "validation": {
+                        "max": 128
+                    }
+                },
+                {
+                    "key": "contact_phone",
+                    "label_th": "เบอร์ผู้ติดต่อ",
+                    "label_en": "Contact phone",
+                    "type": "phone",
+                    "required": true,
+                    "storage": "column",
+                    "column_name": "property_phone",
+                    "placeholder": "08x-xxx-xxxx",
+                    "validation": {
+                        "max": 20
+                    }
+                },
+                {
+                    "key": "property_address",
+                    "label_th": "ที่ตั้งทรัพย์",
+                    "label_en": "Property address",
+                    "type": "text",
+                    "required": true,
+                    "storage": "column",
+                    "column_name": "property_insured_address",
+                    "validation": {
+                        "max": 500
+                    }
+                }
+            ]
         },
         {
-          "key": "contact_phone",
-          "label_th": "เบอร์ผู้ติดต่อ",
-          "label_en": "Contact phone",
-          "type": "phone",
-          "required": true,
-          "storage": "column",
-          "column_name": "property_phone",
-          "placeholder": "08x-xxx-xxxx",
-          "validation": { "max": 20 }
+            "key": "coverage",
+            "label_th": "ทุนประกันทรัพย์",
+            "label_en": "Sum insured",
+            "fields": [
+                {
+                    "key": "building_cov",
+                    "label_th": "สิ่งปลูกสร้าง (บาท)",
+                    "label_en": "Building (THB)",
+                    "type": "number",
+                    "storage": "column",
+                    "column_name": "property_building_cov",
+                    "validation": {
+                        "min": 0
+                    }
+                },
+                {
+                    "key": "furniture_cov",
+                    "label_th": "เฟอร์นิเจอร์ (บาท)",
+                    "label_en": "Furniture (THB)",
+                    "type": "number",
+                    "storage": "column",
+                    "column_name": "property_furniture_cov",
+                    "validation": {
+                        "min": 0
+                    }
+                },
+                {
+                    "key": "stock_cov",
+                    "label_th": "สต๊อกสินค้า (บาท)",
+                    "label_en": "Stock (THB)",
+                    "type": "number",
+                    "storage": "column",
+                    "column_name": "property_stock_cov",
+                    "validation": {
+                        "min": 0
+                    }
+                },
+                {
+                    "key": "other_cov",
+                    "label_th": "อื่นๆ (บาท)",
+                    "label_en": "Other (THB)",
+                    "type": "number",
+                    "storage": "column",
+                    "column_name": "property_other_cov",
+                    "validation": {
+                        "min": 0
+                    }
+                }
+            ]
         },
         {
-          "key": "property_address",
-          "label_th": "ที่ตั้งทรัพย์",
-          "label_en": "Property address",
-          "type": "text",
-          "required": true,
-          "storage": "column",
-          "column_name": "property_insured_address",
-          "validation": { "max": 500 }
+            "key": "notes",
+            "label_th": "หมายเหตุ",
+            "label_en": "Notes",
+            "fields": [
+                {
+                    "key": "notes",
+                    "label_th": "หมายเหตุ",
+                    "label_en": "Notes",
+                    "type": "text",
+                    "storage": "column",
+                    "column_name": "property_notes",
+                    "validation": {
+                        "max": 2000
+                    }
+                }
+            ]
+        },
+        {
+            "key": "beneficiaries",
+            "label_th": "ผู้รับผลประโยชน์",
+            "label_en": "Beneficiaries",
+            "fields": [
+                {
+                    "key": "rows",
+                    "label_th": "รายชื่อผู้รับผลประโยชน์",
+                    "label_en": "Beneficiary list",
+                    "type": "array_of_objects",
+                    "min_rows": 0,
+                    "max_rows": 4,
+                    "row_validation": {
+                        "sum_of": "share",
+                        "equals": 100,
+                        "empty_ok": true
+                    },
+                    "fields": [
+                        {
+                            "key": "name",
+                            "label_th": "ชื่อ-นามสกุล",
+                            "label_en": "Full name",
+                            "type": "string",
+                            "required": true
+                        },
+                        {
+                            "key": "relation",
+                            "label_th": "ความสัมพันธ์",
+                            "label_en": "Relation",
+                            "type": "string",
+                            "validation": {
+                                "max": 64
+                            }
+                        },
+                        {
+                            "key": "share",
+                            "label_th": "สัดส่วน (%)",
+                            "label_en": "Share (%)",
+                            "type": "number",
+                            "required": true,
+                            "validation": {
+                                "min": 0,
+                                "max": 100
+                            }
+                        }
+                    ]
+                }
+            ]
         }
-      ]
-    },
-    {
-      "key": "coverage",
-      "label_th": "ทุนประกันทรัพย์",
-      "label_en": "Sum insured",
-      "fields": [
-        {
-          "key": "building_cov",
-          "label_th": "สิ่งปลูกสร้าง (บาท)",
-          "label_en": "Building (THB)",
-          "type": "number",
-          "storage": "column",
-          "column_name": "property_building_cov",
-          "validation": { "min": 0 }
-        },
-        {
-          "key": "furniture_cov",
-          "label_th": "เฟอร์นิเจอร์ (บาท)",
-          "label_en": "Furniture (THB)",
-          "type": "number",
-          "storage": "column",
-          "column_name": "property_furniture_cov",
-          "validation": { "min": 0 }
-        },
-        {
-          "key": "stock_cov",
-          "label_th": "สต๊อกสินค้า (บาท)",
-          "label_en": "Stock (THB)",
-          "type": "number",
-          "storage": "column",
-          "column_name": "property_stock_cov",
-          "validation": { "min": 0 }
-        },
-        {
-          "key": "other_cov",
-          "label_th": "อื่นๆ (บาท)",
-          "label_en": "Other (THB)",
-          "type": "number",
-          "storage": "column",
-          "column_name": "property_other_cov",
-          "validation": { "min": 0 }
-        }
-      ]
-    },
-    {
-      "key": "notes",
-      "label_th": "หมายเหตุ",
-      "label_en": "Notes",
-      "fields": [
-        {
-          "key": "notes",
-          "label_th": "หมายเหตุ",
-          "label_en": "Notes",
-          "type": "text",
-          "storage": "column",
-          "column_name": "property_notes",
-          "validation": { "max": 2000 }
-        }
-      ]
-    }
-  ]
+    ]
 }

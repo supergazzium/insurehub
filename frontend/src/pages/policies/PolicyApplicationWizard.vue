@@ -2920,11 +2920,15 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
            รายละเอียด. render จาก risk schema เหมือนเดิม แต่เฉพาะ 2 sections
            นี้ (มีเฉพาะสินค้าที่ schema ประกาศไว้ เช่น ประกันชีวิต). -->
       <div v-if="productDetail" class="mt-5 pt-4 border-t border-slate-100">
+        <!-- Only the beneficiaries schema section here. Riders are NOT rendered
+             from the schema — the dedicated สัญญาเพิ่มเติม table below (life-only,
+             with rate/premium columns) is the single rider editor, so including
+             'riders' here would double-render the rider list. -->
         <RiskFieldRenderer
           :schema="(productDetail.productType?.riskSchema as unknown as RiskSchema | null)"
           v-model="form.risk"
           locale="th"
-          :only="['riders', 'beneficiaries']"
+          :only="['beneficiaries']"
           :product-search-context="productSearchContext"
         />
 
