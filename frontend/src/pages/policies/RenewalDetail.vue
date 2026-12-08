@@ -61,19 +61,25 @@ const isDeclined = computed(() => row.value?.renewalStage === 'declined')
 // ── 4-checklist model (independent, ข้ามขั้นได้) ──────────────────────────
 // Derived from the existing event timestamps + documents — no sequential
 // ladder. Each item is done/not-done on its own.
-const noticeDoc = computed(() => actions.docs.value.find((d) => d.type === 'renewal_notice') ?? null)
+//
+// ① ใบเตือน = the price quote(s) the CARRIER sends back (sometimes after we
+//   email to ask). Done once we have at least one carrier quote on file, or
+//   we've recorded that we asked. Many carriers → many PDFs.
+// ③ ใบเสนอราคา = the InsureHub-headed quote we issue to the CUSTOMER.
+const carrierQuoteDone = computed(() =>
+  !!(carrierDocs.value.length || row.value?.quoteReceivedAt || row.value?.quoteRequestedAt))
 const insurehubQuoteDone = computed(() =>
   !!(row.value?.quotePreparedAt || row.value?.quoteSentAt))
+const insurehubQuoteDocs = computed(() => actions.docs.value.filter((d) => d.type === 'renewal_quote_insurehub'))
 const renewalDone = computed(() =>
   row.value?.renewalStage === 'renewed' || !!detailPolicy.value?.renewedTo || !!row.value?.renewalStartedAt)
 const checklist = computed(() => [
-  { key: 'notice', no: 1, label: 'ใบเตือน', done: !!(noticeDoc.value || row.value?.lastNoticeSentAt) },
+  { key: 'notice', no: 1, label: 'ใบเตือน (จากบริษัท)', done: carrierQuoteDone.value },
   { key: 'contact', no: 2, label: 'ติดต่อลูกค้า / ตัวแทน', done: !!row.value?.lastContactedAt },
-  { key: 'quote', no: 3, label: 'ใบเสนอราคา', done: insurehubQuoteDone.value },
+  { key: 'quote', no: 3, label: 'ใบเสนอราคา (InsureHub)', done: insurehubQuoteDone.value },
   { key: 'renew', no: 4, label: 'ต่ออายุ', done: renewalDone.value },
 ] as const)
 
-const noticeFileInput = ref<HTMLInputElement | null>(null)
 // Section refs for the icon-bar → scroll-to behaviour.
 const sec_notice = ref<HTMLElement | null>(null)
 const sec_contact = ref<HTMLElement | null>(null)
@@ -88,7 +94,7 @@ function scrollToSection(key: string): void {
 
 // ── "แนะนำ: ขั้นตอนถัดไป" nudge — the first not-done step + its primary action.
 const NEXT_STEP_ACTION: Record<string, { label: string; icon: string; run: () => void }> = {
-  notice: { label: 'อัปโหลดใบเตือน', icon: 'pi-upload', run: () => { scrollToSection('notice'); noticeFileInput.value?.click() } },
+  notice: { label: 'ขอ/อัปโหลดใบเตือน', icon: 'pi-upload', run: () => { scrollToSection('notice'); openPanel('upload_quote') } },
   contact: { label: 'บันทึกการติดต่อ', icon: 'pi-phone', run: () => { scrollToSection('contact'); openFollowup() } },
   quote: { label: 'ออกใบเสนอราคา', icon: 'pi-file-edit', run: () => { scrollToSection('quote'); openPanel('prepare_quote') } },
   renew: { label: 'สร้างกรมธรรม์ต่ออายุ', icon: 'pi-bolt', run: () => { scrollToSection('renew'); goRenew() } },
@@ -98,14 +104,6 @@ const nextStep = computed(() => {
   const first = checklist.value.find((c) => !c.done)
   return first ? { key: first.key, ...NEXT_STEP_ACTION[first.key] } : null
 })
-async function onNoticeFile(e: Event): Promise<void> {
-  const f = (e.target as HTMLInputElement).files?.[0]
-  if (f && await actions.uploadRenewalNotice(f)) await afterSuccess()
-  if (noticeFileInput.value) noticeFileInput.value.value = ''
-}
-async function downloadNotice(): Promise<void> {
-  if (noticeDoc.value) await downloadFile(noticeDoc.value)
-}
 // ข้อ 4: checkbox "แจ้งบริษัทแล้ว" — reuse the carrier-quote-request mark.
 async function toggleCarrierNotified(): Promise<void> {
   if (row.value?.quoteRequestedAt) return // already marked
@@ -204,21 +202,26 @@ function openFollowup(result: FollowupResult = 'thinking'): void {
 }
 async function doFollowup() { if (await actions.submitFollowup()) { panel.value = null; await afterSuccess() } }
 async function doReopen() { if (await actions.reopenFollowup()) await afterSuccess() }
-async function doNotice() { if (await actions.submitNotice()) await afterSuccess() }
 async function doRequest(mode: 'system' | 'manual') { if (await actions.submitQuoteRequest(mode)) { panel.value = null; await afterSuccess() } }
 async function doPrepare(dl: boolean) { if (await actions.submitPrepareQuote(dl)) { panel.value = null; await afterSuccess() } }
 async function doSend() { if (await actions.submitSendQuote()) { panel.value = null; await afterSuccess() } }
 async function doManual(stage: Parameters<typeof actions.manualMark>[0]) { if (await actions.manualMark(stage)) await afterSuccess() }
 
-// Carrier-quote upload (hidden input).
+// Carrier-quote upload (hidden input). Accepts MANY files — a renewal often
+// collects quotes from several carriers, so each selected file is uploaded in
+// turn and the panel stays open so the operator can keep adding / reviewing.
 const uploadInput = ref<HTMLInputElement | null>(null)
 function triggerUpload() { uploadInput.value?.click() }
 async function onFile(e: Event) {
   const input = e.target as HTMLInputElement
-  const file = input.files?.[0]
+  const files = Array.from(input.files ?? [])
   input.value = ''
-  if (!file) return
-  if (await actions.uploadCarrierQuote(file)) { panel.value = null; await afterSuccess() }
+  if (!files.length) return
+  let any = false
+  for (const f of files) {
+    if (await actions.uploadCarrierQuote(f)) any = true
+  }
+  if (any) await afterSuccess()
 }
 async function onRegenerate(d: Parameters<typeof actions.regenerateInsurehubQuote>[0]) {
   if (await actions.regenerateInsurehubQuote(d)) openPanel('prepare_quote')
@@ -437,29 +440,50 @@ onMounted(load)
 
       <!-- 4 sections, stacked vertically ------------------------------------- -->
       <div class="space-y-4">
-        <!-- ① ใบเตือน -->
+        <!-- ① ใบเตือน (ราคาที่บริษัทประกันส่งมา) -->
         <section ref="sec_notice" class="rounded-xl border border-slate-200 bg-white p-4">
-          <div class="mb-3 flex items-center gap-2">
+          <div class="mb-1 flex items-center gap-2">
             <div :class="['flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold',
               checklist[0].done ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-500']">
               <i v-if="checklist[0].done" class="pi pi-check text-[11px]" /><span v-else>1</span>
             </div>
-            <h2 class="text-sm font-semibold text-slate-800">ใบเตือน</h2>
+            <h2 class="text-sm font-semibold text-slate-800">ใบเตือน (ราคาจากบริษัทประกัน)</h2>
           </div>
-          <input ref="noticeFileInput" type="file" accept="application/pdf" class="hidden" @change="onNoticeFile" />
-          <div class="flex flex-wrap gap-2">
-            <button type="button" class="rounded-lg bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-700 hover:bg-sky-100"
-              :disabled="actions.saving.value" @click="noticeFileInput?.click()">
-              <i class="pi pi-upload text-[10px]" /> {{ noticeDoc ? 'อัปโหลดใหม่' : 'อัปโหลด PDF ใบเตือน' }}
+          <p class="mb-3 ml-9 text-[11px] text-slate-400">ส่งอีเมลขอราคาจากบริษัท แล้วอัปโหลดใบเสนอราคาที่ได้กลับมา — อัปโหลดได้หลายไฟล์/หลายบริษัท</p>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button"
+              :class="['rounded-lg px-3 py-1.5 text-xs font-medium', panel === 'request_quote' ? 'bg-violet-600 text-white' : 'bg-violet-50 text-violet-700 hover:bg-violet-100']"
+              @click="panel === 'request_quote' ? (panel = null) : openPanel('request_quote')">
+              <i class="pi pi-send text-[10px]" /> ส่งอีเมลขอราคาจากบริษัท
             </button>
-            <button v-if="noticeDoc" type="button" class="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50" @click="downloadNotice">
-              <i class="pi pi-download text-[10px]" /> โหลดใบเตือน
+            <button type="button"
+              :class="['rounded-lg px-3 py-1.5 text-xs font-medium', panel === 'upload_quote' ? 'bg-sky-600 text-white' : 'bg-sky-50 text-sky-700 hover:bg-sky-100']"
+              @click="panel === 'upload_quote' ? (panel = null) : openPanel('upload_quote')">
+              <i class="pi pi-upload text-[10px]" /> อัปโหลดใบเตือน (PDF)
+              <span v-if="carrierDocs.length" class="ml-1 rounded-full bg-white/30 px-1.5">{{ carrierDocs.length }}</span>
             </button>
-            <button type="button" class="rounded-lg px-3 py-1.5 text-xs text-slate-400 hover:bg-slate-50"
-              :disabled="actions.saving.value" @click="doNotice">
-              <i class="pi pi-bell text-[10px]" /> หรือส่งอีเมลแจ้งเตือนลูกค้า
-            </button>
+            <label class="flex cursor-pointer items-center gap-1.5 text-xs text-slate-600">
+              <input type="checkbox" :checked="!!row?.quoteRequestedAt" :disabled="!!row?.quoteRequestedAt || actions.saving.value"
+                class="rounded border-slate-300 text-emerald-600" @change="toggleCarrierNotified" />
+              แจ้งบริษัทแล้ว
+            </label>
           </div>
+          <div id="renewal-panel-notice" />
+          <!-- Quotes already received, shown inline so they're easy to find -->
+          <ul v-if="carrierDocs.length" class="mt-3 space-y-1">
+            <li v-for="d in carrierDocs" :key="d.id"
+              class="flex items-center justify-between gap-2 rounded border border-slate-100 bg-slate-50 px-2 py-1 text-[11px]">
+              <span class="min-w-0 truncate text-slate-700"><i class="pi pi-file-pdf text-[10px] text-rose-400" /> {{ d.fileName }}</span>
+              <span class="flex shrink-0 gap-1">
+                <button type="button" class="rounded p-0.5 text-slate-400 hover:text-sky-600" title="เปิด"
+                  :disabled="actions.docBusy.value === d.id" @click="actions.openDoc(d, 'open')"><i class="pi pi-eye text-[11px]" /></button>
+                <button type="button" class="rounded p-0.5 text-slate-400 hover:text-sky-600" title="ดาวน์โหลด"
+                  :disabled="actions.docBusy.value === d.id" @click="actions.openDoc(d, 'download')"><i class="pi pi-download text-[11px]" /></button>
+                <button type="button" class="rounded p-0.5 text-slate-400 hover:text-rose-600" title="ลบ"
+                  :disabled="actions.docBusy.value === d.id" @click="actions.deleteDoc(d)"><i class="pi pi-trash text-[11px]" /></button>
+              </span>
+            </li>
+          </ul>
         </section>
 
         <!-- ② ติดต่อลูกค้า / ตัวแทน -->
@@ -496,29 +520,13 @@ onMounted(load)
               checklist[2].done ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-500']">
               <i v-if="checklist[2].done" class="pi pi-check text-[11px]" /><span v-else>3</span>
             </div>
-            <h2 class="text-sm font-semibold text-slate-800">ใบเสนอราคา (ขอจากบริษัท → ออกให้ลูกค้า)</h2>
+            <h2 class="text-sm font-semibold text-slate-800">ใบเสนอราคา (หัว InsureHub → ลูกค้า)</h2>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            <!-- ขอราคาจากบริษัท — part of getting a quote, so it lives here in ③. -->
-            <button type="button"
-              :class="['rounded-lg px-3 py-1.5 text-xs font-medium', panel === 'request_quote' ? 'bg-violet-600 text-white' : 'bg-violet-50 text-violet-700 hover:bg-violet-100']"
-              @click="panel === 'request_quote' ? (panel = null) : openPanel('request_quote')">
-              <i class="pi pi-send text-[10px]" /> ส่งเมลขอราคาจากบริษัท
-            </button>
-            <label class="flex cursor-pointer items-center gap-1.5 text-xs text-slate-600">
-              <input type="checkbox" :checked="!!row?.quoteRequestedAt" :disabled="!!row?.quoteRequestedAt || actions.saving.value"
-                class="rounded border-slate-300 text-emerald-600" @change="toggleCarrierNotified" />
-              แจ้งบริษัทแล้ว
-            </label>
-            <button type="button"
-              :class="['rounded-lg px-3 py-1.5 text-xs', panel === 'upload_quote' ? 'bg-violet-100 text-violet-700' : 'bg-violet-50 text-violet-600 hover:bg-violet-100']"
-              @click="panel === 'upload_quote' ? (panel = null) : openPanel('upload_quote')">
-              <i class="pi pi-upload text-[10px]" /> อัปโหลดใบเสนอราคาบริษัท
-            </button>
             <button type="button"
               :class="['rounded-lg px-3 py-1.5 text-xs font-medium', panel === 'prepare_quote' ? 'bg-amber-500 text-white' : 'bg-amber-50 text-amber-700 hover:bg-amber-100']"
               @click="panel === 'prepare_quote' ? (panel = null) : openPanel('prepare_quote')">
-              <i class="pi pi-file-edit text-[10px]" /> ออกใบเสนอราคา (หัว InsureHub)
+              <i class="pi pi-file-edit text-[10px]" /> {{ insurehubQuoteDone ? 'แก้ไข / สร้างใหม่' : 'ออกใบเสนอราคา' }}
             </button>
             <button v-if="insurehubQuoteDone" type="button"
               :class="['rounded-lg px-3 py-1.5 text-xs', panel === 'send_quote' ? 'bg-teal-600 text-white' : 'bg-teal-50 text-teal-700 hover:bg-teal-100']"
@@ -526,6 +534,23 @@ onMounted(load)
               <i class="pi pi-envelope text-[10px]" /> ส่งให้ลูกค้า
             </button>
           </div>
+          <!-- Created InsureHub quote(s), shown inline right here (#d) -->
+          <ul v-if="insurehubQuoteDocs.length" class="mt-3 space-y-1">
+            <li v-for="d in insurehubQuoteDocs" :key="d.id"
+              class="flex items-center justify-between gap-2 rounded border border-amber-100 bg-amber-50/60 px-2 py-1 text-[11px]">
+              <span class="min-w-0 truncate text-slate-700"><i class="pi pi-file-pdf text-[10px] text-amber-500" /> {{ d.fileName }}</span>
+              <span class="flex shrink-0 gap-1">
+                <button type="button" class="rounded p-0.5 text-slate-400 hover:text-sky-600" title="เปิด"
+                  :disabled="actions.docBusy.value === d.id" @click="actions.openDoc(d, 'open')"><i class="pi pi-eye text-[11px]" /></button>
+                <button type="button" class="rounded p-0.5 text-slate-400 hover:text-sky-600" title="ดาวน์โหลด"
+                  :disabled="actions.docBusy.value === d.id" @click="actions.openDoc(d, 'download')"><i class="pi pi-download text-[11px]" /></button>
+                <button type="button" class="rounded p-0.5 text-slate-400 hover:text-amber-600" title="สร้างใหม่"
+                  :disabled="actions.docBusy.value === d.id" @click="onRegenerate(d)"><i class="pi pi-refresh text-[11px]" /></button>
+                <button type="button" class="rounded p-0.5 text-slate-400 hover:text-rose-600" title="ลบ"
+                  :disabled="actions.docBusy.value === d.id" @click="actions.deleteDoc(d)"><i class="pi pi-trash text-[11px]" /></button>
+              </span>
+            </li>
+          </ul>
           <div id="renewal-panel-quote" />
         </section>
 
@@ -623,7 +648,7 @@ onMounted(load)
         </Teleport>
 
         <!-- Request quote -->
-        <Teleport v-if="panel === 'request_quote'" to="#renewal-panel-quote">
+        <Teleport v-if="panel === 'request_quote'" to="#renewal-panel-notice">
         <div class="rounded border border-slate-200 bg-slate-50 p-3">
           <p class="mb-2 text-xs font-medium text-slate-600">ขอใบเสนอราคาต่ออายุจากบริษัทประกัน</p>
           <!-- Carrier email list -->
@@ -676,46 +701,27 @@ onMounted(load)
         </Teleport>
 
         <!-- Upload carrier quote -->
-        <Teleport v-if="panel === 'upload_quote'" to="#renewal-panel-quote">
-        <div class="rounded border border-slate-200 bg-slate-50 p-3">
-          <p class="mb-1 text-xs font-medium text-slate-600">อัปโหลดใบเสนอราคาที่ได้รับจากบริษัทประกัน</p>
+        <Teleport v-if="panel === 'upload_quote'" to="#renewal-panel-notice">
+        <div class="mt-3 rounded border border-slate-200 bg-slate-50 p-3">
+          <p class="mb-1 text-xs font-medium text-slate-600">อัปโหลดใบเตือน (ราคาที่บริษัทประกันส่งมา)</p>
           <p class="mb-2 text-[11px] text-slate-500">
-            เลือกไฟล์ PDF หรือรูปภาพที่บริษัทประกันส่งกลับมา — เมื่ออัปโหลดแล้ว สถานะจะเปลี่ยนเป็น “ได้รับใบเสนอราคา”
+            เลือกได้หลายไฟล์พร้อมกัน — PDF หรือรูปภาพจากหลายบริษัท ไฟล์ที่อัปโหลดจะแสดงในรายการด้านบน
           </p>
           <button type="button" class="rounded bg-sky-600 px-3 py-1.5 text-xs text-white disabled:opacity-50"
             :disabled="actions.saving.value" @click="triggerUpload">
-            <i class="pi pi-upload text-[10px]" /> {{ actions.saving.value ? 'กำลังอัปโหลด…' : 'เลือกไฟล์' }}
+            <i class="pi pi-upload text-[10px]" /> {{ actions.saving.value ? 'กำลังอัปโหลด…' : 'เลือกไฟล์ (เลือกได้หลายไฟล์)' }}
           </button>
-          <input ref="uploadInput" type="file" class="hidden" accept=".pdf,.jpg,.jpeg,.png,.webp" @change="onFile" />
-
-          <!-- Already-uploaded carrier files -->
-          <div v-if="carrierDocs.length" class="mt-3 border-t border-slate-200 pt-2">
-            <p class="mb-1 text-[10px] text-slate-400">ไฟล์ที่อัปโหลดแล้ว</p>
-            <ul class="space-y-1">
-              <li v-for="d in carrierDocs" :key="d.id"
-                class="flex items-center justify-between gap-2 rounded border border-slate-100 bg-white px-2 py-1 text-[11px]">
-                <span class="min-w-0 truncate text-slate-700">{{ d.fileName }}</span>
-                <span class="flex shrink-0 gap-1">
-                  <button type="button" class="rounded p-0.5 text-slate-400 hover:text-sky-600" title="เปิด"
-                    :disabled="actions.docBusy.value === d.id" @click="actions.openDoc(d, 'open')"><i class="pi pi-eye text-[11px]" /></button>
-                  <button type="button" class="rounded p-0.5 text-slate-400 hover:text-sky-600" title="ดาวน์โหลด"
-                    :disabled="actions.docBusy.value === d.id" @click="actions.openDoc(d, 'download')"><i class="pi pi-download text-[11px]" /></button>
-                  <button type="button" class="rounded p-0.5 text-slate-400 hover:text-rose-600" title="ลบ"
-                    :disabled="actions.docBusy.value === d.id" @click="actions.deleteDoc(d)"><i class="pi pi-trash text-[11px]" /></button>
-                </span>
-              </li>
-            </ul>
-          </div>
+          <input ref="uploadInput" type="file" multiple class="hidden" accept=".pdf,.jpg,.jpeg,.png,.webp" @change="onFile" />
         </div>
         </Teleport>
 
         <Teleport v-if="panel === 'prepare_quote' && actions.prepareForm.value" to="#renewal-panel-quote">
         <div class="rounded border border-slate-200 bg-slate-50 p-3" data-testid="notice-form">
-          <p class="mb-1 text-xs font-medium text-slate-600">จัดทำใบเตือนต่ออายุ InsureHub</p>
+          <p class="mb-1 text-xs font-medium text-slate-600">จัดทำใบเสนอราคาต่ออายุ (หัว InsureHub)</p>
           <p class="mb-3 text-[11px] text-slate-500">
             กรอกราคาตามใบเตือนที่ได้จากบริษัทประกัน
             <span v-if="carrierDocs.length">(อ้างอิง: {{ carrierDocs[0].fileName }})</span>
-            — ระบบออกเลขที่ใบเตือนให้อัตโนมัติ และใช้ข้อมูลบริษัท/ช่องทางชำระเงินจากตั้งค่าหน่วยงาน
+            — ระบบออกเลขที่ใบเสนอราคาให้อัตโนมัติ และใช้ข้อมูลบริษัท/ช่องทางชำระเงินจากตั้งค่าหน่วยงาน
           </p>
           <div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
             <label class="text-[11px] text-slate-500">เบี้ยรวม (บาท) *
