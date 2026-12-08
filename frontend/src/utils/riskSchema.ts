@@ -11,6 +11,7 @@ export type RiskFieldType =
   | 'text'
   | 'number'
   | 'date'
+  | 'year'
   | 'select'
   | 'radio'
   | 'remote_select'
