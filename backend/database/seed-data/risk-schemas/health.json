@@ -1,28 +1,55 @@
 {
-  "version": 1,
-  "kind": "health",
-  "sections": [
-    {
-      "key": "beneficiary",
-      "label_th": "ผู้รับผลประโยชน์",
-      "label_en": "Beneficiary",
-      "fields": [
+    "version": 1,
+    "kind": "health",
+    "sections": [
         {
-          "key": "name",
-          "label_th": "ชื่อ-นามสกุล",
-          "label_en": "Full name",
-          "type": "string"
-        },
-        {
-          "key": "relation",
-          "label_th": "ความสัมพันธ์",
-          "label_en": "Relation",
-          "type": "string",
-          "validation": {
-            "max": 64
-          }
+            "key": "beneficiaries",
+            "label_th": "ผู้รับผลประโยชน์",
+            "label_en": "Beneficiaries",
+            "fields": [
+                {
+                    "key": "rows",
+                    "label_th": "รายชื่อผู้รับผลประโยชน์",
+                    "label_en": "Beneficiary list",
+                    "type": "array_of_objects",
+                    "min_rows": 0,
+                    "max_rows": 4,
+                    "row_validation": {
+                        "sum_of": "share",
+                        "equals": 100,
+                        "empty_ok": true
+                    },
+                    "fields": [
+                        {
+                            "key": "name",
+                            "label_th": "ชื่อ-นามสกุล",
+                            "label_en": "Full name",
+                            "type": "string",
+                            "required": true
+                        },
+                        {
+                            "key": "relation",
+                            "label_th": "ความสัมพันธ์",
+                            "label_en": "Relation",
+                            "type": "string",
+                            "validation": {
+                                "max": 64
+                            }
+                        },
+                        {
+                            "key": "share",
+                            "label_th": "สัดส่วน (%)",
+                            "label_en": "Share (%)",
+                            "type": "number",
+                            "required": true,
+                            "validation": {
+                                "min": 0,
+                                "max": 100
+                            }
+                        }
+                    ]
+                }
+            ]
         }
-      ]
-    }
-  ]
+    ]
 }

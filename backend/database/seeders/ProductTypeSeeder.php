@@ -55,7 +55,7 @@ class ProductTypeSeeder extends Seeder
         ['FIRE_HOUSE_PACKAGE',     'Fire บ้าน (Package)',            'Fire House (Package)',           'Fire',  'TIER_FULL', 130, 'fire'],
         ['FIRE_SME_PACKAGE',       'Fire SME (Package)',             'Fire SME (Package)',             'Fire',  'TIER_FULL', 140, 'fire'],
         ['IAR_CAR_EAR',            'IAR / CAR / EAR',                'IAR / CAR / EAR',                'Property', 'TIER_DIRECT_ONLY', 150, 'fire'],
-        ['MARINE',                 'ประกันขนส่ง + Marine',           'Cargo + Marine',                 'Marine', 'TIER_PARTIAL', 160, 'misc'],
+        ['MARINE',                 'ประกันขนส่ง + Marine',           'Cargo + Marine',                 'Marine', 'TIER_PARTIAL', 160, 'fire'],
         ['MISC',                   'MISC',                            'Miscellaneous',                  'Other', 'TIER_DIRECT_ONLY', 170, 'misc'],
         ['HEALTH_ADULT',           'ประกันสุขภาพผู้ใหญ่',             'Health (Adult)',                 'Health', 'TIER_PARTIAL', 180, 'health'],
         ['HEALTH_CHILD',           'ประกันสุขภาพเด็ก',                'Health (Child)',                 'Health', 'TIER_PARTIAL', 190, 'health'],
