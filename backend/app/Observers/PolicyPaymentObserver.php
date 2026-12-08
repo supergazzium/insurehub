@@ -40,6 +40,14 @@ class PolicyPaymentObserver
 
     public function created(PolicyPayment $payment): void
     {
+        // สลักหลัง payments carry their OWN commission (ENDORSEMENT_COMMISSION,
+        // written by EndorsementRecorder) and must NOT re-trigger the normal
+        // MGM volume / promotion / base-commission pipeline — that would
+        // double-count commission on the endorsement amount.
+        if ($payment->adjustment_kind === PolicyPayment::ADJ_ENDORSEMENT) {
+            return;
+        }
+
         try {
             $this->accumulator->accumulateForPayment($payment);
         } catch (\Throwable $e) {

@@ -12,11 +12,15 @@ use Illuminate\Support\Facades\DB;
 
 final class PremiumDue
 {
-    public const ENDORSEMENT_TOTAL_SQL = "(SELECT COALESCE(SUM(CAST(JSON_UNQUOTE(JSON_EXTRACT(e.payload, '$.additionalTotal')) AS DECIMAL(15,2))), 0) FROM policy_events e WHERE e.policy_id = p.id AND e.type = 'endorsement.premium_change' AND e.voided_at IS NULL)";
+    // สลักหลัง is tracked separately (own payment, excluded from main due/paid),
+    // so its endorsement total no longer feeds the policy's ยอดค้างชำระ.
+    public const ENDORSEMENT_TOTAL_SQL = '0';
 
-    public const PAID_TOTAL_SQL = '(SELECT COALESCE(SUM(pp.amount + pp.adjustment_amount),0) FROM policy_payments pp WHERE pp.policy_id = p.id AND pp.voided_at IS NULL)';
+    // Exclude endorsement-adjustment payments from the main paid total/count —
+    // those belong to the สลักหลัง track, not the policy's premium collection.
+    public const PAID_TOTAL_SQL = "(SELECT COALESCE(SUM(pp.amount + pp.adjustment_amount),0) FROM policy_payments pp WHERE pp.policy_id = p.id AND pp.voided_at IS NULL AND (pp.adjustment_kind <> 'endorsement' OR pp.adjustment_kind IS NULL))";
 
-    public const PAID_COUNT_SQL = '(SELECT COUNT(*) FROM policy_payments pp WHERE pp.policy_id = p.id AND pp.voided_at IS NULL)';
+    public const PAID_COUNT_SQL = "(SELECT COUNT(*) FROM policy_payments pp WHERE pp.policy_id = p.id AND pp.voided_at IS NULL AND (pp.adjustment_kind <> 'endorsement' OR pp.adjustment_kind IS NULL))";
 
     /**
      * SQL form of due() for the NON-installment branch only — mirrors the PHP
@@ -86,17 +90,16 @@ final class PremiumDue
     public static function forPolicy(Policy $policy): array
     {
         $installments = $policy->installments()->get();
-        $endorse = (float) DB::table('policy_events')
+        // สลักหลัง (เพิ่ม/ลดเบี้ย) is tracked separately — it has its OWN payment
+        // (adjustment_kind='endorsement') and does NOT move the policy's main
+        // ยอดค้างชำระ. So endorsements are NOT folded into due, and endorsement
+        // payments are excluded from the paid sums below.
+        $endorse = 0.0;
+        $live = DB::table('policy_payments')
             ->where('policy_id', $policy->id)
-            ->where('type', 'endorsement.premium_change')
             ->whereNull('voided_at')
-            ->get(['payload'])
-            ->sum(function (object $e): float {
-                $payload = is_string($e->payload) ? (json_decode($e->payload, true) ?: []) : (array) $e->payload;
-
-                return (float) ($payload['additionalTotal'] ?? 0);
-            });
-        $live = DB::table('policy_payments')->where('policy_id', $policy->id)->whereNull('voided_at');
+            ->where(fn ($q) => $q->where('adjustment_kind', '!=', PolicyPayment::ADJ_ENDORSEMENT)
+                ->orWhereNull('adjustment_kind'));
         $sum = (float) (clone $live)->sum(DB::raw(PolicyPayment::creditSql()));
         $count = (int) (clone $live)->count();
         $cash = (float) (clone $live)->sum('amount');

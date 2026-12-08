@@ -37,6 +37,12 @@ class CommissionLedger extends Model
 
     public const TYPE_COMMISSION_PAID_AT_SOURCE = 'COMMISSION_PAID_AT_SOURCE';
 
+    /** Agent commission on a สลักหลัง (เพิ่ม/ลดเบี้ย) — on the additional net
+     *  premium, at the policy's hub→agent rate. Signed: + on increase, − on
+     *  decrease. Separate from DIRECT_COMMISSION so it never double-counts the
+     *  base policy commission the payout engine already reads per-policy. */
+    public const TYPE_ENDORSEMENT_COMMISSION = 'ENDORSEMENT_COMMISSION';
+
     public const DEDUCTION_TYPES = [self::TYPE_INSTALLMENT_AGENT_COST, self::TYPE_COMMISSION_PAID_AT_SOURCE];
 
     public const STATUS_UNSETTLED = 'unsettled';
@@ -45,7 +51,7 @@ class CommissionLedger extends Model
 
     public const STATUS_REVERSED = 'reversed';
 
-    public const PAYABLE_TYPES = [self::TYPE_DIRECT_COMMISSION, self::TYPE_REFERRAL_FEE, self::TYPE_MANAGEMENT_DIFFERENTIAL];
+    public const PAYABLE_TYPES = [self::TYPE_DIRECT_COMMISSION, self::TYPE_REFERRAL_FEE, self::TYPE_MANAGEMENT_DIFFERENTIAL, self::TYPE_ENDORSEMENT_COMMISSION];
 
     public const PAYER_INSURER = 'INSURER';
 

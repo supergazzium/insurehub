@@ -353,6 +353,9 @@ class EndorsementController extends ApiController
             }
         });
 
+        // Generate the separate สลักหลัง money track (payment + commission).
+        EndorsementRecorder::syncEndorsementPayment($policy, $event);
+
         return response()->json([
             'message' => 'Premium/coverage endorsement recorded.',
             'data' => $this->row($event->load(['user:id,name'])),
@@ -419,6 +422,8 @@ class EndorsementController extends ApiController
             // resyncPremium already re-points coverage from after.coverage, and
             // now also handles the merged type, so one call restores both.
             EndorsementRecorder::resyncPremium($policy);
+            // Rebuild the สลักหลัง payment + commission from the edited payload.
+            EndorsementRecorder::syncEndorsementPayment($policy, $event->fresh());
         });
 
         return response()->json([

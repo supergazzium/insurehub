@@ -222,6 +222,7 @@ class CommissionPayoutService
         CommissionLedger::TYPE_DIRECT_COMMISSION => 'base',
         CommissionLedger::TYPE_MANAGEMENT_DIFFERENTIAL => 'override',
         CommissionLedger::TYPE_REFERRAL_FEE => 'referral',
+        CommissionLedger::TYPE_ENDORSEMENT_COMMISSION => 'endorsement',
     ];
 
     /** Ledger line types that the batch actually consumes (stamps + settles).
@@ -435,7 +436,10 @@ class CommissionPayoutService
     public const KIND_REFERRAL = 'referral';
     /** referral = upline override + referral fee; direct = own-sale base. */
     private const KIND_LINE_TYPES = [
-        self::KIND_REFERRAL => ['override', 'referral'],
+        // สลักหลัง commission is ledger-sourced (like referral/override), so it
+        // flows through the referral kind's ledger path, not the direct
+        // policy-sourced path. Grouped with referral so it has a home in the UI.
+        self::KIND_REFERRAL => ['override', 'referral', 'endorsement'],
     ];
 
     /**
@@ -2111,11 +2115,12 @@ class CommissionPayoutService
             'base' => 'ค่าคอมมิชชั่นหลัก (จากการขายของตนเอง)',
             'override' => 'ค่าบริหารทีม (Override)',
             'referral' => 'ค่าแนะนำ (Referral)',
+            'endorsement' => 'ค่าคอมสลักหลัง (เพิ่ม/ลดเบี้ย)',
         ];
         $wanted = match ($doc) {
             'direct' => ['base'],
-            'referral' => ['override', 'referral'],
-            default => ['base', 'override', 'referral'],
+            'referral' => ['override', 'referral', 'endorsement'],
+            default => ['base', 'override', 'referral', 'endorsement'],
         };
         $defs = array_intersect_key($allDefs, array_flip($wanted));
         $sections = [];
