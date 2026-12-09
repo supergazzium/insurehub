@@ -141,6 +141,12 @@ class EndorsementController extends ApiController
             'policyStatusAtEndorsement' => $policy->status,
         ], $request->user()?->id);
 
+        // Generate the สลักหลัง money track (a signed payment row + the agent
+        // commission) — the same side-effect the merged premium-coverage path
+        // runs. Without this a ปรับเบี้ย recorded no payment, so the additional
+        // (collect) / refund amount never surfaced in the policy's balance.
+        EndorsementRecorder::syncEndorsementPayment($policy, $event);
+
         return response()->json([
             'message' => 'Premium endorsement recorded.',
             'data' => $this->row($event->load(['user:id,name'])),
@@ -204,6 +210,10 @@ class EndorsementController extends ApiController
             $event->save();
 
             EndorsementRecorder::resyncPremium($policy);
+            // Rebuild the สลักหลัง payment + commission from the edited amounts
+            // (syncEndorsementPayment reverses any prior rows for this event
+            // first, so it stays in sync on edit).
+            EndorsementRecorder::syncEndorsementPayment($policy, $event->fresh());
         });
 
         return response()->json([
