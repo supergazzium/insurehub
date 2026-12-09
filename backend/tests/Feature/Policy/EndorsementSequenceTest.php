@@ -229,4 +229,66 @@ class EndorsementSequenceTest extends TestCase
         $this->assertSame('1# 1/12', $labels[0]);
         $this->assertSame('1# $1 12/12', $labels[11]);
     }
+
+    public function test_premium_increase_endorsement_creates_a_collect_payment(): void
+    {
+        $p = $this->makePolicy(['net_premium' => 10000, 'annual_premium' => 10700]);
+        $this->actingAsAdmin();
+
+        $this->postJson("/api/v1/policies/{$p->id}/endorsements/premium", [
+            'reason' => 'เพิ่มทุน', 'effectiveDate' => now()->toDateString(), 'direction' => 'increase',
+            'additionalPremium' => 500, 'additionalDutyStamp' => 2, 'additionalVat' => 35,
+        ])->assertCreated();
+
+        $pay = \App\Models\PolicyPayment::query()
+            ->where('policy_id', $p->id)
+            ->where('adjustment_kind', \App\Models\PolicyPayment::ADJ_ENDORSEMENT)
+            ->first();
+
+        $this->assertNotNull($pay, 'a ปรับเบี้ย increase must create a สลักหลัง payment row');
+        $this->assertSame(537.0, (float) $pay->amount, 'signed collect amount = net + duty + vat');
+        $this->assertSame(500.0, (float) $pay->net_amount);
+    }
+
+    public function test_premium_decrease_endorsement_creates_a_refund_payment(): void
+    {
+        $p = $this->makePolicy(['net_premium' => 10000, 'annual_premium' => 10700]);
+        $this->actingAsAdmin();
+
+        $this->postJson("/api/v1/policies/{$p->id}/endorsements/premium", [
+            'reason' => 'ลดทุน', 'effectiveDate' => now()->toDateString(), 'direction' => 'decrease',
+            'additionalPremium' => 300, 'additionalVat' => 21,
+        ])->assertCreated();
+
+        $pay = \App\Models\PolicyPayment::query()
+            ->where('policy_id', $p->id)
+            ->where('adjustment_kind', \App\Models\PolicyPayment::ADJ_ENDORSEMENT)
+            ->first();
+
+        $this->assertNotNull($pay);
+        $this->assertSame(-321.0, (float) $pay->amount, 'refund is a negative payment (เงินคืนลูกค้า)');
+    }
+
+    public function test_voiding_a_premium_endorsement_reverses_its_payment(): void
+    {
+        $p = $this->makePolicy(['net_premium' => 10000, 'annual_premium' => 10700]);
+        $this->actingAsAdmin();
+
+        $seq = $this->postJson("/api/v1/policies/{$p->id}/endorsements/premium", [
+            'reason' => 'เพิ่มทุน', 'effectiveDate' => now()->toDateString(), 'direction' => 'increase',
+            'additionalPremium' => 500,
+        ])->assertCreated()->json('data.id');
+
+        $this->assertDatabaseCount('policy_payments', 1);
+
+        $this->postJson("/api/v1/policies/{$p->id}/endorsements/{$seq}/void", ['reason' => 'ยกเลิก'])
+            ->assertOk();
+
+        $live = \App\Models\PolicyPayment::query()
+            ->where('policy_id', $p->id)
+            ->where('adjustment_kind', \App\Models\PolicyPayment::ADJ_ENDORSEMENT)
+            ->whereNull('voided_at')
+            ->count();
+        $this->assertSame(0, $live, 'voiding the endorsement must reverse its payment');
+    }
 }
