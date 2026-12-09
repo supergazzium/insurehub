@@ -154,6 +154,136 @@ class MgmCommissionEngine
         return array_values(array_filter($created));
     }
 
+    /**
+     * Accrue commission for a สลักหลัง (endorsement) premium delta — the SAME
+     * three flows as a normal payment (seller direct + referral upline +
+     * management-differential chain), but on the endorsement's SIGNED net
+     * instead of a collected payment, and every row tagged ENDORSEMENT_COMMISSION
+     * so it reads as an endorsement adjustment in the payout.
+     *
+     * $signedNet is the additional net premium: positive = เพิ่มเบี้ย (commission
+     * flows OUT to seller + upline), negative = ลดเบี้ย/refund (commission is
+     * clawed back from seller + upline). All amounts carry the sign of $signedNet.
+     *
+     * Bypasses accrueForPayment's positive-amount guard + net-premium cap (those
+     * are for collecting the base premium, not for a delta). Idempotent per
+     * payment via upsertLedger's key.
+     *
+     * @return list<CommissionLedger>
+     */
+    public function accrueEndorsementDelta(Policy $policy, PolicyPayment $payment, float $signedNet): array
+    {
+        if ($policy->writing_agent_id === null || abs($signedNet) < 0.005) {
+            return [];
+        }
+        $seller = Agent::query()->find($policy->writing_agent_id);
+        if ($seller === null) {
+            return [];
+        }
+
+        $asOf = $policy->create_date?->toDateString();
+        [$tierId, $referralRate] = $this->resolveTierAndReferralRate($policy);
+        $sellerRankId = $this->rankIdAsOf($seller, $asOf);
+        $sellerMgmtFee = $this->resolveMgmtFeeForAgent($tierId, $sellerRankId);
+
+        $created = [];
+
+        // 1. Seller's own commission on the delta — the policy's hub→agent rate
+        //    (matches the legacy per-policy ENDORSEMENT_COMMISSION) plus the
+        //    seller's own mgmt fee, same composition as DIRECT_COMMISSION.
+        $sellerRate = (float) ($policy->comm_hub_to_agent_rate ?? 0) + $sellerMgmtFee;
+        $created[] = $this->endorsementRow(
+            $policy, $payment, 'seller', (int) $seller->id, (int) $seller->id,
+            $signedNet, $sellerRate, $tierId, $sellerRankId,
+        );
+
+        // 2. Referral fee to the seller's first live upline, on the delta.
+        if ($referralRate > 0) {
+            $upline = $this->firstLiveUpline((int) $seller->id);
+            if ($upline !== null) {
+                $created[] = $this->endorsementRow(
+                    $policy, $payment, 'referral', (int) $upline->id, (int) $seller->id,
+                    $signedNet, $referralRate, $tierId, $this->rankIdAsOf($upline, $asOf),
+                );
+            }
+        }
+
+        // 3. Management differential up the chain, on the delta. Same clamped
+        //    diff-rate ladder as a normal payment (max_passed accumulates from
+        //    the seller's own mgmt fee); each upline's amount carries the sign.
+        $maxPassed = $sellerMgmtFee;
+        $depth = 0;
+        $seen = [(int) $seller->id => true];
+        $currentParentId = $seller->parent_agent_id !== null ? (int) $seller->parent_agent_id : null;
+        while ($currentParentId !== null && $depth < self::MAX_CHAIN_DEPTH) {
+            if (isset($seen[$currentParentId])) {
+                break;
+            }
+            $seen[$currentParentId] = true;
+            $upline = Agent::query()->find($currentParentId);
+            if ($upline === null) {
+                break;
+            }
+            if ($upline->deleted_at !== null || ! (bool) $upline->active) {
+                $currentParentId = $upline->parent_agent_id !== null ? (int) $upline->parent_agent_id : null;
+                $depth++;
+
+                continue;
+            }
+            $uplineRankId = $this->rankIdAsOf($upline, $asOf);
+            $uplineMgmtFee = $this->resolveMgmtFeeForAgent($tierId, $uplineRankId);
+            $diffRate = max(0, $uplineMgmtFee - $maxPassed);
+            if ($diffRate > 0) {
+                $created[] = $this->endorsementRow(
+                    $policy, $payment, "diff:{$upline->id}", (int) $upline->id, (int) $seller->id,
+                    $signedNet, $diffRate, $tierId, $uplineRankId,
+                );
+            }
+            if ($uplineMgmtFee > $maxPassed) {
+                $maxPassed = $uplineMgmtFee;
+            }
+            $currentParentId = $upline->parent_agent_id !== null ? (int) $upline->parent_agent_id : null;
+            $depth++;
+        }
+
+        return array_values(array_filter($created));
+    }
+
+    /**
+     * One ENDORSEMENT_COMMISSION row (signed) for a beneficiary. The $role tag
+     * (seller / referral / diff:<id>) is baked into the idempotency key so the
+     * same upline can receive BOTH a referral and a differential row on one
+     * endorsement payment without the keys colliding.
+     */
+    private function endorsementRow(
+        Policy $policy, PolicyPayment $payment, string $role,
+        int $beneficiaryId, int $sourceId, float $signedNet, float $rate, ?int $tierId, ?int $rankId,
+    ): CommissionLedger {
+        $key = "endorsement:{$role}:payment:{$payment->id}:agent:{$beneficiaryId}";
+        $existing = CommissionLedger::query()->where('idempotency_key', $key)->first();
+        if ($existing !== null) {
+            return $existing;
+        }
+
+        return CommissionLedger::create([
+            'tenant_id' => $policy->tenant_id,
+            'payout_type' => CommissionLedger::TYPE_ENDORSEMENT_COMMISSION,
+            'beneficiary_agent_id' => $beneficiaryId,
+            'policy_id' => $policy->id,
+            'policy_payment_id' => $payment->id,
+            'source_agent_id' => $sourceId,
+            'base_premium' => round($signedNet, 2),
+            'rate_applied' => $rate,
+            'amount' => round($signedNet * $rate, 2),  // signed: + increase, − refund
+            'standard_rate' => $rate,
+            'tier_id' => $tierId,
+            'rank_id_at_accrual' => $rankId,
+            'payer_source' => CommissionLedger::PAYER_INSURER,
+            'idempotency_key' => $key,
+            'status' => CommissionLedger::STATUS_UNSETTLED,
+        ]);
+    }
+
     // ── Rate resolvers ────────────────────────────────────────────────────
 
     /**

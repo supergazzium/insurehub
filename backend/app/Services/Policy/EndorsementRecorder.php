@@ -8,6 +8,7 @@ use App\Models\CommissionLedger;
 use App\Models\Policy;
 use App\Models\PolicyEvent;
 use App\Models\PolicyPayment;
+use App\Services\Commission\MgmCommissionEngine;
 use Illuminate\Support\Facades\DB;
 
 final class EndorsementRecorder
@@ -83,49 +84,15 @@ final class EndorsementRecorder
             'endorsement_event_id' => $event->id,
         ]);
 
-        // Agent commission on the additional net premium (signed), at the
-        // policy's hub→agent rate. Only the AGENT-payable row goes to
-        // commission_ledgers — the insurer→hub margin on an endorsement is the
-        // carrier's receivable side, tracked by commission_receivables, not a
-        // payable ledger, so it is intentionally not written here (avoids the
-        // payout list picking up a non-payable margin row).
-        $agentId = $policy->writing_agent_id;
-        if ($agentId !== null && abs($net) >= 0.005) {
-            $agentRate = (float) ($policy->comm_hub_to_agent_rate ?? 0);
-            self::endorsementLedger($policy, $payment, $agentId, $agentId, $net, $agentRate);
+        // Commission on the additional net premium (signed) flows to BOTH the
+        // seller (direct) AND the upline (referral + management differential) —
+        // the same three flows as a normal payment, just on the สลักหลัง delta:
+        // เพิ่มเบี้ย pays commission out to the whole chain, ลดเบี้ย/refund claws
+        // it back from the whole chain. Delegated to the engine so the
+        // rate/upline/rank logic stays in one place.
+        if (abs($net) >= 0.005) {
+            app(MgmCommissionEngine::class)->accrueEndorsementDelta($policy, $payment, $net);
         }
-    }
-
-    /** The agent ENDORSEMENT_COMMISSION ledger row (idempotent per payment). */
-    private static function endorsementLedger(Policy $policy, PolicyPayment $payment, int $beneficiary, int $source, float $net, float $rate): void
-    {
-        $amount = round($net * $rate, 2);
-        if (abs($amount) < 0.005) {
-            return;
-        }
-        $key = "endorsement-commission:agent:payment:{$payment->id}";
-        if (CommissionLedger::query()->where('idempotency_key', $key)->exists()) {
-            return;
-        }
-        CommissionLedger::create([
-            'tenant_id' => $policy->tenant_id,
-            'payout_type' => CommissionLedger::TYPE_ENDORSEMENT_COMMISSION,
-            'beneficiary_agent_id' => $beneficiary,
-            'policy_id' => $policy->id,
-            'policy_payment_id' => $payment->id,
-            'source_agent_id' => $source,
-            'base_premium' => round($net, 2),
-            'rate_applied' => $rate,
-            'amount' => $amount,                 // signed: + increase, − decrease
-            'standard_rate' => $rate,
-            'tier_id' => null,
-            'rank_id_at_accrual' => $policy->rank_id !== null ? (int) $policy->rank_id : null,
-            // Insurer funds the commission (same as DIRECT_COMMISSION), so this
-            // is agent-payable and shows in the ทำจ่ายค่าคอม list.
-            'payer_source' => CommissionLedger::PAYER_INSURER,
-            'idempotency_key' => $key,
-            'status' => CommissionLedger::STATUS_UNSETTLED,
-        ]);
     }
 
     /** Void the endorsement's payment + its commission ledgers (edit/void path).
