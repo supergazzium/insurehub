@@ -117,6 +117,12 @@ class EndorsementCommissionMatrixTest extends TestCase
             'net_premium' => 20000, 'comm_hub_to_agent_rate' => 0.10, 'status' => 'active',
         ]);
         $this->endorse($policy, 'increase', 2000);
+        // Commission is only payable once the สลักหลัง is collected, so settle it
+        // before asserting tab placement (routing only matters when it's on the list).
+        $pay = $this->endoPayment($policy);
+        $this->postJson("/api/v1/policies/{$policy->id}/payments/{$pay->id}/settle", [
+            'settledDate' => now()->toDateString(), 'method' => 'transfer',
+        ])->assertOk();
 
         $service = app(CommissionPayoutService::class);
         $tid = (int) $this->tenant->id;
@@ -156,5 +162,39 @@ class EndorsementCommissionMatrixTest extends TestCase
             ->whereNull('voided_at')->count();
         $this->assertSame(0, $liveComm, 'void removes the whole-chain endorsement commission');
         $this->assertSame(0, $livePay, 'void reverses the endorsement payment');
+    }
+
+    public function test_endorsement_commission_is_held_off_payout_until_the_payment_is_settled(): void
+    {
+        $upline = $this->payoutAgent(5);
+        $seller = $this->payoutAgent(1, $upline);
+        $policy = $this->makePolicy([
+            'writing_agent_id' => $seller->id, 'product_id' => $this->mgmProduct->id,
+            'net_premium' => 20000, 'comm_hub_to_agent_rate' => 0.10, 'status' => 'active',
+        ]);
+        $this->endorse($policy, 'increase', 2000);
+
+        $service = app(CommissionPayoutService::class);
+        $tid = (int) $this->tenant->id;
+        $hasEndo = fn (int $agentId, string $kind) => collect(
+            $service->agentDetail($tid, $agentId, null, null, $kind)['items'] ?? []
+        )->contains(fn ($i) => ($i['lineType'] ?? '') === 'endorsement');
+
+        // Pending payment → NOT yet payable (invisible on the payout list).
+        $this->assertFalse($hasEndo((int) $seller->id, CommissionPayoutService::KIND_DIRECT),
+            'before settle: seller endorsement commission is NOT on the payout');
+        $this->assertFalse($hasEndo((int) $upline->id, CommissionPayoutService::KIND_REFERRAL),
+            'before settle: upline endorsement commission is NOT on the payout');
+
+        // Record the collection → now it appears.
+        $pay = $this->endoPayment($policy);
+        $this->postJson("/api/v1/policies/{$policy->id}/payments/{$pay->id}/settle", [
+            'settledDate' => now()->toDateString(), 'method' => 'transfer',
+        ])->assertOk();
+
+        $this->assertTrue($hasEndo((int) $seller->id, CommissionPayoutService::KIND_DIRECT),
+            'after settle: seller endorsement commission appears on ค่าคอมขายเอง');
+        $this->assertTrue($hasEndo((int) $upline->id, CommissionPayoutService::KIND_REFERRAL),
+            'after settle: upline endorsement commission appears on ค่าแนะนำ/ทีม');
     }
 }

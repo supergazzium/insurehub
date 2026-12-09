@@ -244,12 +244,26 @@ class CommissionPayoutService
         $q = CommissionLedger::query()
             ->join('policies as p', 'p.id', '=', 'commission_ledgers.policy_id')
             ->join('agents as a', 'a.id', '=', 'commission_ledgers.beneficiary_agent_id')
+            // Link each endorsement commission to the สลักหลัง payment that
+            // generated it, so a NOT-yet-collected/refunded endorsement is held
+            // out of the payout (see the pp.settled_at gate below).
+            ->leftJoin('policy_payments as pp', 'pp.id', '=', 'commission_ledgers.policy_payment_id')
             ->where('commission_ledgers.tenant_id', $tenantId)
             ->where('commission_ledgers.status', CommissionLedger::STATUS_UNSETTLED)
             ->whereNull('commission_ledgers.payout_batch_id')
             ->whereIn('commission_ledgers.payout_type', CommissionLedger::PAYABLE_TYPES)
             ->whereNull('p.deleted_at')
             ->where('p.status', '!=', 'cancelled')
+            // Endorsement commission is payable ONLY after the สลักหลัง money
+            // actually moved — the operator recorded the collection/refund
+            // (pp.settled_at set, not voided). Until then it stays off the payout
+            // list. Non-endorsement rows have no such payment gate.
+            ->where(function ($w): void {
+                $w->where('commission_ledgers.payout_type', '!=', CommissionLedger::TYPE_ENDORSEMENT_COMMISSION)
+                    ->orWhere(function ($e): void {
+                        $e->whereNotNull('pp.settled_at')->whereNull('pp.voided_at');
+                    });
+            })
             // As-of cutoff on the policy's วันแจ้งงาน (created_at): a payout run
             // pays every eligible commission for policies booked up to <to>.
             // `from` is only the batch-label lower bound, NOT a selection gate —
@@ -1396,12 +1410,18 @@ class CommissionPayoutService
         // deduct it from the agent's net this round (collectLines keeps only
         // the POSITIVE endorsement lines as payable, so no double-count here).
         $endoDeducts = CommissionLedger::query()
-            ->where('tenant_id', $tenantId)
-            ->where('beneficiary_agent_id', $agentId)
-            ->where('payout_type', CommissionLedger::TYPE_ENDORSEMENT_COMMISSION)
-            ->where('amount', '<', 0)
-            ->where('status', CommissionLedger::STATUS_UNSETTLED)
-            ->whereNull('payout_batch_id')
+            ->leftJoin('policy_payments as pp', 'pp.id', '=', 'commission_ledgers.policy_payment_id')
+            ->where('commission_ledgers.tenant_id', $tenantId)
+            ->where('commission_ledgers.beneficiary_agent_id', $agentId)
+            ->where('commission_ledgers.payout_type', CommissionLedger::TYPE_ENDORSEMENT_COMMISSION)
+            ->where('commission_ledgers.amount', '<', 0)
+            ->where('commission_ledgers.status', CommissionLedger::STATUS_UNSETTLED)
+            ->whereNull('commission_ledgers.payout_batch_id')
+            // Same gate as the payable side: a ลดเบี้ย clawback only applies once
+            // the refund has actually been paid back (payment settled, not voided).
+            ->whereNotNull('pp.settled_at')
+            ->whereNull('pp.voided_at')
+            ->select('commission_ledgers.*')
             ->get();
         foreach ($endoDeducts as $ledger) {
             $t = CommissionPayoutAdjustment::TYPE_ENDORSEMENT_DEDUCT;
