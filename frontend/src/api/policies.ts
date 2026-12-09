@@ -339,6 +339,19 @@ export interface PolicyPaymentRow {
   voidReason?: string | null
   installmentNo?: number | null
   periodLabel?: string | null
+  /** True = ยอดรอเก็บ/รอคืน (สลักหลัง) — money not yet collected/refunded. */
+  pending?: boolean
+  settledAt?: string | null
+  settledByName?: string | null
+}
+
+export interface SettlePaymentPayload {
+  settledDate: string
+  method?: string | null
+  payee?: 'insurehub' | 'carrier' | null
+  reference?: string | null
+  note?: string | null
+  proofDocumentId?: number | null
 }
 
 export interface PaymentSummary {
@@ -390,6 +403,11 @@ export function createPolicyPayments(policyId: string, payload: CreatePaymentsPa
 }
 export function voidPolicyPayment(policyId: string, paymentId: string, reason: string) {
   return api.post<{ data: PolicyPaymentRow; meta?: PaymentSummary }>(`policies/${policyId}/payments/${paymentId}/void`, { reason })
+}
+/** Confirm a PENDING (ยอดรอเก็บ/รอคืน) payment — records the real
+ *  collection/refund with date/channel/reference/evidence. */
+export function settlePolicyPayment(policyId: string, paymentId: string, payload: SettlePaymentPayload) {
+  return api.post<{ data: PolicyPaymentRow; meta?: PaymentSummary }>(`policies/${policyId}/payments/${paymentId}/settle`, payload)
 }
 export interface PolicyInstallmentRow {
   id: string

@@ -55,6 +55,11 @@ class PolicyPaymentResource extends JsonResource
             'voidedAt' => $this->voided_at?->toIso8601String(),
             'voidedByName' => $this->voidedBy?->name,
             'voidReason' => $this->void_reason,
+            // Pending = money not yet collected/refunded (สลักหลัง rows start
+            // pending until the operator confirms with evidence via /settle).
+            'pending' => $this->settled_at === null,
+            'settledAt' => $this->settled_at?->toIso8601String(),
+            'settledByName' => $this->settledBy?->name,
             'paymentInscompToId' => $this->payment_inscomp_to_id !== null ? (string) $this->payment_inscomp_to_id : null,
             'paymentInscompStatusId' => $this->payment_inscomp_status_id !== null ? (string) $this->payment_inscomp_status_id : null,
             'countSlip' => $this->count_slip !== null ? (int) $this->count_slip : null,

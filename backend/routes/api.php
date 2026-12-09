@@ -413,6 +413,7 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     Route::get('policies/{policy}/installments', [PolicyPaymentController::class, 'installments']);
     Route::post('policies/{policy}/payments', [PolicyPaymentController::class, 'store']);
     Route::post('policies/{policy}/payments/{payment}/void', [PolicyPaymentController::class, 'void'])->whereNumber('payment');
+    Route::post('policies/{policy}/payments/{payment}/settle', [PolicyPaymentController::class, 'settle'])->whereNumber('payment');
     Route::post('policies/{policy}/documents', [PolicyDocumentController::class, 'store']);
     Route::delete('policies/{policy}/documents/{document}', [PolicyDocumentController::class, 'destroy']);
     Route::get('policies/{policy}/events', [PolicyEventController::class, 'index']);

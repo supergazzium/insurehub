@@ -106,6 +106,10 @@ class PolicyPaymentService
                     'note' => $p['note'] ?? null,
                     'proof_document_id' => $p['proofDocumentId'] ?? null,
                     'recorded_by_user_id' => $user->id,
+                    // A normally-recorded payment IS money that moved — settled now.
+                    // (Only สลักหลัง payments start pending; see EndorsementRecorder.)
+                    'settled_at' => now(),
+                    'settled_by_user_id' => $user->id,
                 ]);
                 $this->deducted->record($policy, $payment);
 

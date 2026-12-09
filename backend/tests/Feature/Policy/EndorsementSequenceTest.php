@@ -291,4 +291,52 @@ class EndorsementSequenceTest extends TestCase
             ->count();
         $this->assertSame(0, $live, 'voiding the endorsement must reverse its payment');
     }
+
+    public function test_endorsement_payment_starts_pending_and_can_be_settled(): void
+    {
+        $p = $this->makePolicy(['net_premium' => 10000, 'annual_premium' => 10700]);
+        $this->actingAsAdmin();
+
+        $this->postJson("/api/v1/policies/{$p->id}/endorsements/premium", [
+            'reason' => 'เพิ่มทุน', 'effectiveDate' => now()->toDateString(), 'direction' => 'increase',
+            'additionalPremium' => 500,
+        ])->assertCreated();
+
+        $pay = \App\Models\PolicyPayment::query()
+            ->where('policy_id', $p->id)->where('adjustment_kind', \App\Models\PolicyPayment::ADJ_ENDORSEMENT)->first();
+        $this->assertNotNull($pay);
+        $this->assertNull($pay->settled_at, 'a สลักหลัง payment starts PENDING (รอเก็บ/รอคืน)');
+
+        // The payments list surfaces it as pending.
+        $this->getJson("/api/v1/policies/{$p->id}/payments?withVoided=1")->assertOk()
+            ->assertJsonPath('data.0.pending', true);
+
+        // Settle it — records the real collection with date/channel/reference.
+        $this->postJson("/api/v1/policies/{$p->id}/payments/{$pay->id}/settle", [
+            'settledDate' => now()->toDateString(), 'method' => 'transfer', 'reference' => 'SLIP-1',
+        ])->assertOk()
+            ->assertJsonPath('data.pending', false)
+            ->assertJsonPath('data.reference', 'SLIP-1');
+
+        $this->assertNotNull($pay->fresh()->settled_at, 'settle sets settled_at');
+
+        // Settling again is rejected.
+        $this->postJson("/api/v1/policies/{$p->id}/payments/{$pay->id}/settle", [
+            'settledDate' => now()->toDateString(),
+        ])->assertStatus(422);
+    }
+
+    public function test_a_normal_payment_is_not_pending(): void
+    {
+        $p = $this->makePolicy(['net_premium' => 10000, 'annual_premium' => 10700, 'status' => 'active']);
+        $this->actingAsAdmin();
+
+        $this->postJson("/api/v1/policies/{$p->id}/payments", [
+            'payMode' => 'full', 'payee' => 'insurehub',
+            'payments' => [['paymentDate' => now()->toDateString(), 'amount' => 10700, 'method' => 'transfer']],
+        ])->assertCreated();
+
+        $this->getJson("/api/v1/policies/{$p->id}/payments")->assertOk()
+            ->assertJsonPath('data.0.pending', false);
+    }
 }
