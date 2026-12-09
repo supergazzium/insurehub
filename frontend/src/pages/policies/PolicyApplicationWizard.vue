@@ -36,7 +36,6 @@ import DateInput from '../../components/DateInput.vue'
 import DurationChip from '../../components/DurationChip.vue'
 import RiskFieldRenderer from '../../components/RiskFieldRenderer.vue'
 import EntityPicker from '../../components/EntityPicker.vue'
-import ProductSearchSelect from '../../components/ProductSearchSelect.vue'
 import SearchSelect, { type SearchOption } from '../../components/SearchSelect.vue'
 import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
 import RenewalSourceSearchModal from '../../components/RenewalSourceSearchModal.vue'
@@ -1498,59 +1497,10 @@ function riderLabel(idx: number): string {
   return (typeof name === 'string' && name.trim()) ? name : `${t('policyCreate.riders.title')} #${idx + 1}`
 }
 
-// ── Rider table (independent of riskSchema) ────────────────────────────────
-// Not every product carries a rider field in its risk schema, so we edit
-// form.risk['riders.rows'] directly here. All downstream logic (premium total,
-// per-rider commission, save) already reads from this same array.
-function addRiderRow(): void {
-  const rows = riderRows.value.slice()
-  rows.push({ name: '', premium: 0, notes: '' })
-  form.risk = { ...form.risk, 'riders.rows': rows }
-}
-function removeRiderRow(idx: number): void {
-  const rows = riderRows.value.slice()
-  rows.splice(idx, 1)
-  form.risk = { ...form.risk, 'riders.rows': rows }
-}
-/** Update a plain field (name / premium / notes) on a rider row immutably. */
-function setRiderField(idx: number, key: 'name' | 'premium' | 'notes', raw: string): void {
-  const rows = riderRows.value.slice()
-  if (!rows[idx]) return
-  // Tier-1 #4 — the rider premium is a raw number input (not MoneyInput), so it
-  // used to accept negatives / NaN, corrupting the Life gross and commission math.
-  // Clamp: blank → 0, anything invalid or below 0 → 0.
-  let val: string | number
-  if (key === 'premium') {
-    const n = raw === '' ? 0 : Number(raw)
-    val = Number.isFinite(n) && n > 0 ? n : 0
-  } else {
-    val = raw
-  }
-  rows[idx] = { ...rows[idx], [key]: val }
-  form.risk = { ...form.risk, 'riders.rows': rows }
-}
-function riderField(idx: number, key: 'name' | 'premium' | 'notes'): string | number {
-  const v = riderRows.value[idx]?.[key]
-  if (key === 'premium') return v === null || v === undefined || v === '' ? 0 : Number(v)
-  return typeof v === 'string' ? v : ''
-}
-/** #42 — read a rider row's picked product code (powers the searchable
- *  dropdown's v-model). Stored alongside name so the selection sticks. */
-function riderCode(idx: number): string {
-  const v = riderRows.value[idx]?.productCode
-  return typeof v === 'string' ? v : ''
-}
-/** #42 — a Life rider is picked from the product catalog (carrier-matched,
- *  insure_type=life, mainRider=Rider). Record its code + name onto the row;
- *  premium stays operator-entered (rider premium depends on SA/age). */
-function pickRider(idx: number, row: ProductListRow | null): void {
-  const rows = riderRows.value.slice()
-  if (!rows[idx]) return
-  rows[idx] = row
-    ? { ...rows[idx], productCode: row.code, name: row.name }
-    : { ...rows[idx], productCode: '', name: '' }
-  form.risk = { ...form.risk, 'riders.rows': rows }
-}
+// Rider rows are edited by the risk-schema 'riders' section (RiskFieldRenderer),
+// which owns the add/remove/pick-from-dropdown UI and writes straight into
+// form.risk['riders.rows']. Everything else here (premium total, per-rider
+// commission, save) reads from that same array via `riderRows`.
 
 /** @param gross the VAT/duty-inclusive amount the formula back-solved from;
  *  it becomes รวมเบี้ยที่ต้องชำระ (may include rider premiums for life). */
@@ -2937,82 +2887,19 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
            รายละเอียด. render จาก risk schema เหมือนเดิม แต่เฉพาะ 2 sections
            นี้ (มีเฉพาะสินค้าที่ schema ประกาศไว้ เช่น ประกันชีวิต). -->
       <div v-if="productDetail" class="mt-5 pt-4 border-t border-slate-100">
-        <!-- Only the beneficiaries schema section here. Riders are NOT rendered
-             from the schema — the dedicated สัญญาเพิ่มเติม table below (life-only,
-             with rate/premium columns) is the single rider editor, so including
-             'riders' here would double-render the rider list. -->
+        <!-- ผู้รับผลประโยชน์ + สัญญาเพิ่มเติม (Riders) rendered from the risk
+             schema. The schema 'riders' section is the single rider editor (its
+             product_search dropdown adds/edits rows into form.risk['riders.rows']);
+             the per-rider COMMISSION (rate_inh/rate_ag) lives separately in the
+             commission section. Both 'riders' and 'beneficiaries' only appear for
+             products whose schema declares them (e.g. life). -->
         <RiskFieldRenderer
           :schema="(productDetail.productType?.riskSchema as unknown as RiskSchema | null)"
           v-model="form.risk"
           locale="th"
-          :only="['beneficiaries']"
+          :only="['riders', 'beneficiaries']"
           :product-search-context="productSearchContext"
         />
-
-        <!-- #38 — สัญญาเพิ่มเติม (Riders): เพิ่มได้เฉพาะประกันชีวิตเท่านั้น.
-             Riders are a life-insurance concept; non-life / tax products
-             don't carry them, so the whole block is gated on insureType. -->
-        <div v-if="form.insureType === 'Life'" class="mt-4">
-          <div class="flex items-center justify-between mb-2">
-            <h4 class="text-xs font-medium text-slate-600">
-              {{ t('policyCreate.riders.title') }}
-              <span class="text-slate-400 font-normal ml-1">({{ riderRows.length }})</span>
-            </h4>
-            <button type="button" class="text-xs text-brand-600 hover:text-brand-700 flex items-center gap-1" @click="addRiderRow">
-              <i class="pi pi-plus text-[10px]" /> {{ t('policyCreate.riders.add') }}
-            </button>
-          </div>
-          <div v-if="riderRows.length" class="overflow-x-auto">
-            <table class="min-w-full text-sm">
-              <thead class="text-[10px] text-slate-400 uppercase">
-                <tr>
-                  <th class="text-left px-2 py-1 w-8">#</th>
-                  <th class="text-left px-2 py-1">{{ t('policyCreate.riders.name') }}</th>
-                  <th class="text-right px-2 py-1 w-32">{{ t('policyCreate.riders.premium') }}</th>
-                  <th class="text-left px-2 py-1">{{ t('policyCreate.riders.notes') }}</th>
-                  <th class="w-10"></th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-100">
-                <tr v-for="(_r, idx) in riderRows" :key="idx">
-                  <td class="px-2 py-1 text-slate-400 text-xs">{{ idx + 1 }}</td>
-                  <td class="px-2 py-1">
-                    <!-- #42 — searchable dropdown of this carrier's Life riders.
-                         Falls back to the picked name so existing free-text
-                         rows still render; emits the full product row. -->
-                    <ProductSearchSelect
-                      :model-value="riderCode(idx) || (riderField(idx, 'name') as string)"
-                      :carrier-id="form.carrierId || null"
-                      insure-type="life"
-                      main-rider="Rider"
-                      placeholder="ค้นหาสัญญาเพิ่มเติม…"
-                      :disabled="!form.carrierId"
-                      disabled-hint="เลือกบริษัท/สินค้าหลักก่อน"
-                      @select="(row) => pickRider(idx, row)"
-                      @update:model-value="(v) => { if (!v) pickRider(idx, null) }"
-                    />
-                  </td>
-                  <td class="px-2 py-1">
-                    <input :value="riderField(idx, 'premium')" @input="setRiderField(idx, 'premium', ($event.target as HTMLInputElement).value)"
-                      type="number" step="0.01" min="0" class="w-full border border-slate-200 rounded px-2 py-1 text-right font-mono text-xs" />
-                  </td>
-                  <td class="px-2 py-1">
-                    <input :value="riderField(idx, 'notes')" @input="setRiderField(idx, 'notes', ($event.target as HTMLInputElement).value)"
-                      class="w-full border border-slate-200 rounded px-2 py-1" />
-                  </td>
-                  <td class="px-2 py-1 text-right">
-                    <button type="button" class="text-rose-500 hover:text-rose-700 p-1" @click="removeRiderRow(idx)">
-                      <i class="pi pi-trash text-xs" />
-                    </button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div v-else class="text-xs text-slate-400 border border-dashed border-slate-200 rounded-lg px-3 py-3 text-center">
-            ยังไม่มีสัญญาเพิ่มเติม — กด “เพิ่ม”
-          </div>
-        </div>
       </div>
     </section>
 
