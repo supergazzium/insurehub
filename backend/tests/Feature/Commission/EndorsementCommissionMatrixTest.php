@@ -1,0 +1,160 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature\Commission;
+
+use App\Models\CommissionLedger;
+use App\Models\Policy;
+use App\Models\PolicyPayment;
+use App\Services\Commission\CommissionPayoutService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Feature\Commission\Concerns\BuildsPayoutScenario;
+use Tests\Feature\Policy\Concerns\BuildsPolicyFixtures;
+use Tests\TestCase;
+
+/**
+ * Full test-case matrix for a สลักหลัง (เพิ่ม/ลดเบี้ย) and its commission:
+ * the signed payment, the signed commission to BOTH the seller (direct) and the
+ * upline (referral), and which payout tab each lands on.
+ */
+class EndorsementCommissionMatrixTest extends TestCase
+{
+    use BuildsPayoutScenario;
+    use BuildsPolicyFixtures;
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->buildFixtures();
+        $this->seedMgm();
+    }
+
+    /** Record a ปรับเบี้ย endorsement via the controller, return the event id. */
+    private function endorse(Policy $p, string $direction, float $net, float $duty = 0, float $vat = 0): array
+    {
+        $this->actingAsAdmin();
+        $res = $this->postJson("/api/v1/policies/{$p->id}/endorsements/premium", [
+            'reason' => "TC {$direction}", 'effectiveDate' => now()->toDateString(),
+            'direction' => $direction, 'additionalPremium' => $net, 'additionalDutyStamp' => $duty, 'additionalVat' => $vat,
+        ])->assertCreated();
+
+        return $res->json('data');
+    }
+
+    private function endoPayment(Policy $p): ?PolicyPayment
+    {
+        return PolicyPayment::query()
+            ->where('policy_id', $p->id)->where('adjustment_kind', PolicyPayment::ADJ_ENDORSEMENT)
+            ->orderByDesc('id')->first();
+    }
+
+    private function endoCommission(Policy $p, int $agentId): float
+    {
+        return (float) CommissionLedger::query()
+            ->where('policy_id', $p->id)->where('payout_type', CommissionLedger::TYPE_ENDORSEMENT_COMMISSION)
+            ->where('beneficiary_agent_id', $agentId)->sum('amount');
+    }
+
+    public function test_increase_adds_signed_payment_plus_commission_to_seller_and_upline(): void
+    {
+        // Lv5 upline over a Lv1 seller: TIER_FULL referral 1% to the upline; the
+        // upline's mgmt fee also drives a differential. Seller hub→agent = 10%.
+        $upline = $this->payoutAgent(5);
+        $seller = $this->payoutAgent(1, $upline);
+        $policy = $this->makePolicy([
+            'writing_agent_id' => $seller->id, 'product_id' => $this->mgmProduct->id,
+            'net_premium' => 20000, 'comm_hub_to_agent_rate' => 0.10, 'status' => 'active',
+        ]);
+
+        // เพิ่มเบี้ย net 2000 (+10 duty +140 vat → +2150 total).
+        $this->endorse($policy, 'increase', 2000, 10, 140);
+
+        // Payment: signed + pending.
+        $pay = $this->endoPayment($policy);
+        $this->assertNotNull($pay);
+        $this->assertSame(2150.0, (float) $pay->amount, 'เพิ่มเบี้ย → +total collected');
+        $this->assertSame(2000.0, (float) $pay->net_amount);
+        $this->assertNull($pay->settled_at, 'starts pending (รอเก็บ)');
+
+        // Commission: seller (direct) positive = 2000 × 0.10.
+        $this->assertEqualsWithDelta(200.0, $this->endoCommission($policy, $seller->id), 0.01,
+            'seller endorsement commission = net × hub→agent rate');
+        // Upline gets a positive endorsement commission (referral + differential).
+        $this->assertGreaterThan(0, $this->endoCommission($policy, $upline->id),
+            'upline also earns on an increase');
+    }
+
+    public function test_decrease_subtracts_signed_payment_and_claws_commission_from_both(): void
+    {
+        $upline = $this->payoutAgent(5);
+        $seller = $this->payoutAgent(1, $upline);
+        $policy = $this->makePolicy([
+            'writing_agent_id' => $seller->id, 'product_id' => $this->mgmProduct->id,
+            'net_premium' => 20000, 'comm_hub_to_agent_rate' => 0.10, 'status' => 'active',
+        ]);
+
+        // ลดเบี้ย net 1000 (+70 vat) → refund.
+        $this->endorse($policy, 'decrease', 1000, 0, 70);
+
+        $pay = $this->endoPayment($policy);
+        $this->assertSame(-1070.0, (float) $pay->amount, 'ลดเบี้ย → negative payment (คืนลูกค้า)');
+        $this->assertNull($pay->settled_at, 'starts pending (รอคืน)');
+
+        $this->assertEqualsWithDelta(-100.0, $this->endoCommission($policy, $seller->id), 0.01,
+            'seller commission clawed back −1000 × 0.10');
+        $this->assertLessThan(0, $this->endoCommission($policy, $upline->id),
+            'upline commission clawed back too');
+    }
+
+    public function test_seller_endorsement_shows_on_direct_tab_upline_on_referral(): void
+    {
+        $upline = $this->payoutAgent(5);
+        $seller = $this->payoutAgent(1, $upline);
+        $policy = $this->makePolicy([
+            'writing_agent_id' => $seller->id, 'product_id' => $this->mgmProduct->id,
+            'net_premium' => 20000, 'comm_hub_to_agent_rate' => 0.10, 'status' => 'active',
+        ]);
+        $this->endorse($policy, 'increase', 2000);
+
+        $service = app(CommissionPayoutService::class);
+        $tid = (int) $this->tenant->id;
+
+        $sellerDirect = $service->agentDetail($tid, (int) $seller->id, null, null, CommissionPayoutService::KIND_DIRECT);
+        $sellerReferral = $service->agentDetail($tid, (int) $seller->id, null, null, CommissionPayoutService::KIND_REFERRAL);
+        $uplineReferral = $service->agentDetail($tid, (int) $upline->id, null, null, CommissionPayoutService::KIND_REFERRAL);
+        $uplineDirect = $service->agentDetail($tid, (int) $upline->id, null, null, CommissionPayoutService::KIND_DIRECT);
+
+        $hasEndo = fn (array $d) => collect($d['items'] ?? [])->contains(fn ($i) => ($i['lineType'] ?? '') === 'endorsement');
+
+        $this->assertTrue($hasEndo($sellerDirect), "seller's endorsement commission is on the DIRECT tab (ค่าคอมขายเอง)");
+        $this->assertFalse($hasEndo($sellerReferral), "seller's endorsement is NOT on the referral tab");
+        $this->assertTrue($hasEndo($uplineReferral), "upline's endorsement commission is on the REFERRAL tab (ค่าแนะนำ/ทีม)");
+        $this->assertFalse($hasEndo($uplineDirect), "upline's endorsement is NOT on the direct tab");
+    }
+
+    public function test_void_reverses_payment_and_commission_for_the_whole_chain(): void
+    {
+        $upline = $this->payoutAgent(5);
+        $seller = $this->payoutAgent(1, $upline);
+        $policy = $this->makePolicy([
+            'writing_agent_id' => $seller->id, 'product_id' => $this->mgmProduct->id,
+            'net_premium' => 20000, 'comm_hub_to_agent_rate' => 0.10, 'status' => 'active',
+        ]);
+        $ev = $this->endorse($policy, 'increase', 2000);
+
+        $this->assertGreaterThan(0, CommissionLedger::query()
+            ->where('policy_id', $policy->id)->where('payout_type', CommissionLedger::TYPE_ENDORSEMENT_COMMISSION)->count());
+
+        $this->postJson("/api/v1/policies/{$policy->id}/endorsements/{$ev['id']}/void", ['reason' => 'ยกเลิก'])->assertOk();
+
+        $liveComm = CommissionLedger::query()
+            ->where('policy_id', $policy->id)->where('payout_type', CommissionLedger::TYPE_ENDORSEMENT_COMMISSION)->count();
+        $livePay = PolicyPayment::query()
+            ->where('policy_id', $policy->id)->where('adjustment_kind', PolicyPayment::ADJ_ENDORSEMENT)
+            ->whereNull('voided_at')->count();
+        $this->assertSame(0, $liveComm, 'void removes the whole-chain endorsement commission');
+        $this->assertSame(0, $livePay, 'void reverses the endorsement payment');
+    }
+}
