@@ -58,6 +58,9 @@ class ProductTypeSeeder extends Seeder
         ['MARINE',                 'ประกันขนส่งทางเรือ (Marine)',    'Marine Cargo (Sea)',             'Marine', 'TIER_PARTIAL', 160, 'fire'],
         ['CARGO_LAND',             'ประกันขนส่งทางบก',               'Cargo (Land)',                   'Marine', 'TIER_PARTIAL', 165, 'cargo_land'],
         ['MISC',                   'MISC',                            'Miscellaneous',                  'Other', 'TIER_DIRECT_ONLY', 170, 'misc'],
+        // ประกันภาษี (ต่อภาษีรถ via DLT) is vehicle-based, so it uses the motor
+        // kind → shows ยี่ห้อ/รุ่น/ทะเบียน/ปีจดทะเบียน like a motor policy.
+        ['TAX_VEHICLE',            'ภาษีรถ',                         'Vehicle Tax',                    'Other', 'TIER_DIRECT_ONLY', 175, 'motor'],
         ['HEALTH_ADULT',           'ประกันสุขภาพผู้ใหญ่',             'Health (Adult)',                 'Health', 'TIER_PARTIAL', 180, 'health'],
         ['HEALTH_CHILD',           'ประกันสุขภาพเด็ก',                'Health (Child)',                 'Health', 'TIER_PARTIAL', 190, 'health'],
         ['GROUP_ACCIDENT',         'ประกันกลุ่ม อุบัติเหตุ',           'Group Accident',                 'Group', 'TIER_DIRECT_ONLY', 200, 'health'],
