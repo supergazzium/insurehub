@@ -33,10 +33,10 @@ jobs:
           echo "APP_KEY=base64:Y2ktdGVzdC1rZXktMzItYnl0ZXMtc3RhdGljLWFiY2Q=" >> backend/.env
 
       - name: Build images
-        run: docker compose build --pull
+        run: docker compose --profile full build --pull
 
       - name: Boot stack
-        run: docker compose up -d
+        run: docker compose --profile full up -d
 
       - name: Wait for MySQL healthcheck
         run: |
@@ -82,4 +82,4 @@ jobs:
 
       - name: Tear down
         if: always()
-        run: docker compose down -v
+        run: docker compose --profile full down -v
