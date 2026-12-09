@@ -2339,6 +2339,10 @@ async function hydrateFromDraft(id: string, renewMode = false, preset?: Record<s
           email: String(c.email ?? ''),
           province: String(c.province ?? ''),
           gender: String(c.gender ?? ''),
+          // Carry the insured's birthdate so the "ถึงอายุ" coverage-end preview
+          // can compute (birth + ถึงอายุ). Omitting it left coverageEndPreview
+          // null on edit — the computed end date never showed.
+          birthDate: (c.birthDate as string) || undefined,
           assignedAgentId: null,
           assignedAgentCode: null,
           assignedAgentName: '',
