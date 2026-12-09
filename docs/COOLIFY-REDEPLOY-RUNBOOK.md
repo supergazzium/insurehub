@@ -1,8 +1,128 @@
-# Coolify Redeploy Runbook — migrated data
+# Coolify Redeploy Runbook
 
-Step-by-step to get the current (fully-fixed) migrated dataset onto Coolify.
-Run top to bottom. **I (Claude) cannot reach your Coolify/prod — you run every
-step here.** Verify with `docs/REDEPLOY-TEST-PLAN.html` at the end.
+**I (Claude) cannot reach your Coolify/prod — you run every step here.**
+
+---
+
+## Which round is this? (read first)
+
+There are **two kinds** of redeploy. Pick the right one — they are NOT the same
+and mixing them corrupts prod.
+
+| | **A. Data round** | **B. Code-only round** |
+|---|---|---|
+| When | A fresh migrated dump must replace prod data | Only app code + schema changed; prod data stays |
+| You do | Restore a `.sql.gz` dump (drop + restore) | `git push` → redeploy → **`php artisan migrate`** |
+| `artisan migrate` | **NO** (the dump already contains every backfill) | **YES** (new migrations must run on the live data) |
+| Restore a dump | **YES** | **NO** (never drop/restore — you'd lose live edits) |
+| Parity checksum | **YES** (§7b) | No (data is unchanged; just verify the app boots) |
+| Section to follow | **§0–§8 below** | **"Code-only redeploy" (right here)** |
+
+> How to tell: if someone handed you a new `insurehub_migrated_*.sql.gz` to load,
+> it's **A**. If you're just shipping merged PRs (no new dump), it's **B**.
+
+---
+
+## Code-only redeploy (Round B)
+
+Ship merged `main` to prod when **no new data dump** is involved — code and/or
+new migrations only. The live prod data is kept; new migrations run on top of it.
+
+### B-0. Know what's pending
+
+New migrations since the last prod deploy are what make this round need
+`migrate`. Current pending set (as of this writing — all additive/safe):
+
+| Migration | What it does | Safe? |
+|---|---|---|
+| `…_widen_policy_events_type` | varchar(32)→(48) on policy_events.type | ✅ widen column |
+| `…_add_endorsement_event_to_policy_payments` | nullable FK endorsement_event_id | ✅ additive |
+| `…_backfill_approved_date_from_app_date` | fill approved_date = app_date where null | ✅ idempotent data backfill |
+| `…_add_settled_at_to_policy_payments` | settled_at / settled_by_user_id; backfill existing → settled | ✅ additive + idempotent backfill |
+
+The authoritative list is always `php artisan migrate:status` on prod (see B-3) —
+run it and trust it over any table in this doc.
+
+### B-1. Deploy the code (both services)
+
+Code changes touch **both** frontend and backend this round.
+
+- **Frontend** (Coolify → frontend → **Redeploy**) — all merged UI changes.
+- **Backend** (Coolify → backend → **Redeploy**, then **Restart** for OPcache
+  `validate_timestamps=Off`) — controllers / services / resources.
+
+If the GitHub `Deploy` workflow still can't fire the Coolify webhooks
+(`COOLIFY_*_WEBHOOK` unset), redeploy each service manually in Coolify.
+
+Confirm the backend came up: open `https://<your-domain>/up` → expect `200`.
+
+### B-2. ⚠️ Back up prod BEFORE migrating (safety net)
+
+Migrations run against live data, so snapshot it first (same command as §3):
+
+```bash
+# In the Coolify MySQL container terminal:
+mysqldump -u root -p --default-character-set=utf8mb4 \
+  --single-transaction --quick --routines --triggers --no-tablespaces \
+  insurehub | gzip > /tmp/insurehub_prod_backup_$(date +%Y%m%d_%H%M).sql.gz
+# copy it off the container to a safe place.
+```
+
+### B-3. Run migrations (this is the step that differs from Round A)
+
+```bash
+# In the Coolify BACKEND container terminal:
+php artisan migrate:status        # review what's pending FIRST
+php artisan migrate --force       # run it (this round DOES migrate)
+php artisan config:clear
+php artisan cache:clear
+php artisan route:clear
+# NO db:seed. NO *backfill* artisan commands. NO collapse/fold.
+# The migrations themselves carry the only backfills needed.
+```
+
+(Restart the backend service in Coolify after if OPcache didn't pick up the new
+code — same gotcha as local.)
+
+### B-4. Verify (app-level, data is unchanged)
+
+1. **Login** `admin@insurehub.co.th` → dashboard loads; counts look like prod's
+   current numbers (they should NOT change — no data was restored).
+2. **Migrations applied** — `php artisan migrate:status` shows every row `Ran`.
+3. **Smoke the shipped features**, e.g. for the current batch:
+   - Policy edit → **วันที่สมัคร** = create_date, **วันที่อนุมัติ** = approved_date.
+   - Record a ปรับเบี้ย สลักหลัง → a payment row appears **as pending**
+     (รอเก็บ/รอคืน), and **บันทึกการรับ/การคืน** settles it with a slip.
+   - That same endorsement creates commission for **both** the seller and the
+     upline (ทำจ่ายค่าคอม), signed (เพิ่ม→จ่าย / ลด→หักคืน).
+   - Access Control → **สร้างผู้ใช้** creates a login + assigns a role.
+   - A customer/carrier list row opens in **one** new tab (not two).
+4. **PII still decrypts** — open an agent's ข้อมูลส่วนตัว; bank account reads
+   normally (migrations don't touch APP_KEY, but confirm nothing regressed).
+
+### B-5. Rollback (if a migration or smoke test fails)
+
+```bash
+# restore the B-2 backup (drops the partially-migrated state):
+mysql -u root -p -e "DROP DATABASE insurehub; CREATE DATABASE insurehub CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+gunzip -c /tmp/insurehub_prod_backup_YYYYMMDD_HHMM.sql.gz | mysql -u root -p insurehub
+php artisan config:clear && php artisan cache:clear
+```
+
+Then redeploy the previous image tag in Coolify, or `git revert` the offending
+PR and redeploy.
+
+### B — what NOT to do
+
+- ❌ Restore a data dump / drop+recreate the DB (Round A only — you'd wipe live edits).
+- ❌ `php artisan key:generate` (breaks PII decryption).
+- ❌ `php artisan db:seed` or any `*backfill*` / collapse / fold command.
+- ❌ Skip `migrate` — the new columns/tables won't exist and the app 500s.
+
+---
+
+> Everything below is **Round A (data round)** — restoring a migrated dump.
+> Skip it entirely for a code-only redeploy.
 
 ---
 
