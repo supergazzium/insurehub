@@ -30,7 +30,7 @@ class PolicyPaymentController extends ApiController
             : $policy->payments();
 
         $rows = $query
-            ->with(['user:id,name', 'voidedBy:id,name', 'proof:id,file_name', 'installment'])
+            ->with(['user:id,name', 'voidedBy:id,name', 'settledBy:id,name', 'proof:id,file_name', 'installment'])
             ->orderByDesc('payment_date')
             ->orderByDesc('id')
             ->get()
@@ -117,6 +117,67 @@ class PolicyPaymentController extends ApiController
         $voided->setRelation('policy', $policy);
 
         return (new PolicyPaymentResource($voided))
+            ->additional(['meta' => $this->summary($policy->refresh())])
+            ->response();
+    }
+
+    /**
+     * Confirm a PENDING payment (ยอดรอเก็บ/รอคืน) — records the actual
+     * collection/refund with its date, channel, reference and slip/evidence.
+     * Only สลักหลัง (endorsement) payments are created pending; this is how the
+     * operator marks that the money really moved.
+     */
+    public function settle(Request $request, Policy $policy, int $payment): JsonResponse
+    {
+        $this->authorizeTenant($request, $policy);
+        Gate::authorize('payments.record');
+
+        $data = $request->validate([
+            'settledDate' => ['required', 'date'],
+            'method' => ['sometimes', 'nullable', 'string', 'max:40'],
+            'payee' => ['sometimes', 'nullable', 'in:insurehub,carrier'],
+            'reference' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'note' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'proofDocumentId' => [
+                'sometimes', 'nullable',
+                Rule::exists('policy_documents', 'id')->where('policy_id', $policy->id)->where('type', 'receipt'),
+            ],
+        ], [
+            'settledDate.required' => 'กรุณาระบุวันที่จ่าย/คืนเงิน',
+        ]);
+
+        $row = PolicyPayment::withoutGlobalScopes()->where('policy_id', $policy->id)->findOrFail($payment);
+        if ($row->voided_at !== null) {
+            abort(422, 'รายการนี้ถูกยกเลิกแล้ว');
+        }
+        if ($row->settled_at !== null) {
+            abort(422, 'รายการนี้บันทึกการจ่าย/คืนแล้ว');
+        }
+
+        $row->fill([
+            'settled_at' => now(),
+            'settled_by_user_id' => $request->user()?->id,
+            'payment_date' => $data['settledDate'],
+        ]);
+        if (array_key_exists('method', $data) && $data['method']) {
+            $row->method = $data['method'];
+        }
+        if (array_key_exists('payee', $data) && $data['payee']) {
+            $row->payee = $data['payee'];
+        }
+        if (array_key_exists('reference', $data) && $data['reference'] !== null) {
+            $row->reference = $data['reference'];
+        }
+        if (array_key_exists('note', $data) && $data['note'] !== null) {
+            $row->note = $data['note'];
+        }
+        if (array_key_exists('proofDocumentId', $data) && $data['proofDocumentId'] !== null) {
+            $row->proof_document_id = $data['proofDocumentId'];
+        }
+        $row->save();
+        $row->setRelation('policy', $policy);
+
+        return (new PolicyPaymentResource($row))
             ->additional(['meta' => $this->summary($policy->refresh())])
             ->response();
     }

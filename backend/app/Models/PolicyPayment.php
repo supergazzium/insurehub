@@ -47,7 +47,15 @@ class PolicyPayment extends Model
         'vat_amount' => 'decimal:2',
         'adjustment_amount' => 'decimal:2',
         'voided_at' => 'datetime',
+        'settled_at' => 'datetime',
     ];
+
+    /** True when the money has NOT actually moved yet — a ยอดรอเก็บ/รอคืน
+     *  (currently only สลักหลัง payments start this way). */
+    public function isPending(): bool
+    {
+        return $this->settled_at === null;
+    }
 
     protected static function booted(): void
     {
@@ -100,6 +108,11 @@ class PolicyPayment extends Model
     public function voidedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'voided_by_user_id');
+    }
+
+    public function settledBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'settled_by_user_id');
     }
 
     public function proof(): BelongsTo

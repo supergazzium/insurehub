@@ -2,8 +2,8 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { paymentMethodLabel } from '../../utils/paymentTypes'
 import {
-  downloadPolicyDocument, fetchPolicyPayments, voidPolicyPayment,
-  fetchPolicyInstallments, createPolicyPayments,
+  downloadPolicyDocument, fetchPolicyPayments, voidPolicyPayment, settlePolicyPayment,
+  uploadPolicyDocument, fetchPolicyInstallments, createPolicyPayments,
   type PaymentSummary, type PolicyPaymentRow, type PolicyInstallmentRow,
 } from '../../api/policies'
 import { ApiError } from '../../api/client'
@@ -263,6 +263,63 @@ async function openSlip(row: PolicyPaymentRow): Promise<void> {
     notify('error', 'เปิดไฟล์สลิปไม่สำเร็จ')
   }
 }
+
+// ── Settle a PENDING (ยอดรอเก็บ/รอคืน) payment — สลักหลัง rows ────────────────
+const settleTarget = ref<PolicyPaymentRow | null>(null)
+const settleSaving = ref(false)
+const settleError = ref<string | null>(null)
+const settleForm = ref({ date: '', method: 'transfer', reference: '', note: '', proofDocumentId: null as number | null, proofName: '' as string })
+function startSettle(row: PolicyPaymentRow): void {
+  settleTarget.value = row
+  settleError.value = null
+  settleForm.value = {
+    date: new Date().toISOString().slice(0, 10),
+    method: row.method || 'transfer',
+    reference: row.reference || '',
+    note: '',
+    proofDocumentId: null,
+    proofName: '',
+  }
+}
+/** True when the pending amount is a refund (negative) — คืนเงินลูกค้า. */
+const settleIsRefund = computed(() => (settleTarget.value?.amount ?? 0) < 0)
+async function onSettleFile(e: Event): Promise<void> {
+  const file = (e.target as HTMLInputElement).files?.[0]
+  if (!file || !props.policyId) return
+  settleSaving.value = true
+  try {
+    const res = await uploadPolicyDocument(props.policyId, 'receipt', file)
+    settleForm.value.proofDocumentId = Number(res.data.id)
+    settleForm.value.proofName = res.data.fileName
+  } catch (err) {
+    settleError.value = apiMessage(err)
+  } finally {
+    settleSaving.value = false
+  }
+}
+async function submitSettle(): Promise<void> {
+  if (!props.policyId || !settleTarget.value || settleSaving.value) return
+  if (!settleForm.value.date) { settleError.value = 'กรุณาระบุวันที่จ่าย/คืนเงิน'; return }
+  settleSaving.value = true
+  settleError.value = null
+  try {
+    await settlePolicyPayment(props.policyId, settleTarget.value.id, {
+      settledDate: settleForm.value.date,
+      method: settleForm.value.method || null,
+      reference: settleForm.value.reference.trim() || null,
+      note: settleForm.value.note.trim() || null,
+      proofDocumentId: settleForm.value.proofDocumentId,
+    })
+    settleTarget.value = null
+    notify('ok', settleIsRefund.value ? 'บันทึกการคืนเงินแล้ว' : 'บันทึกการรับเงินแล้ว')
+    await load()
+    emit('changed')
+  } catch (e) {
+    settleError.value = apiMessage(e)
+  } finally {
+    settleSaving.value = false
+  }
+}
 </script>
 
 <template>
@@ -426,6 +483,19 @@ async function openSlip(row: PolicyPaymentRow): Promise<void> {
                 </td>
                 <td class="py-2 pl-3 text-right whitespace-nowrap">
                   <span v-if="r.voidedAt" class="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-rose-50 text-rose-600 ring-1 ring-rose-200">ยกเลิกแล้ว</span>
+                  <template v-else-if="r.pending">
+                    <!-- สลักหลัง: ยอดรอเก็บ/รอคืน — operator confirms the real money move. -->
+                    <div class="flex flex-col items-end gap-1">
+                      <span :class="['inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ring-1',
+                        r.amount < 0 ? 'bg-amber-50 text-amber-700 ring-amber-200' : 'bg-sky-50 text-sky-700 ring-sky-200']">
+                        {{ r.amount < 0 ? 'รอคืนเงิน' : 'รอเก็บเงิน' }}
+                      </span>
+                      <button type="button" class="text-xs text-brand-600 hover:text-brand-800" :data-testid="`payment-settle-${r.id}`" @click="startSettle(r)">
+                        <i class="pi pi-check-circle mr-1 text-[10px]" />{{ r.amount < 0 ? 'บันทึกการคืน' : 'บันทึกการรับ' }}
+                      </button>
+                      <button v-if="canVoid" type="button" class="text-[11px] text-slate-400 hover:text-rose-600" @click="startVoid(r)">ยกเลิก</button>
+                    </div>
+                  </template>
                   <button v-else-if="canVoid" type="button" class="text-xs text-slate-500 hover:text-rose-600" :data-testid="`payment-void-${r.id}`" @click="startVoid(r)">
                     <i class="pi pi-ban mr-1 text-[10px]" />ยกเลิกรายการ
                   </button>
@@ -510,6 +580,61 @@ async function openSlip(row: PolicyPaymentRow): Promise<void> {
           <button type="button" :disabled="voidSaving" data-testid="payment-void-confirm"
             class="px-4 py-1.5 rounded-lg text-sm bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50" @click="submitVoid">
             <i :class="voidSaving ? 'pi pi-spin pi-spinner' : 'pi pi-ban'" class="text-xs mr-1" />ยืนยันยกเลิกรายการ
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Settle a pending สลักหลัง payment (record the real collection/refund) -->
+    <div v-if="settleTarget" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" data-testid="payment-settle-dialog"
+      @click.self="!settleSaving && (settleTarget = null)">
+      <div class="bg-white rounded-xl shadow-xl w-full max-w-md p-5">
+        <h3 class="font-semibold text-slate-900">
+          {{ settleIsRefund ? 'บันทึกการคืนเงิน (สลักหลัง)' : 'บันทึกการรับเงิน (สลักหลัง)' }}
+        </h3>
+        <p class="mt-1 text-xs text-slate-500">
+          {{ settleIsRefund ? 'คืนเงินให้ลูกค้า' : 'เก็บเงินเพิ่มจากลูกค้า' }} จำนวน
+          <span class="font-medium text-slate-700">฿{{ fmt(Math.abs(settleTarget.amount)) }}</span>
+          — บันทึกวันที่ ช่องทาง และแนบหลักฐาน
+        </p>
+        <div class="mt-3 grid grid-cols-2 gap-3">
+          <label class="block text-xs font-medium text-slate-700">วันที่ {{ settleIsRefund ? 'คืนเงิน' : 'รับเงิน' }} <span class="text-rose-500">*</span>
+            <input v-model="settleForm.date" type="date" data-testid="settle-date"
+              class="mt-1 w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+          </label>
+          <label class="block text-xs font-medium text-slate-700">ช่องทาง
+            <select v-model="settleForm.method" class="mt-1 w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm">
+              <option value="transfer">โอนเงิน</option>
+              <option value="cash">เงินสด</option>
+              <option value="credit_card">บัตรเครดิต</option>
+              <option value="cheque">เช็ค</option>
+            </select>
+          </label>
+        </div>
+        <label class="mt-3 block text-xs font-medium text-slate-700">อ้างอิง (เลขที่สลิป / ธุรกรรม)
+          <input v-model="settleForm.reference" type="text" maxlength="255" placeholder="เช่น เลขอ้างอิงการโอน"
+            class="mt-1 w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+        </label>
+        <label class="mt-3 block text-xs font-medium text-slate-700">หมายเหตุ
+          <input v-model="settleForm.note" type="text" maxlength="1000"
+            class="mt-1 w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+        </label>
+        <div class="mt-3">
+          <span class="block text-xs font-medium text-slate-700">หลักฐาน (สลิป / ไฟล์)</span>
+          <div class="mt-1 flex items-center gap-2">
+            <label class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50">
+              <i class="pi pi-upload text-[10px]" /> เลือกไฟล์
+              <input type="file" class="hidden" accept=".pdf,.jpg,.jpeg,.png,.webp" :disabled="settleSaving" @change="onSettleFile" />
+            </label>
+            <span v-if="settleForm.proofName" class="min-w-0 truncate text-[11px] text-emerald-700"><i class="pi pi-check text-[10px]" /> {{ settleForm.proofName }}</span>
+          </div>
+        </div>
+        <p v-if="settleError" class="mt-2 text-xs text-rose-600"><i class="pi pi-exclamation-circle mr-1" />{{ settleError }}</p>
+        <div class="mt-4 flex justify-end gap-2">
+          <button type="button" :disabled="settleSaving" class="px-3 py-1.5 rounded-lg text-sm text-slate-600 hover:bg-slate-100 disabled:opacity-50" @click="settleTarget = null">ยกเลิก</button>
+          <button type="button" :disabled="settleSaving" data-testid="payment-settle-confirm"
+            class="px-4 py-1.5 rounded-lg text-sm bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-50" @click="submitSettle">
+            <i :class="settleSaving ? 'pi pi-spin pi-spinner' : 'pi pi-check'" class="text-xs mr-1" />{{ settleIsRefund ? 'ยืนยันคืนเงิน' : 'ยืนยันรับเงิน' }}
           </button>
         </div>
       </div>

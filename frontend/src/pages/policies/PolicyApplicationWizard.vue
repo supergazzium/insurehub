@@ -1278,6 +1278,9 @@ const expectedPremium = computed<ExpectedPremium>(() => ({
 
 // ── สลักหลัง (endorsement) — history + premium-increase modal ─────────────
 const showEndorsementModal = ref(false)
+// Bumped to force the payment panel to reload (e.g. after an endorsement adds
+// a pending payment row) without a manual page refresh.
+const paymentPanelKey = ref(0)
 const endorsements = ref<Endorsement[]>([])
 const endorsementNextSeq = ref<number | null>(null)
 const endorsementSaving = ref(false)
@@ -1411,6 +1414,10 @@ async function submitEndorsement(payload: EndorsementSubmit): Promise<void> {
     // payment total reflect the new figures, then refresh the history list.
     await hydrateFromDraft(draftId.value)
     await loadEndorsements()
+    // An endorsement creates/updates a pending สลักหลัง payment row — bump the
+    // payment panel's key so it reloads and the new row shows without a manual
+    // page refresh.
+    paymentPanelKey.value++
     flash.value = editingEndorsementId.value ? t('endorsement.updated') : t('endorsement.saved')
     editingEndorsementId.value = null
     endorsementInitial.value = null
@@ -3276,6 +3283,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
          InstallmentSchedule::plan(). Passing form.mainPremium alone dropped a
          life policy's rider premiums from each งวด of the plan preview. -->
     <PolicyPaymentPanel
+      :key="paymentPanelKey"
       :policy-id="draftId"
       :disabled="!form.customerId"
       :expected="expectedPremium"
