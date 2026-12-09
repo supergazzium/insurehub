@@ -6,8 +6,20 @@
 #     cp backend/.env.example backend/.env
 #     docker compose up --build
 #
-# and get a working stack with MySQL 8 + backend + frontend. Prod
-# deployments are done via Coolify per Dockerfile.
+# and get a working stack with MySQL 8 + backend.
+#
+# FRONTEND: run the Vite dev server on the host instead of a container —
+#
+#     cd frontend && npm install && npm run dev   # serves http://localhost:5173
+#
+# The frontend is intentionally NOT a default service: a baked nginx build
+# bound to 5173 would shadow the Vite dev server (same port) and silently
+# serve stale code. The full baked stack is still available behind a profile:
+#
+#     docker compose --profile full up --build     # adds the nginx frontend
+#
+# (stop the Vite dev server first so 5173 is free). Prod deployments are done
+# via Coolify per Dockerfile.
 
 services:
   mysql:
@@ -60,7 +72,10 @@ services:
     ports:
       - "8080:80"
 
+  # Baked nginx frontend — NOT started by default (would shadow the Vite dev
+  # server on 5173). Opt in with `docker compose --profile full up`.
   frontend:
+    profiles: ["full"]
     build:
       context: ./frontend
       dockerfile: Dockerfile
