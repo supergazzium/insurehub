@@ -463,7 +463,13 @@ class CommissionPayoutService
         if ($kind === self::KIND_REFERRAL) {
             $lines = $this->collectLines($tenantId, $from, $to, $agentId);
             $wanted = self::KIND_LINE_TYPES[self::KIND_REFERRAL];
-            $keep = fn (array $l) => in_array($l['lineType'] ?? 'base', $wanted, true);
+            // 'endorsement' belongs to the referral kind ONLY for an upline
+            // (beneficiary ≠ the sale's seller). A seller's own สลักหลัง
+            // commission is their own-sale earning and shows under 'direct'
+            // below — otherwise the selling agent can't find it on the page they
+            // expect (ค่าคอมขายเอง).
+            $keep = fn (array $l) => in_array($l['lineType'] ?? 'base', $wanted, true)
+                && (($l['lineType'] ?? '') !== 'endorsement' || ! $this->isOwnEndorsement($l));
 
             return [
                 'ready' => array_values(array_filter($lines['ready'], $keep)),
@@ -471,8 +477,27 @@ class CommissionPayoutService
             ];
         }
 
-        // Default/direct: own-sale base commission from the policy source.
-        return $this->collectPolicyLines($tenantId, $from, $to, $agentId);
+        // Direct: own-sale base commission from the policy source, PLUS the
+        // seller's own สลักหลัง commission (ledger-sourced) so it lands in
+        // ค่าคอมขายเอง next to the base it adjusts.
+        $policy = $this->collectPolicyLines($tenantId, $from, $to, $agentId);
+        $ledger = $this->collectLines($tenantId, $from, $to, $agentId);
+        $own = fn (array $l) => ($l['lineType'] ?? '') === 'endorsement' && $this->isOwnEndorsement($l);
+
+        return [
+            'ready' => array_merge($policy['ready'], array_values(array_filter($ledger['ready'], $own))),
+            'waiting' => array_merge($policy['waiting'], array_values(array_filter($ledger['waiting'], $own))),
+        ];
+    }
+
+    /** True when an endorsement line is the SELLER's own (beneficiary == source),
+     *  i.e. the commission on a สลักหลัง of a policy this agent sold. */
+    private function isOwnEndorsement(array $line): bool
+    {
+        $benef = $line['beneficiaryAgentId'] ?? null;
+        $source = $line['sourceAgentId'] ?? null;
+
+        return $benef !== null && $source !== null && (int) $benef === (int) $source;
     }
 
     /**
