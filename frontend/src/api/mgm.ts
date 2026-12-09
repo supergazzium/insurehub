@@ -169,6 +169,7 @@ export interface AgentCommissionLedgerRow {
   carrierName: string | null
   productTypeCode: string | null
   productTypeNameTh: string | null
+  paymentPending?: boolean
 }
 
 export interface AgentDownlineNode {
@@ -232,6 +233,7 @@ export interface AgentCommissionResponse {
     directCommission: number
     referralFee: number
     managementDifferential: number
+    endorsementCommission?: number
     grandTotal: number
   }
 }

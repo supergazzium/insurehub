@@ -82,6 +82,9 @@ class AgentCommissionController extends ApiController
                 'c.code as carrierCode', 'c.name as carrierName',
                 'pt.code as productTypeCode', 'pt.name_th as productTypeNameTh',
                 'ct.code as tierCode', 'ct.name_th as tierNameTh', 'rk.level as rankLevelAtAccrual',
+                // Payment-settle state so the UI can flag an endorsement commission
+                // whose money hasn't moved yet (รอชำระ/รอคืน — not yet payable).
+                'pp.settled_at as paymentSettledAt', 'pp.voided_at as paymentVoidedAt',
             ])
             ->get();
 
@@ -90,6 +93,7 @@ class AgentCommissionController extends ApiController
             'DIRECT_COMMISSION' => 0.0,
             'REFERRAL_FEE' => 0.0,
             'MANAGEMENT_DIFFERENTIAL' => 0.0,
+            'ENDORSEMENT_COMMISSION' => 0.0,
         ];
         foreach ($rows as $r) {
             $totals[$r->payout_type] = ($totals[$r->payout_type] ?? 0.0) + (float) $r->amount;
@@ -153,11 +157,17 @@ class AgentCommissionController extends ApiController
                 'carrierName' => $r->carrierName,
                 'productTypeCode' => $r->productTypeCode,
                 'productTypeNameTh' => $r->productTypeNameTh,
+                // True for an endorsement commission whose สลักหลัง payment hasn't
+                // been collected/refunded yet — shown as "รอชำระ/รอคืน" and not
+                // yet payable on ทำจ่ายค่าคอม.
+                'paymentPending' => $r->payout_type === \App\Models\CommissionLedger::TYPE_ENDORSEMENT_COMMISSION
+                    && $r->paymentSettledAt === null && $r->paymentVoidedAt === null,
             ])->all(),
             'totals' => [
                 'directCommission' => round($totals['DIRECT_COMMISSION'], 2),
                 'referralFee' => round($totals['REFERRAL_FEE'], 2),
                 'managementDifferential' => round($totals['MANAGEMENT_DIFFERENTIAL'], 2),
+                'endorsementCommission' => round($totals['ENDORSEMENT_COMMISSION'], 2),
                 'grandTotal' => round($grandTotal, 2),
             ],
         ]);
