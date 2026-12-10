@@ -766,7 +766,20 @@ watch(() => route.params.id, () => { if (route.name === 'agent-detail') { editCa
                 <tr v-if="!filteredLedger.length"><td colspan="7" class="py-3 text-center text-xs text-slate-400">— ไม่มีรายการในตัวกรองนี้ —</td></tr>
                 <tr v-for="l in filteredLedger" :key="l.id">
                   <td class="py-1.5 pr-3 text-xs text-slate-500 whitespace-nowrap">{{ fmtDateThai(l.paymentDate || l.createdAt) }}</td>
-                  <td class="py-1.5 pr-3 text-xs text-slate-700">{{ l.policyNo || '—' }}</td>
+                  <td class="py-1.5 pr-3 text-xs">
+                    <!-- policyNo, falling back to application_no so a not-yet-issued
+                         draft (and its endorsement rows) still show an identifier.
+                         Clickable → opens the policy edit in a NEW tab. The hover
+                         title carries the product name + the selling agent. -->
+                    <a :href="`/insurehub/policies/${l.policyId}/edit-draft`" target="_blank" rel="noopener"
+                      class="group inline-flex items-center gap-1 text-sky-700 hover:underline"
+                      :title="[l.productName || l.productTypeNameTh, l.sourceAgentName ? `ตัวแทน: ${l.sourceAgentName}` : null].filter(Boolean).join('\n')">
+                      <span class="font-medium">{{ l.policyNo || l.applicationNo || '—' }}</span>
+                      <i class="pi pi-external-link text-[9px] opacity-0 group-hover:opacity-60" />
+                    </a>
+                    <!-- Squeeze the selling agent in as a dim sub-line. -->
+                    <div v-if="l.sourceAgentName" class="truncate text-[10px] text-slate-400" :title="l.sourceAgentName">{{ l.sourceAgentName }}</div>
+                  </td>
                   <td class="py-1.5 pr-3 whitespace-nowrap">
                     <span :class="['rounded-full px-1.5 py-0.5 text-[10px] font-medium', rowStream(l) === 'direct' ? 'bg-sky-50 text-sky-700' : 'bg-violet-50 text-violet-700']">{{ rowStream(l) === 'direct' ? 'ขายเอง' : 'ทีม' }}</span>
                     <span :class="['ml-1 rounded-full px-1.5 py-0.5 text-[10px]', PAYOUT_BADGE[l.payoutType]]">{{ PAYOUT_LABEL[l.payoutType] || l.payoutType }}</span>

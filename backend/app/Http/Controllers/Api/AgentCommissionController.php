@@ -77,9 +77,14 @@ class AgentCommissionController extends ApiController
                 'cl.standard_rate', 'cl.mgmt_fee_rate',
                 'cl.created_at',
                 'pp.reference as paymentReference', 'pp.payment_date',
-                'pol.policy_no', 'pol.id as policy_id',
+                'pol.policy_no', 'pol.application_no', 'pol.id as policy_id',
                 'src.agent_code as sourceAgentCode',
+                // Source (selling) agent's name — for the "who sold this" hover.
+                'src.first_name as sourceAgentFirstName', 'src.last_name as sourceAgentLastName',
+                'src.juristic_name as sourceAgentJuristicName',
                 'c.code as carrierCode', 'c.name as carrierName',
+                // The specific product name (not just the product-type) for the hover.
+                'pr.name as productName',
                 'pt.code as productTypeCode', 'pt.name_th as productTypeNameTh',
                 'ct.code as tierCode', 'ct.name_th as tierNameTh', 'rk.level as rankLevelAtAccrual',
                 // Payment-settle state so the UI can flag an endorsement commission
@@ -151,10 +156,14 @@ class AgentCommissionController extends ApiController
                 'paymentReference' => $r->paymentReference,
                 'paymentDate' => $r->payment_date,
                 'policyNo' => $r->policy_no,
+                'applicationNo' => $r->application_no,
                 'policyId' => (string) $r->policy_id,
                 'sourceAgentCode' => $r->sourceAgentCode,
+                'sourceAgentName' => trim(($r->sourceAgentJuristicName ?: '')
+                    ?: (($r->sourceAgentFirstName ?? '').' '.($r->sourceAgentLastName ?? ''))) ?: null,
                 'carrierCode' => $r->carrierCode,
                 'carrierName' => $r->carrierName,
+                'productName' => $r->productName,
                 'productTypeCode' => $r->productTypeCode,
                 'productTypeNameTh' => $r->productTypeNameTh,
                 // True for an endorsement commission whose สลักหลัง payment hasn't
