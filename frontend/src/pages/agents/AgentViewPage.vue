@@ -283,8 +283,8 @@ async function downloadPayoutPdf(batchId: string, doc: 'direct' | 'referral'): P
   }
 }
 
-const PAYOUT_LABEL: Record<string, string> = { DIRECT_COMMISSION: 'ค่าคอมผู้ขาย', REFERRAL_FEE: 'ค่าแนะนำ', MANAGEMENT_DIFFERENTIAL: 'ส่วนต่างบริหาร' }
-const PAYOUT_BADGE: Record<string, string> = { DIRECT_COMMISSION: 'bg-sky-50 text-sky-700', REFERRAL_FEE: 'bg-violet-50 text-violet-700', MANAGEMENT_DIFFERENTIAL: 'bg-amber-50 text-amber-700' }
+const PAYOUT_LABEL: Record<string, string> = { DIRECT_COMMISSION: 'ค่าคอมผู้ขาย', REFERRAL_FEE: 'ค่าแนะนำ', MANAGEMENT_DIFFERENTIAL: 'ส่วนต่างบริหาร', ENDORSEMENT_COMMISSION: 'ค่าคอมสลักหลัง' }
+const PAYOUT_BADGE: Record<string, string> = { DIRECT_COMMISSION: 'bg-sky-50 text-sky-700', REFERRAL_FEE: 'bg-violet-50 text-violet-700', MANAGEMENT_DIFFERENTIAL: 'bg-amber-50 text-amber-700', ENDORSEMENT_COMMISSION: 'bg-teal-50 text-teal-700' }
 
 const FIELD_LABEL: Record<string, string> = {
   kind: 'ชนิด', juristic_name: 'ชื่อนิติบุคคล', tax_id: 'เลขผู้เสียภาษี', has_vat: 'VAT', vat_mode: 'รูปแบบ VAT',
@@ -711,7 +711,11 @@ watch(() => route.params.id, () => { if (route.name === 'agent-detail') { editCa
               <tr v-for="l in commission.ledger" :key="l.id">
                 <td class="py-1.5 pr-3 text-xs text-slate-500">{{ fmtDateThai(l.paymentDate || l.createdAt) }}</td>
                 <td class="py-1.5 pr-3 text-xs text-slate-700">{{ l.policyNo || '—' }}</td>
-                <td class="py-1.5 pr-3"><span :class="['rounded-full px-2 py-0.5 text-[10px]', PAYOUT_BADGE[l.payoutType]]">{{ PAYOUT_LABEL[l.payoutType] || l.payoutType }}</span></td>
+                <td class="py-1.5 pr-3">
+                  <span :class="['rounded-full px-2 py-0.5 text-[10px]', PAYOUT_BADGE[l.payoutType]]">{{ PAYOUT_LABEL[l.payoutType] || l.payoutType }}</span>
+                  <span v-if="l.paymentPending" class="ml-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700"
+                    title="รอบันทึกการชำระ/คืนเงินของสลักหลัง — ยังไม่เข้ารอบจ่ายค่าคอม">{{ l.amount < 0 ? 'รอคืนเงิน' : 'รอชำระ' }}</span>
+                </td>
                 <!-- C6 — "why this %": base × rate, plus the tier/rank cell that set the rate. -->
                 <td class="py-1.5 pr-3 text-right text-[11px] text-slate-500 whitespace-nowrap" :title="`ฐาน ฿${money2(l.basePremium)} × ${(l.rateApplied * 100).toFixed(2)}%`">
                   ฿{{ money2(l.basePremium) }} × {{ (l.rateApplied * 100).toFixed(2) }}%
