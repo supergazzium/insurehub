@@ -198,14 +198,15 @@ class MgmCommissionEngine
         );
 
         // 2. Referral fee to the seller's first live upline, on the delta.
-        if ($referralRate > 0) {
-            $upline = $this->firstLiveUpline((int) $seller->id);
-            if ($upline !== null) {
-                $created[] = $this->endorsementRow(
-                    $policy, $payment, 'referral', (int) $upline->id, (int) $seller->id,
-                    $signedNet, $referralRate, $tierId, $this->rankIdAsOf($upline, $asOf),
-                );
-            }
+        //    Always create the row even at a 0% referral rate (฿0) so the upline's
+        //    referral stream reflects that the endorsement happened — a 0 is
+        //    meaningful ("computed, nothing owed"), not an absent row.
+        $upline = $this->firstLiveUpline((int) $seller->id);
+        if ($upline !== null) {
+            $created[] = $this->endorsementRow(
+                $policy, $payment, 'referral', (int) $upline->id, (int) $seller->id,
+                $signedNet, $referralRate, $tierId, $this->rankIdAsOf($upline, $asOf),
+            );
         }
 
         // 3. Management differential up the chain, on the delta. Same clamped
@@ -233,12 +234,14 @@ class MgmCommissionEngine
             $uplineRankId = $this->rankIdAsOf($upline, $asOf);
             $uplineMgmtFee = $this->resolveMgmtFeeForAgent($tierId, $uplineRankId);
             $diffRate = max(0, $uplineMgmtFee - $maxPassed);
-            if ($diffRate > 0) {
-                $created[] = $this->endorsementRow(
-                    $policy, $payment, "diff:{$upline->id}", (int) $upline->id, (int) $seller->id,
-                    $signedNet, $diffRate, $tierId, $uplineRankId,
-                );
-            }
+            // Always create the mgm differential row for every upline in the chain,
+            // even at a 0 diff-rate (฿0) — an endorsement affects the whole mgm
+            // chain, and a 0 row tells each upline it was computed (nothing owed)
+            // rather than silently omitting them.
+            $created[] = $this->endorsementRow(
+                $policy, $payment, "diff:{$upline->id}", (int) $upline->id, (int) $seller->id,
+                $signedNet, $diffRate, $tierId, $uplineRankId,
+            );
             if ($uplineMgmtFee > $maxPassed) {
                 $maxPassed = $uplineMgmtFee;
             }
