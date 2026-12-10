@@ -286,6 +286,65 @@ async function downloadPayoutPdf(batchId: string, doc: 'direct' | 'referral'): P
 const PAYOUT_LABEL: Record<string, string> = { DIRECT_COMMISSION: 'ค่าคอมผู้ขาย', REFERRAL_FEE: 'ค่าแนะนำ', MANAGEMENT_DIFFERENTIAL: 'ส่วนต่างบริหาร', ENDORSEMENT_COMMISSION: 'ค่าคอมสลักหลัง' }
 const PAYOUT_BADGE: Record<string, string> = { DIRECT_COMMISSION: 'bg-sky-50 text-sky-700', REFERRAL_FEE: 'bg-violet-50 text-violet-700', MANAGEMENT_DIFFERENTIAL: 'bg-amber-50 text-amber-700', ENDORSEMENT_COMMISSION: 'bg-teal-50 text-teal-700' }
 
+// ── Commission ledger: stream split + status axis (ค่าคอม tab redesign) ───────
+// A ledger row is ค่าแนะนำตรง (direct, inh→agent, ขายเอง) when it is the agent's
+// OWN sale (sourceAgentCode === own code), else ทีม-Referral (mgm). Endorsement
+// (ค่าคอมสลักหลัง, ± signed) folds into whichever stream by the same rule.
+const ownCode = computed(() => commission.value?.agent?.code ?? '')
+function rowStream(l: { sourceAgentCode: string | null }): 'direct' | 'referral' {
+  return l.sourceAgentCode && l.sourceAgentCode === ownCode.value ? 'direct' : 'referral'
+}
+// Signed stream subtotals (clawbacks net in). `endorsement` is a cross-cutting lens.
+const streamTotals = computed(() => {
+  const t = { direct: 0, referral: 0, endorsement: 0 }
+  for (const l of commission.value?.ledger ?? []) {
+    t[rowStream(l)] += l.amount || 0
+    if (l.payoutType === 'ENDORSEMENT_COMMISSION') t.endorsement += l.amount || 0
+  }
+  return t
+})
+const streamCounts = computed(() => {
+  const c = { direct: 0, referral: 0, endorsement: 0, all: 0 }
+  for (const l of commission.value?.ledger ?? []) {
+    c[rowStream(l)]++
+    c.all++
+    if (l.payoutType === 'ENDORSEMENT_COMMISSION') c.endorsement++
+  }
+  return c
+})
+
+// Stream card filter: '' = all, 'direct'|'referral' = stream, 'endorsement' = ± lens.
+type StreamFilter = '' | 'direct' | 'referral' | 'endorsement'
+const ledgerFilter = ref<StreamFilter>('')
+// Orthogonal สถานะ axis: '' = all, 'accrued' (ลงบัญชีแล้ว), 'settled' (จ่ายแล้ว).
+type StatusFilter = '' | 'accrued' | 'settled'
+const statusFilter = ref<StatusFilter>('')
+const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
+  { key: '', label: 'ทั้งหมด' },
+  { key: 'accrued', label: 'ลงบัญชีแล้ว' },
+  { key: 'settled', label: 'จ่ายแล้ว' },
+]
+function rowStatus(l: { status: string }): Exclude<StatusFilter, ''> {
+  return l.status === 'settled' ? 'settled' : 'accrued'
+}
+const STATUS_LABEL: Record<string, string> = { accrued: 'ลงบัญชีแล้ว', settled: 'จ่ายแล้ว' }
+const STATUS_BADGE: Record<string, string> = { accrued: 'bg-sky-50 text-sky-700', settled: 'bg-slate-100 text-slate-600' }
+
+// Both axes compose with AND.
+const filteredLedger = computed(() => {
+  let rows = commission.value?.ledger ?? []
+  if (ledgerFilter.value === 'endorsement') rows = rows.filter((l) => l.payoutType === 'ENDORSEMENT_COMMISSION')
+  else if (ledgerFilter.value) rows = rows.filter((l) => rowStream(l) === ledgerFilter.value)
+  if (statusFilter.value) rows = rows.filter((l) => rowStatus(l) === statusFilter.value)
+  return [...rows].sort((a, b) => (new Date(b.paymentDate || b.createdAt || 0).getTime()) - (new Date(a.paymentDate || a.createdAt || 0).getTime()))
+})
+const filteredLedgerTotal = computed(() => filteredLedger.value.reduce((s, l) => s + (l.amount || 0), 0))
+const ledgerGrandTotal = computed(() => streamTotals.value.direct + streamTotals.value.referral)
+function clearLedgerFilters(): void {
+  ledgerFilter.value = ''
+  statusFilter.value = ''
+}
+
 const FIELD_LABEL: Record<string, string> = {
   kind: 'ชนิด', juristic_name: 'ชื่อนิติบุคคล', tax_id: 'เลขผู้เสียภาษี', has_vat: 'VAT', vat_mode: 'รูปแบบ VAT',
   vat_type: 'รหัส VAT', agent_type: 'ประเภท', active: 'สถานะใช้งาน', approval_status: 'สถานะอนุมัติ', rank_id: 'ระดับ (rank_id)',
@@ -651,88 +710,112 @@ watch(() => route.params.id, () => { if (route.name === 'agent-detail') { editCa
 
       <!-- ── ค่าคอม ── -->
       <div v-else-if="tab === 'commission'" class="space-y-4">
-        <!-- รอจ่าย / รอเงื่อนไข / ได้รับแล้ว — จากกรมธรรม์จริง (ตรงกับหน้าตัวแทน) -->
-        <section v-if="pending" class="rounded-lg border border-slate-200 bg-white p-4">
+        <!-- ค่าคอมที่ลงบัญชี — stream cards (primary filter) → one ledger table. -->
+        <section v-if="commission && commission.ledger.length" class="rounded-lg border border-slate-200 bg-white p-4">
           <h2 class="mb-3 text-sm font-semibold text-slate-700">ค่าคอมของตัวแทน</h2>
-          <div class="grid grid-cols-3 gap-2">
-            <div class="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
-              <div class="text-[10px] text-emerald-700">พร้อมจ่ายรอบถัดไป</div>
-              <div class="text-base font-semibold text-emerald-700">฿{{ money2(pending.totals.readyAmount) }}</div>
-              <div class="text-[10px] text-emerald-600/70">{{ pending.totals.readyCount }} รายการ</div>
-            </div>
-            <div class="rounded-lg border border-amber-200 bg-amber-50 p-3">
-              <div class="text-[10px] text-amber-700">รอเงื่อนไข</div>
-              <div class="text-base font-semibold text-amber-700">฿{{ money2(pending.totals.waitingAmount) }}</div>
-              <div class="text-[10px] text-amber-600/70">{{ pending.totals.waitingCount }} รายการ · รอลูกค้าชำระ / พ้น Freelook</div>
-            </div>
-            <div class="rounded-lg border border-slate-200 p-3">
-              <div class="text-[10px] text-slate-500">ได้รับแล้ว (สุทธิ)</div>
-              <div class="text-base font-semibold text-slate-900">฿{{ money2(paidTotal) }}</div>
-              <div class="text-[10px] text-slate-400">{{ payoutBatches.length }} รอบจ่าย</div>
-            </div>
+          <!-- Stream cards = primary filter, directly above the table they drive.
+               Single-select toggle; รวม clears. Totals are signed (clawbacks net in). -->
+          <div class="mb-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <button type="button" @click="ledgerFilter = ledgerFilter === 'direct' ? '' : 'direct'"
+              :class="['rounded-lg border p-3 text-left transition', ledgerFilter === 'direct' ? 'border-sky-400 ring-1 ring-sky-300 bg-sky-50' : 'border-slate-200 hover:border-sky-300']">
+              <div class="text-[10px] text-slate-500">ขายเอง <span class="text-slate-400">(direct)</span></div>
+              <div class="text-base font-semibold text-sky-700">฿{{ money2(streamTotals.direct) }}</div>
+              <div class="text-[10px] text-slate-400">{{ streamCounts.direct }} รายการ</div></button>
+            <button type="button" @click="ledgerFilter = ledgerFilter === 'referral' ? '' : 'referral'"
+              :class="['rounded-lg border p-3 text-left transition', ledgerFilter === 'referral' ? 'border-violet-400 ring-1 ring-violet-300 bg-violet-50' : 'border-slate-200 hover:border-violet-300']">
+              <div class="text-[10px] text-slate-500">ทีม-Referral <span class="text-slate-400">(mgm)</span></div>
+              <div class="text-base font-semibold text-violet-700">฿{{ money2(streamTotals.referral) }}</div>
+              <div class="text-[10px] text-slate-400">{{ streamCounts.referral }} รายการ</div></button>
+            <button type="button" v-if="streamCounts.endorsement" @click="ledgerFilter = ledgerFilter === 'endorsement' ? '' : 'endorsement'"
+              :class="['rounded-lg border p-3 text-left transition', ledgerFilter === 'endorsement' ? 'border-teal-400 ring-1 ring-teal-300 bg-teal-50' : 'border-slate-200 hover:border-teal-300']">
+              <div class="text-[10px] text-slate-500">สลักหลัง <span class="text-slate-400">(±)</span></div>
+              <div :class="['text-base font-semibold', streamTotals.endorsement < 0 ? 'text-rose-600' : 'text-teal-700']">฿{{ money2(streamTotals.endorsement) }}</div>
+              <div class="text-[10px] text-slate-400">{{ streamCounts.endorsement }} รายการ</div></button>
+            <button type="button" @click="clearLedgerFilters"
+              :class="['rounded-lg border p-3 text-left transition', !ledgerFilter ? 'border-brand-300 ring-1 ring-brand-200 bg-brand-50' : 'border-brand-200 bg-brand-50/50 hover:border-brand-300']">
+              <div class="text-[10px] text-brand-600">รวม (ทั้งหมด)</div>
+              <div class="text-base font-semibold text-brand-700">฿{{ money2(ledgerGrandTotal) }}</div>
+              <div class="text-[10px] text-brand-400">{{ streamCounts.all }} รายการ</div></button>
           </div>
-
-          <div v-if="pending.ready.length" class="mt-4">
-            <div class="mb-1 text-xs font-semibold text-emerald-700">พร้อมจ่ายรอบถัดไป ({{ pending.ready.length }})</div>
-            <table class="w-full text-sm">
+          <!-- สถานะ chips — orthogonal axis, composes AND with the stream cards. -->
+          <div class="mb-2 flex flex-wrap items-center gap-1.5">
+            <span class="text-[11px] text-slate-400">สถานะ:</span>
+            <button v-for="f in STATUS_FILTERS" :key="f.key" type="button" @click="statusFilter = f.key"
+              :class="['rounded-full px-2.5 py-1 text-[11px] font-medium transition', statusFilter === f.key ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200']">{{ f.label }}</button>
+            <button v-if="ledgerFilter || statusFilter" type="button" @click="clearLedgerFilters" class="ml-1 text-[11px] text-slate-400 underline hover:text-slate-600">ล้างตัวกรอง</button>
+          </div>
+          <p class="mb-2 flex items-center justify-between text-[11px] text-slate-400">
+            <span>{{ filteredLedger.length }} รายการ</span>
+            <span class="font-medium text-slate-600">รวม ฿{{ money2(filteredLedgerTotal) }}</span>
+          </p>
+          <!-- ONE unified ledger table: วันที่ · กรมธรรม์/รายการ · ประเภท · สถานะ · ฐาน×เรท · tier · ยอด (±). -->
+          <div class="overflow-x-auto">
+            <table class="min-w-full divide-y divide-slate-200 text-sm">
+              <thead class="text-left text-[10px] uppercase tracking-wide text-slate-400">
+                <tr>
+                  <th class="py-1.5 pr-3">วันที่</th>
+                  <th class="py-1.5 pr-3">กรมธรรม์ / รายการ</th>
+                  <th class="py-1.5 pr-3">ประเภท</th>
+                  <th class="py-1.5 pr-3">สถานะ</th>
+                  <th class="hidden py-1.5 pr-3 text-right sm:table-cell">ฐาน × เรท</th>
+                  <th class="hidden py-1.5 pr-3 sm:table-cell">Tier</th>
+                  <th class="py-1.5 text-right">ยอด</th>
+                </tr>
+              </thead>
               <tbody class="divide-y divide-slate-100">
-                <tr v-for="l in pending.ready" :key="`r-${l.policyId}-${l.lineType}`">
-                  <td class="py-1.5 text-slate-700">{{ l.policyNo || l.applicationNo }}<span class="ml-1 text-[10px] text-slate-400">{{ l.lineLabel || l.lineType }}</span></td>
-                  <td class="py-1.5 text-right font-medium">฿{{ money2(l.amount) }}</td>
+                <tr v-if="!filteredLedger.length"><td colspan="7" class="py-3 text-center text-xs text-slate-400">— ไม่มีรายการในตัวกรองนี้ —</td></tr>
+                <tr v-for="l in filteredLedger" :key="l.id">
+                  <td class="py-1.5 pr-3 text-xs text-slate-500 whitespace-nowrap">{{ fmtDateThai(l.paymentDate || l.createdAt) }}</td>
+                  <td class="py-1.5 pr-3 text-xs text-slate-700">{{ l.policyNo || '—' }}</td>
+                  <td class="py-1.5 pr-3 whitespace-nowrap">
+                    <span :class="['rounded-full px-1.5 py-0.5 text-[10px] font-medium', rowStream(l) === 'direct' ? 'bg-sky-50 text-sky-700' : 'bg-violet-50 text-violet-700']">{{ rowStream(l) === 'direct' ? 'ขายเอง' : 'ทีม' }}</span>
+                    <span :class="['ml-1 rounded-full px-1.5 py-0.5 text-[10px]', PAYOUT_BADGE[l.payoutType]]">{{ PAYOUT_LABEL[l.payoutType] || l.payoutType }}</span>
+                  </td>
+                  <td class="py-1.5 pr-3 whitespace-nowrap">
+                    <span :class="['rounded-full px-2 py-0.5 text-[10px] font-medium', STATUS_BADGE[rowStatus(l)]]">{{ STATUS_LABEL[rowStatus(l)] }}</span>
+                    <span v-if="l.paymentPending" class="ml-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700"
+                      title="รอบันทึกการชำระ/คืนเงินของสลักหลัง — ยังไม่เข้ารอบจ่ายค่าคอม">{{ l.amount < 0 ? 'รอคืนเงิน' : 'รอชำระ' }}</span>
+                  </td>
+                  <!-- ฐาน×เรท — the ± sign can live HERE (0%-rate endorsement: amount ฿0, base signed). -->
+                  <td class="hidden py-1.5 pr-3 text-right text-[11px] whitespace-nowrap sm:table-cell"
+                    :class="l.basePremium < 0 ? 'text-rose-600' : 'text-slate-500'">
+                    ฿{{ money2(l.basePremium) }} × {{ (l.rateApplied * 100).toFixed(2) }}%
+                  </td>
+                  <td class="hidden py-1.5 pr-3 sm:table-cell">
+                    <span v-if="l.tierCode || l.rankLevelAtAccrual !== null"
+                      class="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600"
+                      :title="l.tierNameTh || l.tierCode || ''">
+                      <span v-if="l.tierNameTh || l.tierCode">{{ l.tierNameTh || l.tierCode }}</span>
+                      <span v-if="l.rankLevelAtAccrual !== null">· Lv{{ l.rankLevelAtAccrual }}</span>
+                    </span>
+                    <span v-else class="text-[10px] text-slate-300">—</span>
+                  </td>
+                  <!-- ยอด — signed. On a 0%-rate endorsement amount is ฿0; the signed base (above / mobile hint) carries the adjustment. -->
+                  <td class="py-1.5 text-right whitespace-nowrap" :class="(l.amount < 0 || (l.amount === 0 && l.basePremium < 0)) ? 'font-medium text-rose-600' : 'text-slate-800'">
+                    <template v-if="l.amount === 0 && l.basePremium < 0">฿{{ money2(l.basePremium) }}<span class="ml-0.5 text-[9px] text-rose-400 sm:hidden">(ปรับปรุง)</span></template>
+                    <template v-else>฿{{ money2(l.amount) }}</template>
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
-
-          <div v-if="pending.waiting.length" class="mt-4">
-            <div class="mb-1 text-xs font-semibold text-amber-700">รอเงื่อนไข ({{ pending.waiting.length }})</div>
-            <ul class="max-h-64 space-y-1 overflow-auto text-xs">
-              <li v-for="l in pending.waiting" :key="`w-${l.policyId}-${l.lineType}`"
-                class="flex items-center justify-between gap-2 rounded bg-amber-50 px-2 py-1">
-                <span class="truncate">{{ l.policyNo || l.applicationNo }} — <span class="text-amber-700">{{ (l.reasons || []).map((r) => r.label).join(' · ') }}</span></span>
-                <span class="whitespace-nowrap font-medium text-slate-700">฿{{ money2(l.amount) }}</span>
-              </li>
-            </ul>
-          </div>
-          <p v-if="!pending.ready.length && !pending.waiting.length" class="mt-3 text-xs text-slate-400">— ยังไม่มีค่าคอมรอจ่าย —</p>
+          <p class="mt-2 text-[10px] text-slate-400">* “จ่ายแล้ว” = ปิดในบัญชี ไม่ได้แปลว่ามีใบจ่าย — ดูใบจ่ายจริงที่ “ประวัติการจ่ายค่าคอม” ด้านล่าง</p>
         </section>
 
-        <section v-if="commission && commission.ledger.length" class="rounded-lg border border-slate-200 bg-white p-4">
-          <h2 class="mb-3 text-sm font-semibold text-slate-700">ยอดขาย &amp; ค่าคอมมิชชั่น</h2>
-          <div class="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <div class="rounded-lg border border-slate-200 p-3"><div class="text-[10px] text-slate-500">ค่าคอมผู้ขาย</div><div class="text-base font-semibold text-sky-700">฿{{ money2(commission.totals.directCommission) }}</div></div>
-            <div class="rounded-lg border border-slate-200 p-3"><div class="text-[10px] text-slate-500">ค่าแนะนำ</div><div class="text-base font-semibold text-violet-700">฿{{ money2(commission.totals.referralFee) }}</div></div>
-            <div class="rounded-lg border border-slate-200 p-3"><div class="text-[10px] text-slate-500">ส่วนต่างบริหาร</div><div class="text-base font-semibold text-amber-700">฿{{ money2(commission.totals.managementDifferential) }}</div></div>
-            <div class="rounded-lg border border-brand-200 bg-brand-50 p-3"><div class="text-[10px] text-brand-600">รวมทั้งหมด</div><div class="text-base font-semibold text-brand-700">฿{{ money2(commission.totals.grandTotal) }}</div></div>
+        <!-- ค้างเงื่อนไข — kept, separate, NOT counted in any total above. -->
+        <section v-if="pending && pending.waiting.length" class="rounded-lg border border-amber-200 bg-amber-50/40 p-4">
+          <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold text-amber-800">⏳ ค้างเงื่อนไข — รอปลดล็อกค่าคอม</h2>
+            <span class="text-[11px] font-medium text-amber-700">{{ pending.waiting.length }} รายการ · รวม ฿{{ money2(pending.totals.waitingAmount) }}</span>
           </div>
-          <p class="mb-2 text-[11px] text-slate-400">รายการค่าคอมที่ลงบัญชีไว้ (ledger)</p>
-          <table class="min-w-full divide-y divide-slate-200 text-sm">
-            <tbody class="divide-y divide-slate-100">
-              <tr v-for="l in commission.ledger" :key="l.id">
-                <td class="py-1.5 pr-3 text-xs text-slate-500">{{ fmtDateThai(l.paymentDate || l.createdAt) }}</td>
-                <td class="py-1.5 pr-3 text-xs text-slate-700">{{ l.policyNo || '—' }}</td>
-                <td class="py-1.5 pr-3">
-                  <span :class="['rounded-full px-2 py-0.5 text-[10px]', PAYOUT_BADGE[l.payoutType]]">{{ PAYOUT_LABEL[l.payoutType] || l.payoutType }}</span>
-                  <span v-if="l.paymentPending" class="ml-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700"
-                    title="รอบันทึกการชำระ/คืนเงินของสลักหลัง — ยังไม่เข้ารอบจ่ายค่าคอม">{{ l.amount < 0 ? 'รอคืนเงิน' : 'รอชำระ' }}</span>
-                </td>
-                <!-- C6 — "why this %": base × rate, plus the tier/rank cell that set the rate. -->
-                <td class="py-1.5 pr-3 text-right text-[11px] text-slate-500 whitespace-nowrap" :title="`ฐาน ฿${money2(l.basePremium)} × ${(l.rateApplied * 100).toFixed(2)}%`">
-                  ฿{{ money2(l.basePremium) }} × {{ (l.rateApplied * 100).toFixed(2) }}%
-                </td>
-                <td class="py-1.5 pr-3">
-                  <span v-if="l.tierCode || l.rankLevelAtAccrual !== null"
-                    class="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600"
-                    :title="l.tierNameTh || l.tierCode || ''">
-                    <span v-if="l.tierNameTh || l.tierCode">{{ l.tierNameTh || l.tierCode }}</span>
-                    <span v-if="l.rankLevelAtAccrual !== null">· Lv{{ l.rankLevelAtAccrual }}</span>
-                  </span>
-                  <span v-else class="text-[10px] text-slate-300">—</span>
-                </td>
-                <td class="py-1.5 text-right text-slate-800">฿{{ money2(l.amount) }}</td>
-              </tr>
-            </tbody>
-          </table>
+          <p class="mb-2 text-[10px] text-amber-600/80">ไม่ถูกนับรวมในยอดค่าคอมด้านบน</p>
+          <ul class="max-h-64 space-y-1 overflow-auto text-xs">
+            <li v-for="l in pending.waiting" :key="`w-${l.policyId}-${l.lineType}`"
+              class="flex items-center justify-between gap-2 rounded bg-white/70 px-2 py-1">
+              <span class="truncate">{{ l.policyNo || l.applicationNo }} — <span class="text-amber-700">{{ (l.reasons || []).map((r) => r.label).join(' · ') }}</span></span>
+              <span class="whitespace-nowrap font-medium text-slate-700">฿{{ money2(l.amount) }}</span>
+            </li>
+          </ul>
         </section>
 
         <!-- ประวัติการจ่าย + ดาวน์โหลดใบจ่าย PDF (ขายเอง / แนะนำ) -->
