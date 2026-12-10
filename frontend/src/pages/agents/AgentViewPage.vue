@@ -294,27 +294,23 @@ const ownCode = computed(() => commission.value?.agent?.code ?? '')
 function rowStream(l: { sourceAgentCode: string | null }): 'direct' | 'referral' {
   return l.sourceAgentCode && l.sourceAgentCode === ownCode.value ? 'direct' : 'referral'
 }
-// Signed stream subtotals (clawbacks net in). `endorsement` is a cross-cutting lens.
+// Signed stream subtotals (clawbacks net in). Endorsement (ค่าคอมสลักหลัง) is NOT
+// its own category — each endorsement row is already direct OR referral by the
+// same source==self rule, so its amount is counted inside that stream here.
 const streamTotals = computed(() => {
-  const t = { direct: 0, referral: 0, endorsement: 0 }
-  for (const l of commission.value?.ledger ?? []) {
-    t[rowStream(l)] += l.amount || 0
-    if (l.payoutType === 'ENDORSEMENT_COMMISSION') t.endorsement += l.amount || 0
-  }
+  const t = { direct: 0, referral: 0 }
+  for (const l of commission.value?.ledger ?? []) t[rowStream(l)] += l.amount || 0
   return t
 })
 const streamCounts = computed(() => {
-  const c = { direct: 0, referral: 0, endorsement: 0, all: 0 }
-  for (const l of commission.value?.ledger ?? []) {
-    c[rowStream(l)]++
-    c.all++
-    if (l.payoutType === 'ENDORSEMENT_COMMISSION') c.endorsement++
-  }
+  const c = { direct: 0, referral: 0, all: 0 }
+  for (const l of commission.value?.ledger ?? []) { c[rowStream(l)]++; c.all++ }
   return c
 })
 
-// Stream card filter: '' = all, 'direct'|'referral' = stream, 'endorsement' = ± lens.
-type StreamFilter = '' | 'direct' | 'referral' | 'endorsement'
+// Stream card filter: '' = all, 'direct' | 'referral' (endorsement rows live in
+// whichever stream they belong to — no separate endorsement filter).
+type StreamFilter = '' | 'direct' | 'referral'
 const ledgerFilter = ref<StreamFilter>('')
 // Orthogonal สถานะ axis: '' = all, 'accrued' (ลงบัญชีแล้ว), 'settled' (จ่ายแล้ว).
 type StatusFilter = '' | 'accrued' | 'settled'
@@ -333,8 +329,7 @@ const STATUS_BADGE: Record<string, string> = { accrued: 'bg-sky-50 text-sky-700'
 // Both axes compose with AND.
 const filteredLedger = computed(() => {
   let rows = commission.value?.ledger ?? []
-  if (ledgerFilter.value === 'endorsement') rows = rows.filter((l) => l.payoutType === 'ENDORSEMENT_COMMISSION')
-  else if (ledgerFilter.value) rows = rows.filter((l) => rowStream(l) === ledgerFilter.value)
+  if (ledgerFilter.value) rows = rows.filter((l) => rowStream(l) === ledgerFilter.value)
   if (statusFilter.value) rows = rows.filter((l) => rowStatus(l) === statusFilter.value)
   return [...rows].sort((a, b) => (new Date(b.paymentDate || b.createdAt || 0).getTime()) - (new Date(a.paymentDate || a.createdAt || 0).getTime()))
 })
@@ -715,22 +710,17 @@ watch(() => route.params.id, () => { if (route.name === 'agent-detail') { editCa
           <h2 class="mb-3 text-sm font-semibold text-slate-700">ค่าคอมของตัวแทน</h2>
           <!-- Stream cards = primary filter, directly above the table they drive.
                Single-select toggle; รวม clears. Totals are signed (clawbacks net in). -->
-          <div class="mb-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div class="mb-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
             <button type="button" @click="ledgerFilter = ledgerFilter === 'direct' ? '' : 'direct'"
               :class="['rounded-lg border p-3 text-left transition', ledgerFilter === 'direct' ? 'border-sky-400 ring-1 ring-sky-300 bg-sky-50' : 'border-slate-200 hover:border-sky-300']">
-              <div class="text-[10px] text-slate-500">ขายเอง <span class="text-slate-400">(direct)</span></div>
+              <div class="text-[10px] text-slate-500">ขายเอง <span class="text-slate-400">(direct · รวมสลักหลังของตัวเอง)</span></div>
               <div class="text-base font-semibold text-sky-700">฿{{ money2(streamTotals.direct) }}</div>
               <div class="text-[10px] text-slate-400">{{ streamCounts.direct }} รายการ</div></button>
             <button type="button" @click="ledgerFilter = ledgerFilter === 'referral' ? '' : 'referral'"
               :class="['rounded-lg border p-3 text-left transition', ledgerFilter === 'referral' ? 'border-violet-400 ring-1 ring-violet-300 bg-violet-50' : 'border-slate-200 hover:border-violet-300']">
-              <div class="text-[10px] text-slate-500">ทีม-Referral <span class="text-slate-400">(mgm)</span></div>
+              <div class="text-[10px] text-slate-500">ทีม-Referral <span class="text-slate-400">(mgm · รวมสลักหลังของทีม)</span></div>
               <div class="text-base font-semibold text-violet-700">฿{{ money2(streamTotals.referral) }}</div>
               <div class="text-[10px] text-slate-400">{{ streamCounts.referral }} รายการ</div></button>
-            <button type="button" v-if="streamCounts.endorsement" @click="ledgerFilter = ledgerFilter === 'endorsement' ? '' : 'endorsement'"
-              :class="['rounded-lg border p-3 text-left transition', ledgerFilter === 'endorsement' ? 'border-teal-400 ring-1 ring-teal-300 bg-teal-50' : 'border-slate-200 hover:border-teal-300']">
-              <div class="text-[10px] text-slate-500">สลักหลัง <span class="text-slate-400">(±)</span></div>
-              <div :class="['text-base font-semibold', streamTotals.endorsement < 0 ? 'text-rose-600' : 'text-teal-700']">฿{{ money2(streamTotals.endorsement) }}</div>
-              <div class="text-[10px] text-slate-400">{{ streamCounts.endorsement }} รายการ</div></button>
             <button type="button" @click="clearLedgerFilters"
               :class="['rounded-lg border p-3 text-left transition', !ledgerFilter ? 'border-brand-300 ring-1 ring-brand-200 bg-brand-50' : 'border-brand-200 bg-brand-50/50 hover:border-brand-300']">
               <div class="text-[10px] text-brand-600">รวม (ทั้งหมด)</div>
