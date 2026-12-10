@@ -243,4 +243,48 @@ class EndorsementCommissionMatrixTest extends TestCase
         $this->assertEqualsWithDelta(10535.0, $due3['due'], 0.01, 'ลดเบี้ย lowers due');
         $this->assertEqualsWithDelta(-535.0, $due3['outstanding'], 0.01, 'the un-refunded amount is owed back (negative outstanding)');
     }
+
+    /**
+     * An endorsement affects BOTH the direct (seller) and the mgm (referral +
+     * differential) streams — and every relevant row is created even at a 0 rate
+     * (฿0), so each upline sees the endorsement reflected ("computed, nothing
+     * owed") instead of an absent row. Chain: Lv5 top → Lv5 mid → Lv1 seller. The
+     * mid Lv5 upline sets max-passed to the Lv5 mgmt fee, so the top Lv5's
+     * differential is max(0, fee − fee) = 0 — that ฿0 diff row must still exist.
+     */
+    public function test_endorsement_creates_referral_and_all_mgm_diff_rows_even_at_zero(): void
+    {
+        $top = $this->payoutAgent(5);
+        $mid = $this->payoutAgent(5, $top);
+        $seller = $this->payoutAgent(1, $mid);
+        $policy = $this->makePolicy([
+            'writing_agent_id' => $seller->id, 'product_id' => $this->mgmProduct->id,
+            'net_premium' => 20000, 'comm_hub_to_agent_rate' => 0.10, 'status' => 'active',
+        ]);
+
+        $this->endorse($policy, 'increase', 2000, 10, 140);
+
+        $rows = CommissionLedger::query()
+            ->where('policy_id', $policy->id)
+            ->where('payout_type', CommissionLedger::TYPE_ENDORSEMENT_COMMISSION)
+            ->get();
+
+        // Seller (direct) row exists and is positive.
+        $sellerRow = $rows->firstWhere('beneficiary_agent_id', $seller->id);
+        $this->assertNotNull($sellerRow, 'seller direct endorsement row exists');
+        $this->assertGreaterThan(0, (float) $sellerRow->amount);
+
+        // The direct-vs-mgm split is already handled by source==beneficiary on the
+        // seller row; the mgm rows (referral + diff) go to the uplines.
+        $midRows = $rows->where('beneficiary_agent_id', $mid->id);
+        $topRows = $rows->where('beneficiary_agent_id', $top->id);
+        $this->assertTrue($midRows->isNotEmpty(), 'mid upline receives mgm endorsement rows (referral + diff)');
+        $this->assertTrue($topRows->isNotEmpty(), 'top upline receives an mgm endorsement row');
+
+        // The ฿0 differential for the top Lv5 (diff = fee − fee = 0) must EXIST,
+        // not be skipped — the whole point of this change.
+        $topDiffZero = $topRows->first(fn ($r) => abs((float) $r->amount) < 0.005);
+        $this->assertNotNull($topDiffZero,
+            'the top upline\'s ฿0 differential row is created (shown as 0, not omitted)');
+    }
 }
