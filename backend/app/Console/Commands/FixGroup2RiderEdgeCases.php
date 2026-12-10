@@ -13,27 +13,24 @@ use Illuminate\Support\Facades\DB;
  * These were NOT the main-absorbed-riders bug — each was decided individually
  * with the operator against stg_application:
  *
- *  • 6839 (5091037464) — both main & rider were per-installment vs an annual
- *    total; one short month (696.52) means ×12 doesn't reconcile exactly.
- *    DECISION: both ×12 (full contracted installments). main 55.62→667.44,
- *    rider iHealthy 1,624.50→19,494. main+rider (20,161.44) is intentionally
- *    above total_premium_paid (19,177.84, the actually-collected amount) by the
- *    short-month 983.60.
+ *  • 6839 (5091037464) — both main & rider were per-installment vs the year's
+ *    total; one short month (696.52) means a naive ×12 overshoots. DECISION: Σ the
+ *    12 actual year-1 source records. main 55.62→667.44, rider iHealthy →18,510.40
+ *    (Σ, not 19,494). main+rider = total 19,177.84 = Σ payment_amount exactly.
  *
- *  • 9050 (5091036565) — source is ANNUAL (Installment_Term=1); migration
- *    mislabeled it term=2/semiannual and doubled the total. DECISION: set to the
- *    source annual year-3 record. term→annual/1, main 373.88, riders
- *    13,120.12 / 676, total_premium_paid 14,170. Clear the bogus 2-row schedule.
+ *  • 9050 (5091036565) — the source year-3 has TWO installment_term=1 records;
+ *    migration mislabeled term=2/semiannual. DECISION: Σ the 2 source records.
+ *    term→annual/1, main 747.76, riders 26,240.24 / 1,352, total 28,340. ชำระแล้ว
+ *    24,917.36 = Σ source payment_amount (outstanding 3,422.64). Clear the schedule.
  *
- *  • 10350 (509-1037423) — source ANNUAL; migration mislabeled term=2 and
- *    attached a foreign 8,319.27 payment. DECISION: set to source annual. term→
- *    annual/1, main 801.84, rider 17,817.12, total_premium_paid 18,619.12. Clear
- *    the bogus schedule. The stray payment 10115 (8,319.27) is LEFT IN PLACE and
- *    reported for manual review (it is real collected money — do not delete).
+ *  • 10350 (509-1037423) — the source year-2 has TWO installment_term=1 records
+ *    (8,319.27 + 18,619.12). The 8,319.27 payment is a GENUINE source record
+ *    (A2306030001), NOT a stray. DECISION: Σ the 2 records. term→annual/1, main
+ *    1,603.68, rider 25,334.55, total 26,938.39 = ชำระแล้ว = Σ payment_amount.
+ *    Clear the schedule.
  *
- * risk_data['riders.rows'] already holds the correct annual rider premiums on
- * 9050 and 10350, so only policy_riders + policy columns are updated there; on
- * 6839 the single risk row is set to 19,494.
+ * Both rider stores (policy_riders + risk_data['riders.rows']) are updated to the
+ * per-slot source-year sum on all three policies.
  *
  * 10922 (cancelled, ฿0 collected) is intentionally NOT touched (leave-as-is).
  *
@@ -45,7 +42,7 @@ class FixGroup2RiderEdgeCases extends Command
 {
     protected $signature = 'policies:fix-group2-rider-edge-cases {--dry-run}';
 
-    protected $description = 'Apply the 3 reviewed Group-2 rider-split edge-case fixes (6839 both×12; 9050 & 10350 → annual).';
+    protected $description = 'Apply the 3 reviewed Group-2 rider-split edge-case fixes (Σ source records per year).';
 
     public function handle(): int
     {
@@ -64,23 +61,27 @@ class FixGroup2RiderEdgeCases extends Command
                 'clearSchedule' => false,
                 'note' => 'Σ year-1 source records (short month handled); main+rider = total 19,177.84',
             ],
-            // 9050: → annual year-3 source record.
+            // 9050: Σ of the 2 source year-3 records (both installment_term=1).
+            // total = Σtotal 28,340; paid = Σpayment_amount 24,917.36 (outstanding
+            // 3,422.64). NOT a single annual record — the source has two.
             9050 => [
-                'main' => 373.88,
-                'total' => 14170.00,
+                'main' => 747.76,
+                'total' => 28340.00,
                 'mode' => 'annual', 'term' => '1',
-                'riders' => [1 => 13120.12, 2 => 676.00],
+                'riders' => [1 => 26240.24, 2 => 1352.00],
                 'clearSchedule' => true,
-                'note' => 'mislabeled annual; reset to source yr3; 2 collected payments kept as history',
+                'note' => 'Σ 2 source yr3 records; total 28,340; ชำระแล้ว 24,917.36 = Σ payment_amount',
             ],
-            // 10350: → annual source record; stray payment flagged, not deleted.
+            // 10350: Σ of the 2 source year-2 records (both installment_term=1).
+            // total = Σtotal 26,938.39 = Σpayment_amount (the 8,319.27 payment is a
+            // GENUINE source record A2306030001, not a stray — fully paid).
             10350 => [
-                'main' => 801.84,
-                'total' => 18619.12,
+                'main' => 1603.68,
+                'total' => 26938.39,
                 'mode' => 'annual', 'term' => '1',
-                'riders' => [1 => 17817.12],
+                'riders' => [1 => 25334.55],
                 'clearSchedule' => true,
-                'note' => 'mislabeled annual; reset to source; STRAY payment 8,319.27 left for manual review',
+                'note' => 'Σ 2 source yr2 records; total 26,938.39 = ชำระแล้ว = Σ payment_amount',
             ],
         ];
 
@@ -175,7 +176,7 @@ class FixGroup2RiderEdgeCases extends Command
         if ($rows) {
             $this->table(['policy_id', 'policy_no', 'main', 'total', 'note'], $rows);
         }
-        $this->warn('10922 (cancelled, ฿0) left as-is by decision. 10350 stray payment 8,319.27 (id 10115) left for manual review.');
+        $this->warn('10922 (cancelled, ฿0) left as-is by decision.');
         $this->info(($dry ? '[dry-run] would fix ' : 'fixed ').$done.'; '.$skipped.' skipped (already at target / missing).');
 
         return self::SUCCESS;
