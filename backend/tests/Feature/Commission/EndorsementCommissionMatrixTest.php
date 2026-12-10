@@ -197,4 +197,50 @@ class EndorsementCommissionMatrixTest extends TestCase
         $this->assertTrue($hasEndo((int) $upline->id, CommissionPayoutService::KIND_REFERRAL),
             'after settle: upline endorsement commission appears on ค่าแนะนำ/ทีม');
     }
+
+    public function test_endorsement_moves_the_policy_premium_summary(): void
+    {
+        $seller = $this->payoutAgent(1);
+        $policy = $this->makePolicy([
+            'writing_agent_id' => $seller->id, 'product_id' => $this->mgmProduct->id,
+            'main_premium' => 10000, 'total_premium_paid' => 10000, 'net_premium' => 10000,
+            'comm_hub_to_agent_rate' => 0.10, 'status' => 'active',
+        ]);
+
+        // Collect the base premium first so the baseline is fully paid.
+        $this->actingAsAdmin();
+        $this->postJson("/api/v1/policies/{$policy->id}/payments", [
+            'payMode' => 'full', 'payee' => 'insurehub',
+            'payments' => [['paymentDate' => now()->toDateString(), 'amount' => 10000, 'method' => 'transfer']],
+        ])->assertCreated();
+
+        $due0 = \App\Services\Policy\PremiumDue::forPolicy($policy->fresh());
+        $this->assertEqualsWithDelta(10000.0, $due0['due'], 0.01);
+        $this->assertEqualsWithDelta(10000.0, $due0['paid'], 0.01);
+        $this->assertEqualsWithDelta(0.0, $due0['outstanding'], 0.01, 'baseline is fully paid');
+
+        // เพิ่มเบี้ย net 1000 (+70 vat → +1070) → due AND outstanding rise by 1070;
+        // paid unchanged (endorsement payment still pending).
+        $this->endorse($policy, 'increase', 1000, 0, 70);
+        $due1 = \App\Services\Policy\PremiumDue::forPolicy($policy->fresh());
+        $this->assertEqualsWithDelta(11070.0, $due1['due'], 0.01, 'เพิ่มเบี้ย raises due');
+        $this->assertEqualsWithDelta(10000.0, $due1['paid'], 0.01, 'paid unchanged while endorsement is pending');
+        $this->assertEqualsWithDelta(1070.0, $due1['outstanding'], 0.01, 'the uncollected endorsement is outstanding');
+
+        // Settle the endorsement collection → paid catches up, outstanding clears.
+        $pay = $this->endoPayment($policy);
+        $this->postJson("/api/v1/policies/{$policy->id}/payments/{$pay->id}/settle", [
+            'settledDate' => now()->toDateString(), 'method' => 'transfer',
+        ])->assertOk();
+        $due2 = \App\Services\Policy\PremiumDue::forPolicy($policy->fresh());
+        $this->assertEqualsWithDelta(11070.0, $due2['paid'], 0.01, 'after settle: paid includes the collected endorsement');
+        $this->assertEqualsWithDelta(0.0, $due2['outstanding'], 0.01, 'settled → nothing outstanding');
+
+        // ลดเบี้ย net 500 (+35 vat → −535 refund) → due drops; the refund owed
+        // back to the customer shows as negative outstanding until paid.
+        $this->endorse($policy, 'decrease', 500, 0, 35);
+        $due3 = \App\Services\Policy\PremiumDue::forPolicy($policy->fresh());
+        $this->assertEqualsWithDelta(10535.0, $due3['due'], 0.01, 'ลดเบี้ย lowers due');
+        $this->assertEqualsWithDelta(-535.0, $due3['outstanding'], 0.01, 'the un-refunded amount is owed back (negative outstanding)');
+    }
 }
