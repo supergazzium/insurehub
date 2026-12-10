@@ -57,7 +57,9 @@ final class PremiumDue
             // the floor is a no-op).
             $scheduleSum = $installments->sum(fn (PolicyInstallment $i) => (float) $i->amount_due);
 
-            return round(max($scheduleSum, $main + $compulsory), 2);
+            // Fold the signed endorsement total in on top of the schedule floor so
+            // a สลักหลัง moves an installment policy's due too.
+            return round(max($scheduleSum, $main + $compulsory) + $endorsementTotal, 2);
         }
 
         $base = $main + $compulsory;
@@ -90,20 +92,40 @@ final class PremiumDue
     public static function forPolicy(Policy $policy): array
     {
         $installments = $policy->installments()->get();
-        // สลักหลัง (เพิ่ม/ลดเบี้ย) is tracked separately — it has its OWN payment
-        // (adjustment_kind='endorsement') and does NOT move the policy's main
-        // ยอดค้างชำระ. So endorsements are NOT folded into due, and endorsement
-        // payments are excluded from the paid sums below.
-        $endorse = 0.0;
-        $live = DB::table('policy_payments')
+
+        // สลักหลัง (เพิ่ม/ลดเบี้ย) DOES move the policy's balance:
+        //   • due  folds in the endorsement net (signed) — เพิ่มเบี้ย raises the
+        //     total owed, ลดเบี้ย lowers it (an amount owed back to the customer).
+        //   • paid counts an endorsement payment ONLY once it is SETTLED (the
+        //     money actually collected/refunded); a pending สลักหลัง sits in
+        //     outstanding (= due − paid) until the operator records it.
+        // Base (non-endorsement) premium collection is unchanged.
+        $base = DB::table('policy_payments')
             ->where('policy_id', $policy->id)
             ->whereNull('voided_at')
             ->where(fn ($q) => $q->where('adjustment_kind', '!=', PolicyPayment::ADJ_ENDORSEMENT)
                 ->orWhereNull('adjustment_kind'));
-        $sum = (float) (clone $live)->sum(DB::raw(PolicyPayment::creditSql()));
-        $count = (int) (clone $live)->count();
-        $cash = (float) (clone $live)->sum('amount');
-        $toCarrier = (float) (clone $live)->where('payee', PolicyPayment::PAYEE_CARRIER)->sum('amount');
+
+        // Endorsement total folded into due = signed sum of the สลักหลัง payment
+        // amounts (+ collect, − refund), live rows only.
+        $endorse = (float) DB::table('policy_payments')
+            ->where('policy_id', $policy->id)
+            ->whereNull('voided_at')
+            ->where('adjustment_kind', PolicyPayment::ADJ_ENDORSEMENT)
+            ->sum('amount');
+
+        // Settled endorsement payments count toward paid.
+        $endorsePaid = (float) DB::table('policy_payments')
+            ->where('policy_id', $policy->id)
+            ->whereNull('voided_at')
+            ->whereNotNull('settled_at')
+            ->where('adjustment_kind', PolicyPayment::ADJ_ENDORSEMENT)
+            ->sum('amount');
+
+        $sum = (float) (clone $base)->sum(DB::raw(PolicyPayment::creditSql())) + $endorsePaid;
+        $count = (int) (clone $base)->count();
+        $cash = (float) (clone $base)->sum('amount') + $endorsePaid;
+        $toCarrier = (float) (clone $base)->where('payee', PolicyPayment::PAYEE_CARRIER)->sum('amount');
         $due = self::due(
             (float) ($policy->main_premium ?? 0),
             (float) ($policy->compulsory_premium ?? 0),
@@ -112,7 +134,10 @@ final class PremiumDue
             $endorse,
         );
         $legacy = (bool) $policy->imported_from_legacy;
-        $paid = self::paid($sum, $count, $legacy, $due);
+        // Legacy-settled only applies when there is NO collection at all; a
+        // settled endorsement is real money, so don't treat the policy as the
+        // "legacy, assume fully paid" case once endorsement cash exists.
+        $paid = self::paid($sum, $count, $legacy && abs($endorsePaid) < 0.005, $due);
 
         return [
             'due' => $due,
