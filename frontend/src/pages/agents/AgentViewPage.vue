@@ -286,6 +286,23 @@ async function downloadPayoutPdf(batchId: string, doc: 'direct' | 'referral'): P
 const PAYOUT_LABEL: Record<string, string> = { DIRECT_COMMISSION: 'ค่าคอมผู้ขาย', REFERRAL_FEE: 'ค่าแนะนำ', MANAGEMENT_DIFFERENTIAL: 'ส่วนต่างบริหาร', ENDORSEMENT_COMMISSION: 'ค่าคอมสลักหลัง' }
 const PAYOUT_BADGE: Record<string, string> = { DIRECT_COMMISSION: 'bg-sky-50 text-sky-700', REFERRAL_FEE: 'bg-violet-50 text-violet-700', MANAGEMENT_DIFFERENTIAL: 'bg-amber-50 text-amber-700', ENDORSEMENT_COMMISSION: 'bg-teal-50 text-teal-700' }
 
+// Ledger payout-type filter — let the operator view only ค่าคอมผู้ขาย (direct)
+// or ค่าแนะนำ (referral) etc. '' = all. Chips below the summary cards drive it.
+const ledgerFilter = ref<string>('')
+const LEDGER_FILTERS: { key: string; label: string }[] = [
+  { key: '', label: 'ทั้งหมด' },
+  { key: 'DIRECT_COMMISSION', label: 'ค่าคอมผู้ขาย' },
+  { key: 'REFERRAL_FEE', label: 'ค่าแนะนำ' },
+  { key: 'MANAGEMENT_DIFFERENTIAL', label: 'ส่วนต่างบริหาร' },
+  { key: 'ENDORSEMENT_COMMISSION', label: 'ค่าคอมสลักหลัง' },
+]
+const filteredLedger = computed(() => {
+  const rows = commission.value?.ledger ?? []
+  return ledgerFilter.value ? rows.filter((l) => l.payoutType === ledgerFilter.value) : rows
+})
+// Subtotal of the currently-filtered rows (shown beside the count).
+const filteredLedgerTotal = computed(() => filteredLedger.value.reduce((s, l) => s + (l.amount || 0), 0))
+
 const FIELD_LABEL: Record<string, string> = {
   kind: 'ชนิด', juristic_name: 'ชื่อนิติบุคคล', tax_id: 'เลขผู้เสียภาษี', has_vat: 'VAT', vat_mode: 'รูปแบบ VAT',
   vat_type: 'รหัส VAT', agent_type: 'ประเภท', active: 'สถานะใช้งาน', approval_status: 'สถานะอนุมัติ', rank_id: 'ระดับ (rank_id)',
@@ -699,16 +716,33 @@ watch(() => route.params.id, () => { if (route.name === 'agent-detail') { editCa
 
         <section v-if="commission && commission.ledger.length" class="rounded-lg border border-slate-200 bg-white p-4">
           <h2 class="mb-3 text-sm font-semibold text-slate-700">ยอดขาย &amp; ค่าคอมมิชชั่น</h2>
+          <!-- Summary cards double as filters: click to show only that type in the
+               ledger below (click again or ทั้งหมด to clear). -->
           <div class="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <div class="rounded-lg border border-slate-200 p-3"><div class="text-[10px] text-slate-500">ค่าคอมผู้ขาย</div><div class="text-base font-semibold text-sky-700">฿{{ money2(commission.totals.directCommission) }}</div></div>
-            <div class="rounded-lg border border-slate-200 p-3"><div class="text-[10px] text-slate-500">ค่าแนะนำ</div><div class="text-base font-semibold text-violet-700">฿{{ money2(commission.totals.referralFee) }}</div></div>
-            <div class="rounded-lg border border-slate-200 p-3"><div class="text-[10px] text-slate-500">ส่วนต่างบริหาร</div><div class="text-base font-semibold text-amber-700">฿{{ money2(commission.totals.managementDifferential) }}</div></div>
+            <button type="button" @click="ledgerFilter = ledgerFilter === 'DIRECT_COMMISSION' ? '' : 'DIRECT_COMMISSION'"
+              :class="['rounded-lg border p-3 text-left transition', ledgerFilter === 'DIRECT_COMMISSION' ? 'border-sky-400 ring-1 ring-sky-300 bg-sky-50' : 'border-slate-200 hover:border-sky-300']">
+              <div class="text-[10px] text-slate-500">ค่าคอมผู้ขาย</div><div class="text-base font-semibold text-sky-700">฿{{ money2(commission.totals.directCommission) }}</div></button>
+            <button type="button" @click="ledgerFilter = ledgerFilter === 'REFERRAL_FEE' ? '' : 'REFERRAL_FEE'"
+              :class="['rounded-lg border p-3 text-left transition', ledgerFilter === 'REFERRAL_FEE' ? 'border-violet-400 ring-1 ring-violet-300 bg-violet-50' : 'border-slate-200 hover:border-violet-300']">
+              <div class="text-[10px] text-slate-500">ค่าแนะนำ</div><div class="text-base font-semibold text-violet-700">฿{{ money2(commission.totals.referralFee) }}</div></button>
+            <button type="button" @click="ledgerFilter = ledgerFilter === 'MANAGEMENT_DIFFERENTIAL' ? '' : 'MANAGEMENT_DIFFERENTIAL'"
+              :class="['rounded-lg border p-3 text-left transition', ledgerFilter === 'MANAGEMENT_DIFFERENTIAL' ? 'border-amber-400 ring-1 ring-amber-300 bg-amber-50' : 'border-slate-200 hover:border-amber-300']">
+              <div class="text-[10px] text-slate-500">ส่วนต่างบริหาร</div><div class="text-base font-semibold text-amber-700">฿{{ money2(commission.totals.managementDifferential) }}</div></button>
             <div class="rounded-lg border border-brand-200 bg-brand-50 p-3"><div class="text-[10px] text-brand-600">รวมทั้งหมด</div><div class="text-base font-semibold text-brand-700">฿{{ money2(commission.totals.grandTotal) }}</div></div>
           </div>
-          <p class="mb-2 text-[11px] text-slate-400">รายการค่าคอมที่ลงบัญชีไว้ (ledger)</p>
+          <!-- Filter chips (same control as the cards; always includes ทั้งหมด). -->
+          <div class="mb-2 flex flex-wrap items-center gap-1.5">
+            <button v-for="f in LEDGER_FILTERS" :key="f.key" type="button" @click="ledgerFilter = f.key"
+              :class="['rounded-full px-2.5 py-1 text-[11px] font-medium transition', ledgerFilter === f.key ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200']">{{ f.label }}</button>
+          </div>
+          <p class="mb-2 flex items-center justify-between text-[11px] text-slate-400">
+            <span>รายการค่าคอมที่ลงบัญชีไว้ (ledger) · {{ filteredLedger.length }} รายการ</span>
+            <span v-if="ledgerFilter" class="font-medium text-slate-600">รวม ฿{{ money2(filteredLedgerTotal) }}</span>
+          </p>
           <table class="min-w-full divide-y divide-slate-200 text-sm">
             <tbody class="divide-y divide-slate-100">
-              <tr v-for="l in commission.ledger" :key="l.id">
+              <tr v-if="!filteredLedger.length"><td colspan="6" class="py-3 text-center text-xs text-slate-400">— ไม่มีรายการในประเภทนี้ —</td></tr>
+              <tr v-for="l in filteredLedger" :key="l.id">
                 <td class="py-1.5 pr-3 text-xs text-slate-500">{{ fmtDateThai(l.paymentDate || l.createdAt) }}</td>
                 <td class="py-1.5 pr-3 text-xs text-slate-700">{{ l.policyNo || '—' }}</td>
                 <td class="py-1.5 pr-3">
