@@ -790,10 +790,11 @@ watch(() => route.params.id, () => { if (route.name === 'agent-detail') { editCa
                     </span>
                     <span v-else class="text-[10px] text-slate-300">—</span>
                   </td>
-                  <!-- ยอด — signed. On a 0%-rate endorsement amount is ฿0; the signed base (above / mobile hint) carries the adjustment. -->
-                  <td class="py-1.5 text-right whitespace-nowrap" :class="(l.amount < 0 || (l.amount === 0 && l.basePremium < 0)) ? 'font-medium text-rose-600' : 'text-slate-800'">
-                    <template v-if="l.amount === 0 && l.basePremium < 0">฿{{ money2(l.basePremium) }}<span class="ml-0.5 text-[9px] text-rose-400 sm:hidden">(ปรับปรุง)</span></template>
-                    <template v-else>฿{{ money2(l.amount) }}</template>
+                  <!-- ยอด = the actual commission amount, always. A 0%-rate row is
+                       ฿0 even on a negative base (the signed base shows only in the
+                       ฐาน×เรท column). Only a real negative amount reads red. -->
+                  <td class="py-1.5 text-right whitespace-nowrap" :class="l.amount < 0 ? 'font-medium text-rose-600' : 'text-slate-800'">
+                    ฿{{ money2(l.amount) }}
                   </td>
                 </tr>
               </tbody>
