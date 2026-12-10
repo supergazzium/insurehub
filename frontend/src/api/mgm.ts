@@ -163,10 +163,13 @@ export interface AgentCommissionLedgerRow {
   paymentReference: string | null
   paymentDate: string | null
   policyNo: string | null
+  applicationNo: string | null
   policyId: string
   sourceAgentCode: string | null
+  sourceAgentName: string | null
   carrierCode: string | null
   carrierName: string | null
+  productName: string | null
   productTypeCode: string | null
   productTypeNameTh: string | null
   paymentPending?: boolean
