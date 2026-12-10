@@ -286,21 +286,37 @@ async function downloadPayoutPdf(batchId: string, doc: 'direct' | 'referral'): P
 const PAYOUT_LABEL: Record<string, string> = { DIRECT_COMMISSION: 'ค่าคอมผู้ขาย', REFERRAL_FEE: 'ค่าแนะนำ', MANAGEMENT_DIFFERENTIAL: 'ส่วนต่างบริหาร', ENDORSEMENT_COMMISSION: 'ค่าคอมสลักหลัง' }
 const PAYOUT_BADGE: Record<string, string> = { DIRECT_COMMISSION: 'bg-sky-50 text-sky-700', REFERRAL_FEE: 'bg-violet-50 text-violet-700', MANAGEMENT_DIFFERENTIAL: 'bg-amber-50 text-amber-700', ENDORSEMENT_COMMISSION: 'bg-teal-50 text-teal-700' }
 
-// Ledger payout-type filter — let the operator view only ค่าคอมผู้ขาย (direct)
-// or ค่าแนะนำ (referral) etc. '' = all. Chips below the summary cards drive it.
-const ledgerFilter = ref<string>('')
-const LEDGER_FILTERS: { key: string; label: string }[] = [
+// Ledger filter — two commission "streams" + all. The split is by WHOSE sale the
+// row is on (not by payout_type), so endorsement (ค่าคอมสลักหลัง, ± signed) lands
+// in whichever stream it belongs to, by the same rule as the base commission:
+//   • ค่าแนะนำตรง (direct) — the agent's OWN sale: inh→agent commission.
+//     row.sourceAgentCode === the agent's own code. Covers DIRECT_COMMISSION and
+//     the agent's own ENDORSEMENT_COMMISSION.
+//   • ค่าแนะนำ referral (mgm) — a downline's sale: REFERRAL_FEE +
+//     MANAGEMENT_DIFFERENTIAL + upline ENDORSEMENT_COMMISSION (source ≠ self).
+// '' = ทั้งหมด.
+type LedgerStream = '' | 'direct' | 'referral'
+const ledgerFilter = ref<LedgerStream>('')
+const LEDGER_FILTERS: { key: LedgerStream; label: string }[] = [
   { key: '', label: 'ทั้งหมด' },
-  { key: 'DIRECT_COMMISSION', label: 'ค่าคอมผู้ขาย' },
-  { key: 'REFERRAL_FEE', label: 'ค่าแนะนำ' },
-  { key: 'MANAGEMENT_DIFFERENTIAL', label: 'ส่วนต่างบริหาร' },
-  { key: 'ENDORSEMENT_COMMISSION', label: 'ค่าคอมสลักหลัง' },
+  { key: 'direct', label: 'ค่าแนะนำตรง' },
+  { key: 'referral', label: 'ค่าแนะนำ Referral' },
 ]
+// A row is "direct" when the agent earned it on their own sale (source == self).
+const ownCode = computed(() => commission.value?.agent?.code ?? '')
+function rowStream(l: { sourceAgentCode: string | null }): Exclude<LedgerStream, ''> {
+  return l.sourceAgentCode && l.sourceAgentCode === ownCode.value ? 'direct' : 'referral'
+}
 const filteredLedger = computed(() => {
   const rows = commission.value?.ledger ?? []
-  return ledgerFilter.value ? rows.filter((l) => l.payoutType === ledgerFilter.value) : rows
+  return ledgerFilter.value ? rows.filter((l) => rowStream(l) === ledgerFilter.value) : rows
 })
-// Subtotal of the currently-filtered rows (shown beside the count).
+// Stream subtotals (signed — endorsement clawbacks are negative).
+const streamTotals = computed(() => {
+  const t = { direct: 0, referral: 0 }
+  for (const l of commission.value?.ledger ?? []) t[rowStream(l)] += l.amount || 0
+  return t
+})
 const filteredLedgerTotal = computed(() => filteredLedger.value.reduce((s, l) => s + (l.amount || 0), 0))
 
 const FIELD_LABEL: Record<string, string> = {
@@ -716,19 +732,19 @@ watch(() => route.params.id, () => { if (route.name === 'agent-detail') { editCa
 
         <section v-if="commission && commission.ledger.length" class="rounded-lg border border-slate-200 bg-white p-4">
           <h2 class="mb-3 text-sm font-semibold text-slate-700">ยอดขาย &amp; ค่าคอมมิชชั่น</h2>
-          <!-- Summary cards double as filters: click to show only that type in the
-               ledger below (click again or ทั้งหมด to clear). -->
-          <div class="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <button type="button" @click="ledgerFilter = ledgerFilter === 'DIRECT_COMMISSION' ? '' : 'DIRECT_COMMISSION'"
-              :class="['rounded-lg border p-3 text-left transition', ledgerFilter === 'DIRECT_COMMISSION' ? 'border-sky-400 ring-1 ring-sky-300 bg-sky-50' : 'border-slate-200 hover:border-sky-300']">
-              <div class="text-[10px] text-slate-500">ค่าคอมผู้ขาย</div><div class="text-base font-semibold text-sky-700">฿{{ money2(commission.totals.directCommission) }}</div></button>
-            <button type="button" @click="ledgerFilter = ledgerFilter === 'REFERRAL_FEE' ? '' : 'REFERRAL_FEE'"
-              :class="['rounded-lg border p-3 text-left transition', ledgerFilter === 'REFERRAL_FEE' ? 'border-violet-400 ring-1 ring-violet-300 bg-violet-50' : 'border-slate-200 hover:border-violet-300']">
-              <div class="text-[10px] text-slate-500">ค่าแนะนำ</div><div class="text-base font-semibold text-violet-700">฿{{ money2(commission.totals.referralFee) }}</div></button>
-            <button type="button" @click="ledgerFilter = ledgerFilter === 'MANAGEMENT_DIFFERENTIAL' ? '' : 'MANAGEMENT_DIFFERENTIAL'"
-              :class="['rounded-lg border p-3 text-left transition', ledgerFilter === 'MANAGEMENT_DIFFERENTIAL' ? 'border-amber-400 ring-1 ring-amber-300 bg-amber-50' : 'border-slate-200 hover:border-amber-300']">
-              <div class="text-[10px] text-slate-500">ส่วนต่างบริหาร</div><div class="text-base font-semibold text-amber-700">฿{{ money2(commission.totals.managementDifferential) }}</div></button>
-            <div class="rounded-lg border border-brand-200 bg-brand-50 p-3"><div class="text-[10px] text-brand-600">รวมทั้งหมด</div><div class="text-base font-semibold text-brand-700">฿{{ money2(commission.totals.grandTotal) }}</div></div>
+          <!-- Two commission streams (split by whose sale the row is on) + total.
+               Cards double as filters: click to show only that stream below. Each
+               stream total is signed — endorsement clawbacks net in. -->
+          <div class="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <button type="button" @click="ledgerFilter = ledgerFilter === 'direct' ? '' : 'direct'"
+              :class="['rounded-lg border p-3 text-left transition', ledgerFilter === 'direct' ? 'border-sky-400 ring-1 ring-sky-300 bg-sky-50' : 'border-slate-200 hover:border-sky-300']">
+              <div class="text-[10px] text-slate-500">ค่าแนะนำตรง <span class="text-slate-400">(ขายเอง)</span></div>
+              <div class="text-base font-semibold text-sky-700">฿{{ money2(streamTotals.direct) }}</div></button>
+            <button type="button" @click="ledgerFilter = ledgerFilter === 'referral' ? '' : 'referral'"
+              :class="['rounded-lg border p-3 text-left transition', ledgerFilter === 'referral' ? 'border-violet-400 ring-1 ring-violet-300 bg-violet-50' : 'border-slate-200 hover:border-violet-300']">
+              <div class="text-[10px] text-slate-500">ค่าแนะนำ Referral <span class="text-slate-400">(mgm)</span></div>
+              <div class="text-base font-semibold text-violet-700">฿{{ money2(streamTotals.referral) }}</div></button>
+            <div class="rounded-lg border border-brand-200 bg-brand-50 p-3"><div class="text-[10px] text-brand-600">รวมทั้งหมด</div><div class="text-base font-semibold text-brand-700">฿{{ money2(streamTotals.direct + streamTotals.referral) }}</div></div>
           </div>
           <!-- Filter chips (same control as the cards; always includes ทั้งหมด). -->
           <div class="mb-2 flex flex-wrap items-center gap-1.5">
