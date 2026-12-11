@@ -246,6 +246,19 @@ const renewedFrom = ref<PolicyChainLink | null>(null)
 const loadedTypeOfPaid = ref<string | null>(null)
 const renewedTo = ref<(PolicyChainLink & { live: boolean; count: number }) | null>(null)
 const periodLabel = ref<string | null>(null)
+// A5 — rebate + OV (ค่าโอเวอร์/OV) carried from the policy's rebate ledger, so
+// the OV commission shows on the policy page instead of only the rebate module.
+interface PolicyRebateView {
+  rebateStatus?: string; ovStatus?: string; ovDate?: string | null
+  calculatedAmount?: number | null; calculatedOv?: number | null
+  actualAmount?: number | null; actualOv?: number | null
+  calculatedAgentAmount?: number | null; actualAgentAmount?: number | null
+}
+const policyRebate = ref<PolicyRebateView | null>(null)
+const hasOv = computed<boolean>(() => {
+  const r = policyRebate.value
+  return !!r && ((Number(r.calculatedOv) || 0) !== 0 || (Number(r.actualOv) || 0) !== 0)
+})
 const isRenewalInProgress = computed(() =>
   !!form.refAppToId && (isDraftMode.value || loadedStatus.value === 'quotation'),
 )
@@ -2113,6 +2126,7 @@ async function hydrateFromDraft(id: string, renewMode = false, preset?: Record<s
     renewedFrom.value = (p.renewedFrom as PolicyChainLink | null | undefined) ?? null
     renewedTo.value = (p.renewedTo as typeof renewedTo.value | undefined) ?? null
     periodLabel.value = (p.periodLabel as string | null | undefined) ?? null
+    policyRebate.value = (p.rebate as PolicyRebateView | null | undefined) ?? null
     yearsTouched.value = false
     form.actYear = Number(p.actYear ?? 1)
     form.annualPremium = Number(p.annualPremium ?? 0)
@@ -3271,6 +3285,34 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
               </tr>
             </tbody>
           </table>
+        </div>
+      </div>
+
+      <!-- A5 — ค่าโอเวอร์ (OV) from the policy's rebate ledger. Read-only here;
+           edited in the rebate module. Shown only when this policy carries an
+           OV figure, so it no longer "disappears" off the policy page. -->
+      <div v-if="hasOv" class="mt-4 pt-4 border-t border-slate-100">
+        <div class="flex items-center gap-2 mb-2">
+          <h4 class="text-xs font-medium text-slate-600">ค่าโอเวอร์ (OV)</h4>
+          <span class="text-[10px] text-slate-400">· จากรายการรีเบต/OV ของกรมธรรม์</span>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+          <div>
+            <div class="text-[10px] text-slate-400 mb-0.5">OV (คำนวณ)</div>
+            <div class="tabular-nums text-slate-800">฿{{ (Number(policyRebate?.calculatedOv) || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}</div>
+          </div>
+          <div>
+            <div class="text-[10px] text-slate-400 mb-0.5">OV (จ่ายจริง)</div>
+            <div class="tabular-nums text-slate-800">{{ policyRebate?.actualOv !== null && policyRebate?.actualOv !== undefined ? '฿' + Number(policyRebate.actualOv).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—' }}</div>
+          </div>
+          <div>
+            <div class="text-[10px] text-slate-400 mb-0.5">รีเบต (คำนวณ)</div>
+            <div class="tabular-nums text-slate-600">฿{{ (Number(policyRebate?.calculatedAmount) || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}</div>
+          </div>
+          <div>
+            <div class="text-[10px] text-slate-400 mb-0.5">วันที่ OV</div>
+            <div class="text-slate-600">{{ policyRebate?.ovDate ? fmtDate(policyRebate.ovDate) : '—' }}</div>
+          </div>
         </div>
       </div>
 
