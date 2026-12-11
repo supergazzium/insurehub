@@ -988,6 +988,14 @@ class InsureHubImporter
                 'ref_app_to_id' => null, // set in pass 2
                 'create_date' => $this->parseDate($row->create_date),
                 'app_date' => $this->parseDate($row->app_date),
+                // approved_date drives the "อนุมัติแล้ว" checkbox on the delivery
+                // screen. In Access approval was a dropdown (Policy_Status =
+                // อนุมัติแล้ว, legacy id 5); app_date IS วันที่อนุมัติ. Copy it so
+                // the checkbox ticks for approved policies (UAT A1). Drafts
+                // never read as approved.
+                'approved_date' => ((int) ($row->policy_status_id ?? 0) === 5 && $frontendStatus !== 'draft')
+                    ? $this->parseDate($row->app_date)
+                    : null,
                 'effective_date' => $this->parseDate($row->coverage_start),
                 'expiry_date' => $this->parseDate($row->coverage_end),
                 'period_paid_end' => $this->parseDate($row->period_paid_end),
