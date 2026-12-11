@@ -23,10 +23,9 @@ const moduleDescription = computed(() => t(`modules.${mod.value.i18nKey}.descrip
           <i :class="mod.icon" />
         </div>
         <div class="flex-1">
+          <!-- B-2 — internal module number dropped (it collides across grouped
+               modules and reads as a bug to users). -->
           <div class="flex items-center gap-3 text-xs text-slate-500 mb-1">
-            <span class="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-100 rounded-md">
-              {{ t('page.placeholder.moduleNumber') }} {{ mod.number }}
-            </span>
             <span class="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 text-amber-700 rounded-md">
               <i class="pi pi-clock text-[10px]" />
               {{ t('page.placeholder.title') }}

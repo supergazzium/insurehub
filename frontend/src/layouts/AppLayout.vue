@@ -232,9 +232,14 @@ function closeUserMenu(e: MouseEvent) {
             />
           </div>
 
-          <button class="w-9 h-9 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-500 relative">
+          <!-- B-3b — the bell had a hard-coded red "unread" dot but no click
+               handler, while notifications is still a placeholder. Dropped the
+               fake dot (nothing is unread yet) and made the bell actually open
+               the notifications page. -->
+          <button type="button" :title="t('modules.notifications.name')"
+            class="w-9 h-9 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-500"
+            @click="router.push({ name: 'notifications' })">
             <i class="pi pi-bell" />
-            <span class="absolute top-2 right-2 w-2 h-2 bg-rose-500 rounded-full" />
           </button>
 
           <div class="user-menu-anchor relative">
