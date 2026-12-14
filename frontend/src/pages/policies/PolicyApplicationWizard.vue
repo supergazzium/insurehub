@@ -1730,17 +1730,17 @@ function applyServerState(p: Policy): void {
   }
 }
 
-async function saveFreelookDoc(field: 'sentAt' | 'signedAt' | 'returnedAt', e: Event): Promise<void> {
-  const input = e.target as HTMLInputElement
+async function saveFreelookDocVal(field: 'sentAt' | 'signedAt' | 'returnedAt', val: string | null): Promise<void> {
   if (!draftId.value) return
-  const value = input.value || null
+  const prev = freelookDocs[field]
+  const value = val || null
   try {
     await updateFreelookDocs(draftId.value, { [field]: value })
     freelookDocs[field] = value ?? ''
     flash.value = 'บันทึกวันที่เอกสาร Freelook แล้ว'
     window.setTimeout(() => { flash.value = null }, 2000)
   } catch (err) {
-    input.value = freelookDocs[field]
+    freelookDocs[field] = prev
     reportSaveError(err)
   }
 }
@@ -2375,13 +2375,22 @@ onMounted(initFromRoute)
 
 // The wizard component is reused across its routes (new / edit-draft), so a
 // navigation like edit-draft → new?renewFrom=<id> does NOT remount it and
-// onMounted won't refire. Re-run init when the route identity changes, after
-// reloading so the previous form is fully cleared.
+// onMounted won't refire. Re-run init when the route IDENTITY genuinely
+// changes.
+//
+// Guard: the create-draft autosave does router.replace(new → edit-draft/:id)
+// right after setting draftId.value = created.id, so props.id "changes" from
+// undefined → that same id on every brand-new draft. That is NOT a real route
+// switch — skip it (otherwise picking a date on /policies/new reloaded the
+// whole page once; see bug: หน้ากรมธรรม์ refresh ตอนเลือกวัน).
+//
+// We no longer hard-reload the browser (window.location.reload); a soft
+// re-init re-hydrates / re-applies the renewal source in place.
 watch(
   () => [props.id, route.query.renewFrom] as const,
   ([id]) => {
     if (id && id === draftId.value) return
-    window.location.reload()
+    initFromRoute()
   },
 )
 
@@ -3444,8 +3453,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
           </label>
           <div v-if="form.approved" class="mt-3 space-y-3">
             <FormField :label="t('policyCreate.fulfilment.approvedDate')">
-              <input type="date" v-model="form.approvedDate"
-                class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+              <DateInput v-model="form.approvedDate" />
             </FormField>
             <FormField :label="t('policyCreate.fulfilment.note')">
               <textarea v-model="form.approvalNote" v-autosize rows="2"
@@ -3464,8 +3472,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
           </label>
           <div v-if="form.received" class="mt-3 space-y-3">
             <FormField :label="t('policyCreate.fulfilment.receivedDate')">
-              <input type="date" v-model="form.receivedDate"
-                class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+              <DateInput v-model="form.receivedDate" />
             </FormField>
             <FormField :label="t('policyCreate.fulfilment.note')">
               <textarea v-model="form.receivedNote" v-autosize rows="2"
@@ -3514,8 +3521,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
               </a>
             </FormField>
             <FormField :label="t('policyCreate.fulfilment.deliveredDate')">
-              <input type="date" v-model="form.shippedDate"
-                class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+              <DateInput v-model="form.shippedDate" />
             </FormField>
             <FormField :label="t('policyCreate.fulfilment.deliveredTo')">
               <input v-model.trim="form.deliveredTo" type="text" maxlength="255"
@@ -3549,24 +3555,20 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
                 <span class="text-xs text-violet-500">(ได้รับ + {{ freelookComputed.days }} วัน · คำนวณอัตโนมัติ)</span>
               </div>
               <template v-else>
-                <input type="date" v-model="form.freelookEndDate"
-                  class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+                <DateInput v-model="form.freelookEndDate" />
                 <span class="mt-0.5 block text-[11px] text-slate-400">กรอกวันที่ลูกค้าได้รับในส่วนการจัดส่ง ระบบจะคำนวณให้</span>
               </template>
             </FormField>
           </div>
           <div v-if="draftId && !isDraftMode" class="mt-3 grid grid-cols-3 gap-3" data-testid="freelook-docs">
             <FormField label="ส่งเอกสาร Freelook">
-              <input type="date" :value="freelookDocs.sentAt" @change="saveFreelookDoc('sentAt', $event)"
-                class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+              <DateInput :model-value="freelookDocs.sentAt || null" @update:model-value="(v) => saveFreelookDocVal('sentAt', v)" />
             </FormField>
             <FormField label="ลูกค้าเซ็นรับ">
-              <input type="date" :value="freelookDocs.signedAt" :min="freelookDocs.sentAt || undefined" @change="saveFreelookDoc('signedAt', $event)"
-                class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+              <DateInput :model-value="freelookDocs.signedAt || null" :min="freelookDocs.sentAt || undefined" @update:model-value="(v) => saveFreelookDocVal('signedAt', v)" />
             </FormField>
             <FormField label="ส่งคืนบริษัทประกัน">
-              <input type="date" :value="freelookDocs.returnedAt" :min="freelookDocs.signedAt || undefined" @change="saveFreelookDoc('returnedAt', $event)"
-                class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+              <DateInput :model-value="freelookDocs.returnedAt || null" :min="freelookDocs.signedAt || undefined" @update:model-value="(v) => saveFreelookDocVal('returnedAt', v)" />
             </FormField>
           </div>
         </div>
