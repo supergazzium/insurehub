@@ -77,6 +77,9 @@ class PolicyRequest extends FormRequest
             'commHubToAgentAmount' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'commCarrierToHubRate' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:1'],
             'commCarrierToHubAmount' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            // OV (Override) — extra carrier→hub income entered per policy.
+            'commCarrierToHubOvRate' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:1'],
+            'commCarrierToHubOvAmount' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             // C-22: per-year override vector (both directions).
             'commOverride' => ['sometimes', 'nullable', 'array'],
             'commOverride.hubToAgent' => ['sometimes', 'nullable', 'array'],
@@ -259,6 +262,8 @@ class PolicyRequest extends FormRequest
             'commHubToAgentAmount' => 'comm_hub_to_agent_amount',
             'commCarrierToHubRate' => 'comm_carrier_to_hub_rate',
             'commCarrierToHubAmount' => 'comm_carrier_to_hub_amount',
+            'commCarrierToHubOvRate' => 'comm_carrier_to_hub_ov_rate',
+            'commCarrierToHubOvAmount' => 'comm_carrier_to_hub_ov_amount',
             'commOverride' => 'comm_override',
             'quoteDate' => 'quote_date',
             'appDate' => 'app_date',

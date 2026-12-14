@@ -164,6 +164,11 @@ class PolicyResource extends JsonResource
                     'rate' => $this->comm_carrier_to_hub_rate !== null ? (float) $this->comm_carrier_to_hub_rate : null,
                     'amount' => $this->comm_carrier_to_hub_amount !== null ? (float) $this->comm_carrier_to_hub_amount : null,
                 ],
+                // OV (Override) — extra carrier→hub income (company revenue).
+                'carrierToHubOv' => [
+                    'rate' => $this->comm_carrier_to_hub_ov_rate !== null ? (float) $this->comm_carrier_to_hub_ov_rate : null,
+                    'amount' => $this->comm_carrier_to_hub_ov_amount !== null ? (float) $this->comm_carrier_to_hub_ov_amount : null,
+                ],
                 'hubToAgent' => [
                     'rate' => $this->comm_hub_to_agent_rate !== null ? (float) $this->comm_hub_to_agent_rate : null,
                     'amount' => $this->comm_hub_to_agent_amount !== null ? (float) $this->comm_hub_to_agent_amount : null,
