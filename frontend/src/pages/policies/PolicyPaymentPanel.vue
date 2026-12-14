@@ -3,7 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { paymentMethodLabel } from '../../utils/paymentTypes'
 import {
   downloadPolicyDocument, fetchPolicyPayments, voidPolicyPayment, settlePolicyPayment,
-  uploadPolicyDocument, fetchPolicyInstallments, createPolicyPayments,
+  uploadPolicyDocument, fetchPolicyInstallments, createPolicyPayments, updatePaymentProof,
   type PaymentSummary, type PolicyPaymentRow, type PolicyInstallmentRow,
 } from '../../api/policies'
 import { ApiError } from '../../api/client'
@@ -112,6 +112,7 @@ const blockedText = computed<string | null>(() => {
 })
 
 const canVoid = computed(() => !!summary.value?.canVoid)
+const canRecord = computed(() => !!summary.value?.canRecord)
 const liveCount = computed(() => rows.value.filter((r) => !r.voidedAt).length)
 
 async function load(): Promise<void> {
@@ -170,9 +171,24 @@ async function onSaved(): Promise<void> {
 }
 
 // ── Inline quick-pay one งวด (no modal) ──────────────────────────────────
-const quickPay = ref<{ no: number; installmentId?: string; amount: number; date: string; method: 'transfer' | 'credit_card' | 'cash' | 'cheque' | 'directDebit' } | null>(null)
+const quickPay = ref<{ no: number; installmentId?: string; amount: number; date: string; method: 'transfer' | 'credit_card' | 'cash' | 'cheque' | 'directDebit'; proofDocumentId: number | null; proofName: string } | null>(null)
 const quickSaving = ref(false)
 const quickError = ref<string | null>(null)
+
+async function onQuickFile(e: Event): Promise<void> {
+  const file = (e.target as HTMLInputElement).files?.[0]
+  if (!file || !props.policyId || !quickPay.value) return
+  quickSaving.value = true
+  try {
+    const res = await uploadPolicyDocument(props.policyId, 'receipt', file)
+    quickPay.value.proofDocumentId = Number(res.data.id)
+    quickPay.value.proofName = res.data.fileName
+  } catch (err) {
+    quickError.value = err instanceof ApiError ? err.message : 'อัปโหลดสลิปไม่สำเร็จ'
+  } finally {
+    quickSaving.value = false
+  }
+}
 
 function todayIso(): string {
   const d = new Date()
@@ -188,6 +204,8 @@ function openQuickPay(no: number): void {
     amount: Math.max(0, Math.round((line.amountDue - (line.amountPaid || 0)) * 100) / 100),
     date: todayIso(),
     method: lastPaymentChannel(),
+    proofDocumentId: null,
+    proofName: '',
   }
   quickError.value = null
 }
@@ -205,6 +223,7 @@ async function saveQuickPay(): Promise<void> {
         paymentDate: q.date,
         amount: Number(q.amount),
         method: q.method,
+        ...(q.proofDocumentId ? { proofDocumentId: q.proofDocumentId } : {}),
         ...(q.installmentId ? { installmentId: Number(q.installmentId) } : {}),
       }],
     })
@@ -252,6 +271,51 @@ async function submitVoid(): Promise<void> {
     voidError.value = apiMessage(e)
   } finally {
     voidSaving.value = false
+  }
+}
+
+// ── Edit slip on an existing (already-received) payment — no void+redo ──
+const proofEdit = ref<{ row: PolicyPaymentRow; proofDocumentId: number | null; proofName: string } | null>(null)
+const proofSaving = ref(false)
+const proofError = ref<string | null>(null)
+function startEditProof(row: PolicyPaymentRow): void {
+  proofEdit.value = {
+    row,
+    proofDocumentId: row.proof ? Number(row.proof.documentId) : null,
+    proofName: row.proof?.fileName ?? '',
+  }
+  proofError.value = null
+}
+async function onProofEditFile(e: Event): Promise<void> {
+  const file = (e.target as HTMLInputElement).files?.[0]
+  if (!file || !props.policyId || !proofEdit.value) return
+  proofSaving.value = true
+  try {
+    const res = await uploadPolicyDocument(props.policyId, 'receipt', file)
+    proofEdit.value.proofDocumentId = Number(res.data.id)
+    proofEdit.value.proofName = res.data.fileName
+  } catch (err) {
+    proofError.value = err instanceof ApiError ? err.message : 'อัปโหลดสลิปไม่สำเร็จ'
+  } finally {
+    proofSaving.value = false
+  }
+}
+async function submitEditProof(): Promise<void> {
+  if (!props.policyId || !proofEdit.value || proofSaving.value) return
+  proofSaving.value = true
+  proofError.value = null
+  try {
+    await updatePaymentProof(props.policyId, proofEdit.value.row.id, {
+      proofDocumentId: proofEdit.value.proofDocumentId,
+    })
+    proofEdit.value = null
+    await load()
+    emit('changed')
+    notify('ok', 'อัปเดตสลิปเรียบร้อยแล้ว')
+  } catch (e) {
+    proofError.value = e instanceof ApiError ? e.message : 'บันทึกไม่สำเร็จ'
+  } finally {
+    proofSaving.value = false
   }
 }
 
@@ -472,10 +536,19 @@ async function submitSettle(): Promise<void> {
                   <div v-if="r.note" class="text-[11px] text-slate-500">{{ r.note }}</div>
                 </td>
                 <td class="py-2 pr-3 whitespace-nowrap">
-                  <button v-if="r.proof" type="button" class="inline-flex items-center gap-1 text-xs text-brand-600 hover:underline" :title="r.proof.fileName" @click="openSlip(r)">
-                    <i class="pi pi-paperclip text-[10px]" />ดูสลิป
-                  </button>
-                  <span v-else class="text-slate-300">—</span>
+                  <div class="inline-flex items-center gap-2">
+                    <button v-if="r.proof" type="button" class="inline-flex items-center gap-1 text-xs text-brand-600 hover:underline" :title="r.proof.fileName" @click="openSlip(r)">
+                      <i class="pi pi-paperclip text-[10px]" />ดูสลิป
+                    </button>
+                    <span v-else-if="!(canRecord && !r.voidedAt)" class="text-slate-300">—</span>
+                    <!-- Edit/attach slip without void+redo (ข้อ 2) -->
+                    <button v-if="canRecord && !r.voidedAt" type="button"
+                      class="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-brand-600"
+                      :title="r.proof ? 'แก้ไขสลิป' : 'แนบสลิป'"
+                      :data-testid="`payment-edit-proof-${r.id}`" @click="startEditProof(r)">
+                      <i class="pi pi-pencil text-[10px]" /><span v-if="!r.proof">แนบสลิป</span>
+                    </button>
+                  </div>
                 </td>
                 <td class="py-2 pr-3 whitespace-nowrap">
                   <div class="text-slate-600">{{ r.recordedByName ?? '—' }}</div>
@@ -665,6 +738,14 @@ async function submitSettle(): Promise<void> {
               </select>
             </div>
           </div>
+          <div>
+            <label class="mb-1 block text-xs text-slate-500">สลิป / หลักฐาน</label>
+            <label class="flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-slate-300 px-3 py-2 text-sm text-slate-500 hover:border-brand-400">
+              <i class="pi pi-paperclip text-[12px]" />
+              <span class="truncate">{{ quickPay.proofName || 'แนบไฟล์สลิป (ไม่บังคับ)' }}</span>
+              <input type="file" class="hidden" accept=".pdf,.jpg,.jpeg,.png,.webp" :disabled="quickSaving" @change="onQuickFile" />
+            </label>
+          </div>
         </div>
         <div v-if="quickError" class="mt-3 text-sm text-rose-600">{{ quickError }}</div>
         <div class="mt-5 flex justify-end gap-2">
@@ -673,6 +754,32 @@ async function submitSettle(): Promise<void> {
             class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
             @click="saveQuickPay">
             <i v-if="quickSaving" class="pi pi-spin pi-spinner mr-1" /> บันทึก
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Edit / attach slip on an existing payment (ข้อ 2) ── -->
+    <div v-if="proofEdit" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" data-testid="payment-edit-proof-dialog"
+      @click.self="!proofSaving && (proofEdit = null)">
+      <div class="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl">
+        <h3 class="mb-1 font-semibold text-slate-900">{{ proofEdit.row.proof ? 'แก้ไขสลิป' : 'แนบสลิป' }}</h3>
+        <p class="mb-4 text-xs text-slate-500">อัปเดตสลิป/หลักฐานของรายการนี้ โดยไม่ต้องยกเลิกแล้วรับใหม่ (ยอดและวันที่ไม่เปลี่ยน)</p>
+        <div>
+          <label class="mb-1 block text-xs text-slate-500">สลิป / หลักฐาน</label>
+          <label class="flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-slate-300 px-3 py-2 text-sm text-slate-500 hover:border-brand-400">
+            <i class="pi pi-paperclip text-[12px]" />
+            <span class="truncate">{{ proofEdit.proofName || 'เลือกไฟล์สลิป' }}</span>
+            <input type="file" class="hidden" accept=".pdf,.jpg,.jpeg,.png,.webp" :disabled="proofSaving" @change="onProofEditFile" />
+          </label>
+        </div>
+        <div v-if="proofError" class="mt-3 text-sm text-rose-600">{{ proofError }}</div>
+        <div class="mt-5 flex justify-end gap-2">
+          <button type="button" :disabled="proofSaving" class="rounded-lg border border-slate-200 px-4 py-2 text-sm text-slate-600 disabled:opacity-50" @click="proofEdit = null">ยกเลิก</button>
+          <button type="button" :disabled="proofSaving || !proofEdit.proofDocumentId"
+            class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50"
+            @click="submitEditProof">
+            <i v-if="proofSaving" class="pi pi-spin pi-spinner mr-1" />บันทึกสลิป
           </button>
         </div>
       </div>

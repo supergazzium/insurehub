@@ -1,0 +1,38 @@
+===== MODULE 3: PAYMENTS, COLLECTIONS & INSTALLMENTS =====
+  (using issued policy PID=497, annualPremium 10000 + 1500 endorsement)
+--- PolicyPaymentController@store rules ---
+        if (! $request->has('payments')) {
+            $request->merge(['payments' => [[
+                'paymentDate' => $request->input('paymentDate'),
+                'amount' => $request->input('amount'),
+                'method' => $request->input('method'),
+                'reference' => $request->input('reference'),
+        $data = $request->validate([
+            'payMode' => ['sometimes', 'nullable', 'string', 'in:full,less_commission,with_discount,split,installment'],
+--- M3-01 record PARTIAL payment ---
+HTTP 422
+{"message":"The payments.0.paymentDate field is required.","errors":{"payments.0.paymentDate":["The payments.0.paymentDate field is required."]}}
+--- M3-01 record PARTIAL payment (5000 of ~11500) ---
+HTTP 201
+   resp keys: ['data']
+--- M3-02 list payments on policy ---
+HTTP 200
+   payments: 1
+    - 5000 bankTransfer 2026-10-03
+--- M3-03 record SECOND payment (remainder) ---
+HTTP 201
+--- M3-04 collections: is this policy tracked? ---
+HTTP 200
+   collections rows: 12
+--- M3-05 collections detail for our policy ---
+HTTP 200
+   keys: ['agentCode', 'agentName', 'applicationNo', 'carrierName', 'customerCode', 'customerName', 'customerPhone', 'effectiveDate', 'installmentCount', 'installmentMode', 'kind', 'lastReminderAt', 'outstanding', 'overdueCount', 'paid', 'paidCount', 'payments', 'policyId', 'policyNo', 'productName']
+--- M3-06 follow-ups list ---
+HTTP 200
+   follow-ups rows: 15
+--- M3-07 create a reminder on policy ---
+HTTP 201
+{"data":{"id":"8"}}
+--- M3-08 delete/void first payment (ledger correction) ---
+HTTP 200
+   payments after void: 1

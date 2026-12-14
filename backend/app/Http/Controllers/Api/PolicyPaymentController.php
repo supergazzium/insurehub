@@ -182,6 +182,49 @@ class PolicyPaymentController extends ApiController
             ->response();
     }
 
+    /**
+     * Attach / replace the slip (proof document) on an existing payment —
+     * and optionally its reference/note — WITHOUT voiding and re-creating it.
+     * Used when the operator forgot to attach a slip at receipt time.
+     * Only touches the slip/reference/note; amount, date and payee are never
+     * changed here, so commission and outstanding recompute are untouched.
+     */
+    public function updateProof(Request $request, Policy $policy, int $payment): JsonResponse
+    {
+        $this->authorizeTenant($request, $policy);
+        Gate::authorize('payments.record');
+
+        $data = $request->validate([
+            'proofDocumentId' => [
+                'sometimes', 'nullable',
+                Rule::exists('policy_documents', 'id')->where('policy_id', $policy->id)->where('type', 'receipt'),
+            ],
+            'reference' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'note' => ['sometimes', 'nullable', 'string', 'max:1000'],
+        ]);
+
+        $row = PolicyPayment::withoutGlobalScopes()->where('policy_id', $policy->id)->findOrFail($payment);
+        if ($row->voided_at !== null) {
+            abort(422, 'รายการนี้ถูกยกเลิกแล้ว ไม่สามารถแก้ไขสลิปได้');
+        }
+
+        if (array_key_exists('proofDocumentId', $data)) {
+            $row->proof_document_id = $data['proofDocumentId'];
+        }
+        if (array_key_exists('reference', $data)) {
+            $row->reference = $data['reference'] !== null ? trim($data['reference']) : null;
+        }
+        if (array_key_exists('note', $data)) {
+            $row->note = $data['note'] !== null ? trim($data['note']) : null;
+        }
+        $row->save();
+        $row->setRelation('policy', $policy);
+
+        return (new PolicyPaymentResource($row))
+            ->additional(['meta' => $this->summary($policy->refresh())])
+            ->response();
+    }
+
     private function summary(Policy $policy): array
     {
         $state = PremiumDue::forPolicy($policy);

@@ -1,0 +1,101 @@
+===== MODULE 2: POLICY LIFECYCLE & QUOTING =====
+--- carriers & products available ---
+ carrier 46 บริษัท เอ็มเอสไอจี ประกันภัย (ประเทศไทย) จำกัด (มหาชน)
+ carrier 45 บริษัท เอไอเอ ประกันชีวิต จำกัด
+ carrier 44 บริษัท ธนชาตประกันภัย จำกัด (มหาชน)
+products HTTP 200
+ product 899 E2E-P-FIRE E2E E2E-P-FIRE carrier= 11 cat= 
+ product 898 E2E-P-MOTOR E2E E2E-P-MOTOR carrier= 11 cat= 
+ product 897 TST-P-LIFE TST product TST-P-LIFE carrier= 45 cat= 
+--- existing quote shape (GET quotes) ---
+quotes HTTP 200
+ quote keys: EMPTY LIST
+--- existing policy shape (GET policies, pick an active one) ---
+policies HTTP 200
+ policy count on page: 3
+  id= 496 status= draft no= None premium= None
+  id= 495 status= active no= None premium= None
+  id= 494 status= active no= None premium= None
+ policy keys: ['agentCode', 'agentName', 'annualPremium', 'appDate', 'applicationNo', 'cancelDate', 'carrierCode', 'carrierId', 'carrierName', 'coverage', 'customerCode', 'customerId', 'customerName', 'effectiveDate', 'expiryDate', 'freelookActive', 'id', 'issueDate', 'motorLicenseNo', 'motorVehicleBrand', 'motorVehicleModel', 'newOrRenew', 'policyNo', 'premiumCheck', 'premiumMode', 'productCode', 'productId', 'productName', 'quoteNo', 'status', 'statusGroup', 'statusLabel', 'writingAgentId']
+--- M2-01 premium preview ---
+HTTP 422
+{"message":"The mode field is required.","errors":{"mode":["The mode field is required."]}}
+--- storeDraft rules (required fields) ---
+            if (empty($model['application_no'])) {
+                $model['application_no'] = PolicyNumbering::nextApplicationNo($tenantId);
+            if (empty($model['job_no'])) {
+                $model['job_no'] = PolicyNumbering::nextJobNo($tenantId);
+                'tenant_id' => $tenantId,
+                'status' => 'draft',
+                'writing_agent_id' => $request->input('writingAgentId')
+                'policy_id' => $policy->id,
+                'type' => 'draftCreated',
+                'occurred_at' => now(),
+                'by_user_id' => $request->user()?->id,
+                'payload' => ['source' => 'wizard'],
+            $sourceId = $payload['ref_app_to_id'] ?? null;
+                    ->where('tenant_id', $tenantId)
+--- M2-01 premium preview across modes (net=10000) ---
+  mode=iterativeVat: {"netPremium":10000,"dutyStamp":40,"vat":702.8,"totalPremium":10742.8}
+  mode=fixedDuty: {"netPremium":10000,"dutyStamp":20,"vat":0,"totalPremium":10020}
+  mode=bare: {"netPremium":10000,"dutyStamp":0,"vat":0,"totalPremium":10000}
+  mode=vatInclusive totalPaid=11770: {"netPremium":10959.03,"dutyStamp":44,"vat":770.21,"totalPremium":11773.24}
+--- M2-02 create policy DRAFT (customer 361, product 898 motor) ---
+HTTP 422
+ -> draft policy id=None
+   status= None appNo= None customer= None
+--- M2-02 retry create DRAFT (premiumMode=annual) ---
+HTTP 201
+ -> draft id=497 status=draft appNo=A2610030001
+--- M2-03 promote draft -> quotation ---
+HTTP 200
+   status= quotation quoteNo= Q260001
+--- M2-04 promote quotation -> submitted ---
+HTTP 200
+   status= submitted
+--- M2-05 issue policy (needs policyNo + dates) ---
+HTTP 422
+   status= None policyNo= None issue= None
+--- M2-05 retry issue (issueDate=today 2026-10-03) ---
+HTTP 409
+   status= None policyNo= None issue= None
+--- M2-06 NEGATIVE: duplicate policyNo on another draft should be blocked ---
+  issue dup policyNo E2E-POL-0001 -> HTTP 409
+{"code":"invalid_transition","message":"Cannot apply `issued` from `submitted`.","from":"submitted","attempted":"issued","allowed_next":["underwritingApproved","underwritingRejected","cancelled"]}
+--- M2-07 NEGATIVE: illegal transition (draft -> issue directly) ---
+  issue a draft directly -> HTTP 409
+{"code":"invalid_transition","message":"Cannot apply `issued` from `draft`.","from":"draft","attempted":"issued","allowed_next":["quotationMinted","submittedFromDraft","submittedToCarrier","cancelled"]}
+=== transition map (what event -> underwritingApproved) ===
+--- events via policy events endpoint; list allowed events for PID 497 ---
+events so far: ['draftCreated', 'quotationMinted', 'convertedToApplication']
+--- try generic event: underwritingApproved via POST events ---
+HTTP 200
+{"data":{"id":"497","quoteNo":"Q260001","applicationNo":"A2610030001","jobNo":"J2610030001","policyNo":null,"customerId":"361","productId":"898","productType":"motor","carrierId":"11","writingAgentId":"","coverage":0,"annualPremium":10000,"premiumMode":"annual","paymentMethodId":null,"typeOfPaid":""
+ -> status after approval: approved
+--- M2-05 issue now (from underwritingApproved) ---
+HTTP 200
+   status= issued policyNo= E2E-POL-0001 issue= 2026-10-03 eff= 2026-11-01 exp= 2027-11-01
+--- M2-08 endorsement (mid-term, generic) ---
+HTTP 422
+{"message":"The selected type is invalid. (and 1 more error)","errors":{"type":["The selected type is invalid."],"reason":["The reason field is required."]}}
+--- M2-09 premium-change endorsement ---
+HTTP 422
+{"message":"The reason field is required. (and 3 more errors)","errors":{"reason":["The reason field is required."],"effectiveDate":["The effective date field is required."],"newAnnualPremium":["The new annual premium field is required."],"additional
+--- M2-10 endorsement list ---
+   endorsements: 0
+  allowed endorsement types:
+'type' 'required' 'string' 'reason' 'required' 'string' 'effectiveDate' 'sometimes' 'nullable' 'date' 'changes' 'sometimes' 'array' 
+--- M2-08 retry generic endorsement ---
+  using type=type
+HTTP 422
+--- M2-09 retry premium-change endorsement ---
+HTTP 201
+--- M2-10 endorsement list after ---
+   endorsements now: 1
+    - endorsement.premium_change add coverage
+--- M2-11 renewal trigger: expiring-soon report ---
+HTTP 200
+   expiring-soon rows: 42
+--- M2-12 renewal stage machine: mark contacted on an expiring policy ---
+HTTP 200
+{"message":"Contact logged.","event":{"id":"1902","type":"renewalContacted","occurredAt":"2026-10-03T02:54:17+00:00","payload":{"channel":"other","note":null}}}

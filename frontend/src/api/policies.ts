@@ -409,6 +409,15 @@ export function voidPolicyPayment(policyId: string, paymentId: string, reason: s
 export function settlePolicyPayment(policyId: string, paymentId: string, payload: SettlePaymentPayload) {
   return api.post<{ data: PolicyPaymentRow; meta?: PaymentSummary }>(`policies/${policyId}/payments/${paymentId}/settle`, payload)
 }
+/** Attach/replace the slip (and optionally reference/note) on an existing
+ *  payment without voiding + re-creating it. Amount/date are never changed. */
+export function updatePaymentProof(
+  policyId: string,
+  paymentId: string,
+  payload: { proofDocumentId?: number | null; reference?: string | null; note?: string | null },
+) {
+  return api.patch<{ data: PolicyPaymentRow; meta?: PaymentSummary }>(`policies/${policyId}/payments/${paymentId}/proof`, payload)
+}
 export interface PolicyInstallmentRow {
   id: string
   policyId: string
