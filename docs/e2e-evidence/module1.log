@@ -1,0 +1,47 @@
+===== MODULE 1: CUSTOMER ONBOARDING & KYC =====
+--- M1-01 list customers (GET customers) ---
+HTTP 200
+{"data":[{"id":"360","customerCode":"E2E-C01","customerType":"individual","titleTh":"","firstName":"\u0e1b\u0e23\u0e30\u0e40\u0e2a\u0e23\u0e34\u0e10","lastName":"\u0e17\u0e14\u0e2a\u0e2d\u0e1a\u0e04\u0e2d\u0e21","nickname":"","juristicName":"","idCard":"","taxId":"","passport":"","phone":"0811111111","email":"","province":"","assignedAgentId":null,"assignedAgentCode":null,"assignedAgentName":"","a
+--- M1-02 next customer code ---
+{"code":"C9901450","next":9901450}
+HTTP 200
+--- inspect an existing customer shape (field names) ---
+sample id=360
+HTTP 200
+KEYS: ['active', 'activePolicyCount', 'address', 'amphoe', 'assignedAgentCode', 'assignedAgentId', 'assignedAgentName', 'assignmentHistory', 'birthDate', 'contactPerson', 'createdByAgentId', 'createdByName', 'createdByUserId', 'customerCode', 'customerType', 'district', 'email', 'email2', 'employerName', 'facebookName', 'firstName', 'firstNameEn', 'gender', 'id', 'idCard', 'juristicName', 'kycDocs', 'lastContact', 'lastName', 'lastNameEn', 'legacyId', 'lineId', 'mailing', 'mailingSameAsRegistered', 'maritalStatus', 'monthlyIncome', 'nationalIdExpiry', 'nationality', 'nickname', 'notes', 'occupation', 'passport', 'phone', 'position', 'postcode', 'province', 'race', 'registeredAt', 'religion', 'taxId', 'telPhone', 'titleEn', 'titleTh', 'totalPolicyCount']
+--- M1-03 create INDIVIDUAL customer ---
+HTTP 422
+created id= None code= None type= None name= None None
+--- M1-04 create CORPORATE customer ---
+HTTP 422
+created id= None code= None type= None juristic= None tax= None contact= None
+--- M1-03 retry INDIVIDUAL (code=C9901450, valid MOD-11 id) ---
+HTTP 201
+ -> id= 361 code= C9901450 type= individual name= ทดสอบ อีทูอี
+--- M1-04 retry CORPORATE (code=C9901451, valid MOD-11 tax) ---
+HTTP 201
+ -> id= 362 code= C9901451 type= corporate juristic= บริษัท ทดสอบ อีทูอี จำกัด tax= 0105560123454
+--- M1-05 UPDATE individual (phone + notes) ---
+HTTP 200
+ -> phone now= 0899999999 notes= E2E updated
+--- M1-06 PII masking: idCard in list vs detail ---
+list idCard: '1103700123458'
+--- M1-07 KYC doc upload (PDF) ---
+HTTP 422
+ -> kyc keys: ['errors', 'message']
+--- M1-07 retry KYC doc (JSON metadata) ---
+HTTP 201
+ -> kyc doc id=1
+        "id": "1",
+        "type": "idCard",
+        "fileName": "id_card_e2e.pdf",
+        "uploadedByAgentId": null,
+        "verified": false
+--- M1-08 verify KYC doc ---
+HTTP 200
+ -> verified now= True
+--- M1-09 confirm doc attached to customer ---
+ -> kycDocs count= 1 | first= {'id': '1', 'type': 'idCard', 'fileName': 'id_card_e2e.pdf', 'uploadedAt': '2026-10-03T02:51:32+00:00', 'uploadedByAgentId': None, 'verified': True}
+--- M1-10 corporate rejects individual-only field (Thai name regex on juristic? negative test) ---
+create individual with LATIN name (should fail Thai regex): HTTP 422
+{"message":"The first name field format is invalid. (and 2 more errors)","errors":{"firstName":["The first name field format is invalid."],"lastName":["The last name field format is invalid."],"idCard

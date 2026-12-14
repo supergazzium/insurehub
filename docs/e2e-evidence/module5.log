@@ -1,0 +1,102 @@
+===== MODULE 5: RBAC + REPORTS =====
+--- M5-01 roles available ---
+   roles: [('admin', '2'), ('agent', '8'), ('super_admin', '1'), ('corporate_sales', '6'), ('executive', '3'), ('finance', '7'), ('operations', '5'), ('sales_support', '4')]
+--- M5-02 permission catalog size ---
+   permission count: 14
+--- M5-03 existing users ---
+   users: [('admin@insurehub.co.th', None)]
+--- RBAC enforcement test setup: create an 'agent'-role user via tinker ---
+   Illuminate\Database\QueryException  SQLSTATE[42S22]: Column not found: 1054 Unknown column 'tenant_id' in 'where clause' (Connection: mysql, Host: mysql, Port: 3306, Database: insurehub, SQL: select * from `roles` where `key` = agent and `tenant_id` = 1 limit 1).
+agent user id=2 role=agent
+finance user id=3 role=finance
+--- M5-04 login as AGENT + FINANCE ---
+   agent token: 9|vpvPhV...  finance token: 10|IUuyV...
+   agent perms: ['portal.view', 'portal.update_profile']
+--- M5-05 AGENT boundary checks (expect 403 on admin/finance) ---
+   [AGENT  ] GET    admin/users                                   -> HTTP 403
+   [AGENT  ] GET    commission-payout-batches?per_page=1          -> HTTP 200
+   [AGENT  ] GET    wht-report?fromDate=2024-01-01&toDate=2026-12-31 -> HTTP 200
+   [AGENT  ] GET    commission-reconciliation/dashboard           -> HTTP 200
+   [AGENT  ] GET    customers?per_page=1                          -> HTTP 200
+   [AGENT  ] GET    me/agent                                      -> HTTP 404
+   [AGENT  ] POST   commission-payout-batches                     -> HTTP 422
+--- M5-06 FINANCE boundary checks (expect finance OK, admin.users 403) ---
+   [FINANCE] GET    admin/users                                   -> HTTP 403
+   [FINANCE] GET    commission-payout-batches?per_page=1          -> HTTP 200
+   [FINANCE] GET    wht-report?fromDate=2024-01-01&toDate=2026-12-31 -> HTTP 200
+   [FINANCE] POST   agents                                        -> HTTP 422
+   [FINANCE] GET    customers?per_page=1                          -> HTTP 200
+=== Controllers WITH Gate::authorize vs WITHOUT (blast radius) ===
+--- Controllers that DO call Gate::authorize (enforced): ---
+AdminAgentApprovalController.php
+AdminRoleController.php
+AdminUserController.php
+MotorActTariffController.php
+
+--- API controllers that do NOT call Gate::authorize (permission NOT enforced): ---
+AgentCommissionController.php
+AgentController.php
+AgentHierarchyController.php
+AgentNoteController.php
+ApiController.php
+AuthController.php
+CarrierBankAccountController.php
+CarrierContactController.php
+CarrierContactGroupController.php
+CarrierController.php
+CarrierCredentialController.php
+CarrierProductTypeRateController.php
+CollectionsController.php
+CommissionPayoutController.php
+CommissionReceiptController.php
+CommissionTierController.php
+ContractController.php
+CustomerAssignmentController.php
+CustomerController.php
+CustomerKycDocController.php
+CustomerReferralLinkController.php
+EmailOtpController.php
+EmailTemplateController.php
+EndorsementController.php
+FollowUpController.php
+ImportFailureController.php
+LevelProgressController.php
+LookupController.php
+MailController.php
+MeAgentController.php
+PolicyController.php
+PolicyDocumentController.php
+PolicyEventController.php
+PolicyPaymentController.php
+PolicyRebateController.php
+ProductController.php
+ProductTaxonomyController.php
+ProductTypeController.php
+PublicController.php
+QuoteController.php
+RankController.php
+RankPromotionController.php
+RecruitmentLinkController.php
+ReportController.php
+TenantController.php
+WhtReportController.php
+--- M5-07 CRITICAL spot-check: can an agent read sensitive data? ---
+   agent GET carriers/46/credentials -> HTTP 200  rows= 0
+   agent GET customers/361 (PII idCard) -> idCard= '1103700123458' (agent has NO customers.view_pii)
+   agent POST approve a batch -> HTTP 200
+{"data":{"id":"33","fromDate":"2024-01-01","toDate":"2026-12-31","periodLabel":"December 2026","status":"APPROVED","tota
+--- M5-08 REPORTS (as super_admin) ---
+   dashboard-kpis                           -> HTTP 200  keys=['totalPolicies', 'activePolicies', 'cancelledPolicies', 'expiring60d', 'inForcePremium', 'totalCustomers']
+   expiring-soon?days=30                    -> HTTP 200  rows=1
+   active-policies?per_page=5               -> HTTP 200  rows=5
+   agent-performance?fromDate=2024-01-01&toDate=2026-12-31 -> HTTP 200  rows=128
+   product-performance?fromDate=2024-01-01&toDate=2026-12-31 -> HTTP 200  rows=200
+   new-vs-renew-by-month?year=2026          -> HTTP 200  rows=12
+   payment-history?per_page=5               -> HTTP 200  rows=5
+   cancellation-ledger?per_page=5           -> HTTP 200  rows=0
+   rebate-reconciliation?per_page=5         -> HTTP 200  rows=5
+   freelook?per_page=5                      -> HTTP 200  rows=3
+   mailing-pipeline                         -> HTTP 200  rows=12
+--- M5-09 expiring-soon PDF ---
+   expiring-soon/pdf -> HTTP 200 bytes=180405
+   file: PDF document, version 1.7, 0 pages
