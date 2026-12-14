@@ -241,6 +241,14 @@ onMounted(load)
         <span><b>{{ waiting.itemCount }}</b> รายการค่าคอมยังจ่ายไม่ได้ (รอเงื่อนไข) · ฿{{ money(waiting.amount) }}</span>
         <span v-for="r in waiting.reasons" :key="r.code" class="rounded bg-amber-100 px-1.5 py-0.5 text-xs">{{ r.label }} ({{ r.count }})</span>
       </div>
+      <!-- ข้อ 11 — เคสที่เพิ่งคีย์ใหม่จะยังไม่ขึ้นที่นี่จนกว่ากรมธรรม์จะอนุมัติ
+           (สถานะ active/issued) + ลูกค้าชำระเบี้ยแล้ว เพราะหน้านี้แสดงเฉพาะค่าคอม
+           ที่พร้อมจ่ายจริง ไม่ใช่กันเงินของงานที่ยังไม่อนุมัติ -->
+      <p class="mt-2 text-[11px] leading-relaxed text-slate-400">
+        <i class="pi pi-question-circle mr-0.5" />
+        ไม่เห็นเคสที่เพิ่งคีย์? กรมธรรม์ต้อง <b>อนุมัติแล้ว</b> (active/issued) และ <b>ลูกค้าชำระเบี้ยแล้ว</b> จึงจะพร้อมจ่ายค่าคอม ·
+        งานที่รอเงื่อนไขจะนับรวมในแถบสีเหลืองด้านบน
+      </p>
     </section>
 
     <div v-if="error" class="mb-3 rounded-lg bg-rose-50 px-4 py-3 text-sm text-rose-700">{{ error }}</div>

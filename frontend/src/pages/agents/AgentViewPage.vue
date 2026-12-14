@@ -508,6 +508,14 @@ watch(() => route.params.id, () => { if (route.name === 'agent-detail') { editCa
             </div>
             <p v-else class="text-xs text-slate-400">ยังไม่มีโน้ต</p>
           </section>
+          <!-- หมายเหตุภายใน (agent.notes) — internal-only note on the agent record.
+               Shown here because the view tab never rendered it (only the edit form did). -->
+          <section v-if="str('notes')" class="rounded-lg border border-amber-200 bg-amber-50/60 p-4">
+            <h2 class="mb-2 flex items-center gap-1.5 text-sm font-semibold text-amber-800">
+              <i class="pi pi-lock text-[11px]" />หมายเหตุภายใน
+            </h2>
+            <p class="whitespace-pre-line text-xs text-slate-700">{{ str('notes') }}</p>
+          </section>
         </div>
       </div>
 
