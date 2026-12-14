@@ -368,6 +368,9 @@ const form = reactive({
   // fraction; amount is rate x netPremium (auto unless touched).
   commCarrierToHubRate: null as number | null,
   commCarrierToHubAmount: null as number | null,
+  // OV (Override) — extra carrier→hub income (company revenue, not paid out).
+  commCarrierToHubOvRate: null as number | null,
+  commCarrierToHubOvAmount: null as number | null,
   commHubToAgentRate: null as number | null,
   commHubToAgentAmount: null as number | null,
   // C-22: full per-year override vector (life). band form:
@@ -428,6 +431,8 @@ const touched = reactive({
   netCustomerPaid: false,
   commCarrierToHubRate: false,
   commCarrierToHubAmount: false,
+  commCarrierToHubOvRate: false,
+  commCarrierToHubOvAmount: false,
   commHubToAgentRate: false,
   commHubToAgentAmount: false,
 })
@@ -587,6 +592,10 @@ watch(() => form.netPremium, () => {
 })
 
 // When the operator edits a rate, recompute its amount (unless amount touched).
+watch(() => form.commCarrierToHubOvRate, (r) => {
+  if (!touched.commCarrierToHubOvAmount)
+    form.commCarrierToHubOvAmount = r != null ? Math.round(r * (Number(form.netPremium) || 0) * 100) / 100 : null
+})
 watch(() => form.commCarrierToHubRate, (r) => {
   if (!touched.commCarrierToHubAmount)
     form.commCarrierToHubAmount = r != null ? Math.round(r * (Number(form.netPremium) || 0) * 100) / 100 : null
@@ -776,7 +785,7 @@ function vectorAmount(direction: 'carrierToHub' | 'hubToAgent', year: string): n
 
 /** Input handler for the "%" rate fields — converts the displayed percent
  *  (0..100) back to the stored 0..1 fraction and marks the rate touched. */
-function onCommRatePct(key: 'commCarrierToHubRate' | 'commHubToAgentRate', raw: string): void {
+function onCommRatePct(key: 'commCarrierToHubRate' | 'commCarrierToHubOvRate' | 'commHubToAgentRate', raw: string): void {
   const pct = raw === '' ? null : Number(raw)
   const rate = pct == null || Number.isNaN(pct) ? null : Math.round((pct / 100) * 100000) / 100000
   form[key] = rate
@@ -786,7 +795,12 @@ function onCommRatePct(key: 'commCarrierToHubRate' | 'commHubToAgentRate', raw: 
   // (The rate watcher alone skips this once the amount is flagged touched,
   // which it always is in edit mode — so recompute directly here and clear
   // the amount's touched flag so it keeps tracking further rate edits.)
-  const amtKey = key === 'commCarrierToHubRate' ? 'commCarrierToHubAmount' : 'commHubToAgentAmount'
+  const amtKeyMap = {
+    commCarrierToHubRate: 'commCarrierToHubAmount',
+    commCarrierToHubOvRate: 'commCarrierToHubOvAmount',
+    commHubToAgentRate: 'commHubToAgentAmount',
+  } as const
+  const amtKey = amtKeyMap[key]
   form[amtKey] = rate != null ? Math.round(rate * (Number(form.netPremium) || 0) * 100) / 100 : null
   touched[amtKey] = false
 }
@@ -1850,6 +1864,8 @@ function buildDraftPayload(): Record<string, unknown> {
     // C-21: editable commission (both directions). null = use product default.
     commCarrierToHubRate: form.commCarrierToHubRate,
     commCarrierToHubAmount: form.commCarrierToHubAmount,
+    commCarrierToHubOvRate: form.commCarrierToHubOvRate,
+    commCarrierToHubOvAmount: form.commCarrierToHubOvAmount,
     commHubToAgentRate: form.commHubToAgentRate,
     commHubToAgentAmount: form.commHubToAgentAmount,
     commOverride: form.commOverride,
@@ -2213,15 +2229,20 @@ async function hydrateFromDraft(id: string, renewMode = false, preset?: Record<s
     // and mark touched so the create-mode seeding watcher won't overwrite it.
     const comm = p.commission as {
       carrierToHub?: { rate?: number | null; amount?: number | null }
+      carrierToHubOv?: { rate?: number | null; amount?: number | null }
       hubToAgent?: { rate?: number | null; amount?: number | null }
     } | undefined
     if (comm) {
       form.commCarrierToHubRate = comm.carrierToHub?.rate ?? null
       form.commCarrierToHubAmount = comm.carrierToHub?.amount ?? null
+      form.commCarrierToHubOvRate = comm.carrierToHubOv?.rate ?? null
+      form.commCarrierToHubOvAmount = comm.carrierToHubOv?.amount ?? null
       form.commHubToAgentRate = comm.hubToAgent?.rate ?? null
       form.commHubToAgentAmount = comm.hubToAgent?.amount ?? null
       touched.commCarrierToHubRate = !renewMode
       touched.commCarrierToHubAmount = !renewMode
+      touched.commCarrierToHubOvRate = !renewMode
+      touched.commCarrierToHubOvAmount = !renewMode
       touched.commHubToAgentRate = !renewMode
       touched.commHubToAgentAmount = !renewMode
     }
@@ -3216,6 +3237,28 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
             </FormField>
             <FormField :label="t('policyCreate.commissionAmount')">
               <MoneyInput v-model="form.commCarrierToHubAmount" @update:model-value="touched.commCarrierToHubAmount = true"
+                :input-class="'w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400'" />
+            </FormField>
+          </div>
+        </div>
+
+        <!-- OV (Override) — extra carrier → hub income (company revenue, not paid out) -->
+        <div class="rounded-lg border border-slate-200 p-3">
+          <p class="text-xs font-medium text-slate-600 mb-2">ค่าคอม OV (Override)</p>
+          <p class="text-[10px] text-slate-400 -mt-1.5 mb-2">ค่าคอมส่วนเพิ่มที่บริษัทประกันจ่ายให้ InsureHub (รายได้บริษัท ไม่จ่ายออก)</p>
+          <div class="grid grid-cols-2 gap-2">
+            <FormField :label="t('policyCreate.commissionRatePct')">
+              <div class="relative">
+                <input
+                  :value="form.commCarrierToHubOvRate !== null ? +(form.commCarrierToHubOvRate * 100).toFixed(3) : null"
+                  @input="onCommRatePct('commCarrierToHubOvRate', ($event.target as HTMLInputElement).value)"
+                  type="number" min="0" max="100" step="0.01"
+                  class="w-full border border-slate-200 rounded-lg pl-3 pr-7 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+                <span class="absolute right-2.5 top-1.5 text-xs text-slate-400">%</span>
+              </div>
+            </FormField>
+            <FormField :label="t('policyCreate.commissionAmount')">
+              <MoneyInput v-model="form.commCarrierToHubOvAmount" @update:model-value="touched.commCarrierToHubOvAmount = true"
                 :input-class="'w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400'" />
             </FormField>
           </div>
