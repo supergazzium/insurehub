@@ -138,7 +138,11 @@ const quickLinks = [
           <div class="mt-1 text-xl font-semibold text-slate-900">{{ fmtBaht(earnings.summary.paidTotal) }}</div>
         </div>
       </div>
-      <div v-else class="text-xs text-slate-400 py-3 text-center">
+      <!-- สลักหลังลดเบี้ย → clawback that will be deducted from the next payout. -->
+      <p v-if="earnings && earnings.summary.pendingDeduction > 0" class="mt-2 text-[11px] text-rose-600">
+        <i class="pi pi-arrow-down text-[9px]" /> มีหักคืนค่าคอมจากสลักหลังลดเบี้ย −{{ fmtBaht(earnings.summary.pendingDeduction) }} (จะหักในรอบจ่ายถัดไป)
+      </p>
+      <div v-if="!earnings" class="text-xs text-slate-400 py-3 text-center">
         ยังไม่มีข้อมูลค่าคอมมิชชั่น
       </div>
     </section>

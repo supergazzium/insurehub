@@ -186,7 +186,7 @@ export function fetchDownline() {
 
 export interface EarningsLine {
   key: string
-  lineType: 'base' | 'self_mgmt' | 'referral' | 'override'
+  lineType: 'base' | 'self_mgmt' | 'referral' | 'override' | 'endorsement'
   lineLabel: string
   policyId: number
   policyNo: string | null

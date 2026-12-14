@@ -33,6 +33,19 @@ const TYPE_CLS: Record<string, string> = {
 }
 const byType = computed(() => data.value?.totals.byType ?? {})
 
+// ค่าคอมสลักหลัง (±) — endorsement commission the agent earns on a เพิ่ม/ลดเบี้ย.
+// Positive (เพิ่มเบี้ย) lands as a payable ready line; negative (ลดเบี้ย) lands as
+// an endorsement-deduct clawback. Surface the net so the agent sees their own
+// สลักหลัง effect, which the base/referral/override breakdown otherwise hides.
+const endorsementReady = computed(() =>
+  (data.value?.ready ?? []).filter((l) => l.lineType === 'endorsement').reduce((s, l) => s + (l.amount || 0), 0),
+)
+const endorsementClawback = computed(() =>
+  (data.value?.deductions ?? []).filter((d) => d.type === 'endorsement_deduct').reduce((s, d) => s + (d.amount || 0), 0),
+)
+const endorsementNet = computed(() => endorsementReady.value - endorsementClawback.value)
+const hasEndorsement = computed(() => endorsementReady.value !== 0 || endorsementClawback.value !== 0)
+
 async function doc(kind: 'direct' | 'referral' | 'certificate', batchId: string): Promise<void> {
   busy.value = `${kind}-${batchId}`
   error.value = null
@@ -91,6 +104,7 @@ async function doc(kind: 'direct' | 'referral' | 'certificate', batchId: string)
         <h2 class="font-semibold text-slate-900 mb-1">รอรอบจ่ายถัดไป</h2>
         <p class="text-xs text-slate-500 mb-3">
           ค่าคอมพื้นฐาน ฿{{ fmt(byType.base) }} · ค่าแนะนำ ฿{{ fmt(byType.referral) }} · ค่าบริหารสายงาน ฿{{ fmt((byType.override ?? 0) + (byType.self_mgmt ?? 0)) }}
+          <template v-if="hasEndorsement"> · <span :class="endorsementNet < 0 ? 'text-rose-600' : ''">ค่าคอมสลักหลัง ฿{{ fmt(endorsementNet) }}</span></template>
           <template v-if="data.totals.appliedDeduction > 0"> · หักคืน ฿{{ fmt(data.totals.appliedDeduction) }}</template>
           · หัก ณ ที่จ่าย ฿{{ fmt(data.totals.whtAmount) }}
         </p>
