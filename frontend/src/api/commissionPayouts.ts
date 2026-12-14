@@ -58,6 +58,10 @@ export interface BatchAgentRow {
   commission: number
   deduct: number
   net: number
+  // Which per-agent PDF documents have lines (so the UI hides the button that
+  // would 404 — a direct batch has no referral lines and vice versa).
+  hasDirect?: boolean
+  hasReferral?: boolean
   // Per-agent payment tracking (bulk run — each agent is a separate transfer).
   bankAccountNo?: string | null
   bankAccountName?: string | null
