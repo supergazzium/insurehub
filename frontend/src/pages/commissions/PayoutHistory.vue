@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import DateInput from '../../components/DateInput.vue'
 import { useRouter } from 'vue-router'
 import {
   fetchPayoutHistory, fetchPayoutSummary, fetchPayoutAuditLog, findPayoutByReference,
@@ -230,11 +231,11 @@ onMounted(load)
       <div class="flex flex-wrap items-end gap-3">
         <div>
           <label class="mb-1 block text-xs text-slate-500">จาก</label>
-          <input v-model="fromDate" type="date" class="rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+          <DateInput v-model="fromDate" />
         </div>
         <div>
           <label class="mb-1 block text-xs text-slate-500">ถึง</label>
-          <input v-model="toDate" type="date" class="rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+          <DateInput v-model="toDate" />
         </div>
         <div>
           <label class="mb-1 block text-xs text-slate-500">สถานะ</label>

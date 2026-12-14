@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import DateInput from '../../components/DateInput.vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   fetchAgentOutstandingDetail, payAgent,
@@ -189,7 +190,7 @@ onMounted(load)
         <div class="space-y-3">
           <div>
             <label class="mb-1 block text-xs text-slate-500">วันที่จ่าย</label>
-            <input v-model="paymentDate" type="date" class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+            <DateInput v-model="paymentDate" />
           </div>
           <div>
             <label class="mb-1 block text-xs text-slate-500">เลขอ้างอิง (ถ้ามี)</label>
