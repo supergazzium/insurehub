@@ -1055,11 +1055,15 @@ class CommissionPayoutService
             $to ??= $dates->last() ?: $today;
         }
         if ($periodLabel === null) {
-            $fromM = CarbonImmutable::parse($from, 'Asia/Bangkok');
-            $toM = CarbonImmutable::parse($to, 'Asia/Bangkok');
-            $periodLabel = $fromM->isSameMonth($toM)
-                ? $toM->translatedFormat('F Y')
-                : $fromM->translatedFormat('M Y').' – '.$toM->translatedFormat('M Y');
+            // Name the round by the WORKING MONTH, not the picked date range.
+            // Anchor to the end (to) month — the same month the PO-YYMM-NN
+            // reference code uses — so a range that happens to span two months
+            // still reads as a single month's round (e.g. "รอบเดือน ธันวาคม 2568").
+            // translatedFormat localizes the month name only, not the era, so
+            // add 543 for the Buddhist year (พ.ศ.). The app locale is 'en', so
+            // pin this instance to 'th' to get the Thai month name.
+            $toM = CarbonImmutable::parse($to, 'Asia/Bangkok')->locale('th');
+            $periodLabel = 'รอบเดือน '.$toM->translatedFormat('F').' '.($toM->year + 543);
         }
         $referenceCode = $this->nextReferenceCode($tenantId, $to);
 
