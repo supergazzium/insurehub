@@ -240,8 +240,19 @@ class CommissionPayoutController extends Controller
                     'vatType' => $item->vat_type,
                     'itemCount' => 0,
                     'commission' => 0.0,
+                    // Which PDF documents this agent actually has lines for, so
+                    // the UI shows only the relevant button (a direct batch has
+                    // no referral lines → the "PDF แนะนำ" button would 404).
+                    'hasDirect' => false,
+                    'hasReferral' => false,
                     'items' => [],
                 ];
+            }
+            if (in_array($item->line_type, ['base', 'endorsement'], true)) {
+                $byAgent[$key]['hasDirect'] = true;
+            }
+            if (in_array($item->line_type, ['override', 'referral', 'endorsement'], true)) {
+                $byAgent[$key]['hasReferral'] = true;
             }
             $byAgent[$key]['itemCount']++;
             $byAgent[$key]['commission'] += $item->total();
@@ -526,7 +537,8 @@ class CommissionPayoutController extends Controller
         $this->authorizeTenant($request, $batch);
         $data = $this->service->buildAgentPdfData($batch, null, $code, $doc);
         if ($data === null) {
-            abort(404, 'ไม่พบรายการของตัวแทนใน batch นี้');
+            $label = $doc === 'referral' ? 'ค่าคอมแนะนำ/บริหาร' : ($doc === 'direct' ? 'ค่าคอมขายเอง' : 'รายการ');
+            abort(422, "ตัวแทนรายนี้ไม่มี{$label}ใน batch นี้");
         }
 
         // ทุกเอกสาร (ทั้ง v1/v2, direct/referral) ใช้ layout ใบจ่ายสวยตัวเดียว

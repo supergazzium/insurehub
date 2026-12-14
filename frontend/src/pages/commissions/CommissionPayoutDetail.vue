@@ -445,8 +445,8 @@ onMounted(load)
                   <span v-else class="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">รอจ่าย</span>
                 </td>
                 <td class="px-4 py-3 text-right whitespace-nowrap">
-                  <button type="button" class="mr-2 text-xs text-slate-500 hover:text-brand-700" @click.stop="openAgentPdf(a.agentCode, 'direct')"><i class="pi pi-file-pdf" /> PDF ขายเอง</button>
-                  <button type="button" class="mr-2 text-xs text-slate-500 hover:text-brand-700" @click.stop="openAgentPdf(a.agentCode, 'referral')"><i class="pi pi-file-pdf" /> PDF แนะนำ</button>
+                  <button v-if="a.hasDirect !== false" type="button" class="mr-2 text-xs text-slate-500 hover:text-brand-700" @click.stop="openAgentPdf(a.agentCode, 'direct')"><i class="pi pi-file-pdf" /> PDF ขายเอง</button>
+                  <button v-if="a.hasReferral" type="button" class="mr-2 text-xs text-slate-500 hover:text-brand-700" @click.stop="openAgentPdf(a.agentCode, 'referral')"><i class="pi pi-file-pdf" /> PDF แนะนำ</button>
                   <button v-if="isEditable && !a.paid" type="button" class="mr-2 text-xs text-brand-600 hover:text-brand-700" @click="openAdj(a)">ปรับปรุง</button>
                   <button v-if="isEditable && !a.paid" type="button"
                     :disabled="agentBusy === a.agentId"

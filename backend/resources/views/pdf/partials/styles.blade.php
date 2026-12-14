@@ -1,8 +1,8 @@
 <style>
-  @font-face { font-family: 'Sarabun'; font-style: normal; font-weight: 400; src: url("{{ storage_path('fonts/Sarabun-Regular.ttf') }}") format('truetype'); }
-  @font-face { font-family: 'Sarabun'; font-style: normal; font-weight: 700; src: url("{{ storage_path('fonts/Sarabun-Bold.ttf') }}") format('truetype'); }
+  @font-face { font-family: 'THSarabunNew'; font-style: normal; font-weight: 400; src: url("{{ storage_path('fonts/THSarabunNew.ttf') }}") format('truetype'); }
+  @font-face { font-family: 'THSarabunNew'; font-style: normal; font-weight: 700; src: url("{{ storage_path('fonts/THSarabunNew-Bold.ttf') }}") format('truetype'); }
   @page { margin: 26px 30px 40px 30px; }
-  * { font-family: 'Sarabun', DejaVu Sans, sans-serif; }
+  * { font-family: 'THSarabunNew', 'Sarabun', DejaVu Sans, sans-serif; }
   body { font-size: 10.5px; color: #1e293b; margin: 0; }
   .lh { width: 100%; border-collapse: collapse; }
   .lh td { vertical-align: top; padding: 0; }

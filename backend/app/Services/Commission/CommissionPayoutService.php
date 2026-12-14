@@ -279,7 +279,7 @@ class CommissionPayoutService
                 'commission_ledgers.source_agent_id',
                 'commission_ledgers.amount',
                 'p.policy_no', 'p.application_no', 'p.created_at as policy_created_at',
-                'p.main_premium', 'p.discount_amount', 'p.credit_card_fee',
+                'p.main_premium', 'p.annual_premium', 'p.total_premium_paid', 'p.discount_amount', 'p.credit_card_fee',
                 'a.agent_code', 'a.has_vat', 'a.vat_mode', 'a.vat_type', 'a.kind as agent_kind',
                 DB::raw("CONCAT_WS(' ', a.first_name, a.last_name) as agent_name"),
             ])
@@ -1085,29 +1085,41 @@ class CommissionPayoutService
                 $itemVat = self::vatFor($amount, $vatType);
                 $wht = round($amount * self::WHT_RATE, 2);
 
-                CommissionPayoutBatchItem::create([
-                    'batch_id' => $batch->id,
-                    'tenant_id' => $tenantId,
-                    'policy_id' => $line['policyId'],
-                    'line_type' => $line['lineType'],
-                    'ledger_id' => $line['ledgerId'],
-                    'agent_id' => $line['beneficiaryAgentId'],
-                    'source_agent_id' => $line['sourceAgentId'],
-                    'agent_code' => $line['agentCode'],
-                    'vat_type' => $vatType,
-                    'vat_amount' => $itemVat,
-                    'snapshot_base_premium' => round((float) ($line['raw']->main_premium ?? 0), 2),
-                    'snapshot_agent_commission' => $amount,
-                    'snapshot_rider_commission' => round((float) ($line['riderCommission'] ?? 0), 2),
-                    'snapshot_wht_rate' => self::WHT_RATE,
-                    'snapshot_wht_amount' => $wht,
-                    'paid_ratio' => ($line['ratio'][1] ?? 0) > 0 ? round($line['ratio'][0] / $line['ratio'][1], 4) : null,
-                    'entitlement_amount' => $line['fullAmount'] ?? $amount,
-                    'ratio_label' => $line['ratioLabel'] ?? null,
-                    'condition_override' => ($line['override'] ?? null) !== null,
-                    'amount_source' => 'policy',
-                    'item_status' => CommissionPayoutBatchItem::ITEM_PENDING,
-                ]);
+                // Premium / rate / product snapshot columns the PDF renders
+                // (เบี้ย, ค่าคอม%, product/rider). snapshotColumns() builds them
+                // off the raw policy row; it was previously defined but never
+                // called, so these columns stayed 0/null and the PDF showed
+                // blank premium/%/product. Merge it in FIRST so the explicit
+                // keys below (base premium, commission, WHT) remain authoritative.
+                CommissionPayoutBatchItem::create(array_merge(
+                    $this->snapshotColumns($line['raw'], [
+                        'main' => $amount,
+                        'rider' => (float) ($line['riderCommission'] ?? 0),
+                    ]),
+                    [
+                        'batch_id' => $batch->id,
+                        'tenant_id' => $tenantId,
+                        'policy_id' => $line['policyId'],
+                        'line_type' => $line['lineType'],
+                        'ledger_id' => $line['ledgerId'],
+                        'agent_id' => $line['beneficiaryAgentId'],
+                        'source_agent_id' => $line['sourceAgentId'],
+                        'agent_code' => $line['agentCode'],
+                        'vat_type' => $vatType,
+                        'vat_amount' => $itemVat,
+                        'snapshot_base_premium' => round((float) ($line['raw']->main_premium ?? 0), 2),
+                        'snapshot_agent_commission' => $amount,
+                        'snapshot_rider_commission' => round((float) ($line['riderCommission'] ?? 0), 2),
+                        'snapshot_wht_rate' => self::WHT_RATE,
+                        'snapshot_wht_amount' => $wht,
+                        'paid_ratio' => ($line['ratio'][1] ?? 0) > 0 ? round($line['ratio'][0] / $line['ratio'][1], 4) : null,
+                        'entitlement_amount' => $line['fullAmount'] ?? $amount,
+                        'ratio_label' => $line['ratioLabel'] ?? null,
+                        'condition_override' => ($line['override'] ?? null) !== null,
+                        'amount_source' => 'policy',
+                        'item_status' => CommissionPayoutBatchItem::ITEM_PENDING,
+                    ],
+                ));
 
                 // Only override + referral ledgers are consumed by the batch.
                 if (in_array($line['payoutType'], self::CONSUMED_TYPES, true)) {
@@ -2280,13 +2292,30 @@ class CommissionPayoutService
 
     public function buildAgentPdfData(CommissionPayoutBatch $batch, ?int $agentId, ?string $agentCode, ?string $doc = null): ?array
     {
+        // The batch's kind ('direct'/'referral') is NOT persisted as a column —
+        // it only decided which line types were snapshotted at creation. So a
+        // null $doc (the bulk/main "ดาวน์โหลดทั้งหมด" path) must NOT dump every
+        // line type (that mixed ค่าคอมหลัก + ค่าแนะนำ + ค่าบริหาร into one file).
+        // Infer the kind from the items actually in the batch: a direct batch
+        // has base lines, a referral batch has override/referral lines.
+        if ($doc === null) {
+            $hasBase = $batch->items()->where('line_type', 'base')->exists();
+            $doc = $hasBase ? 'direct' : 'referral';
+        }
+
+        // Line types per document. endorsement (สลักหลัง ±) rides along with
+        // whichever document the agent's own sale sits in — included in both so
+        // a referral PDF never silently drops an endorsement line.
+        $lineTypes = $doc === 'direct'
+            ? ['base', 'endorsement']
+            : ['override', 'referral', 'endorsement'];
+
         $items = $batch->items()
             ->with(['policy:id,policy_no,application_no,created_at,customer_id', 'policy.customer:id,first_name,last_name', 'agent:id,agent_code,first_name,last_name,vat_type,has_vat,vat_mode'])
             ->where('item_status', '!=', CommissionPayoutBatchItem::ITEM_EXCLUDED)
             ->when($agentId !== null, fn ($q) => $q->where('agent_id', $agentId))
             ->when($agentId === null && $agentCode !== null, fn ($q) => $q->where('agent_code', $agentCode))
-            ->when($doc === 'direct', fn ($q) => $q->where('line_type', 'base'))
-            ->when($doc === 'referral', fn ($q) => $q->whereIn('line_type', ['override', 'referral']))
+            ->whereIn('line_type', $lineTypes)
             ->orderBy('id')
             ->get();
 

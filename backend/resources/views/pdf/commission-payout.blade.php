@@ -4,11 +4,11 @@
   <meta charset="utf-8" />
   <title>ค่านายหน้า / ค่าแนะนำ — {{ $agent['code'] }}</title>
   <style>
-    @font-face { font-family: 'Sarabun'; font-style: normal; font-weight: 400; src: url("{{ storage_path('fonts/Sarabun-Regular.ttf') }}") format('truetype'); }
-    @font-face { font-family: 'Sarabun'; font-style: normal; font-weight: 700; src: url("{{ storage_path('fonts/Sarabun-Bold.ttf') }}") format('truetype'); }
-    * { font-family: 'Sarabun', DejaVu Sans, sans-serif; box-sizing: border-box; }
+    @font-face { font-family: 'THSarabunNew'; font-style: normal; font-weight: 400; src: url("{{ storage_path('fonts/THSarabunNew.ttf') }}") format('truetype'); }
+    @font-face { font-family: 'THSarabunNew'; font-style: normal; font-weight: 700; src: url("{{ storage_path('fonts/THSarabunNew-Bold.ttf') }}") format('truetype'); }
+    * { font-family: 'THSarabunNew', 'Sarabun', DejaVu Sans, sans-serif; box-sizing: border-box; }
     @page { margin: 18px 20px; }
-    body { font-size: 9px; color: #1a1a1a; margin: 0; }
+    body { font-size: 11px; color: #1a1a1a; margin: 0; }
 
     /* ── Header ───────────────────────────────────────────────── */
     .head { display: table; width: 100%; margin-bottom: 6px; }
