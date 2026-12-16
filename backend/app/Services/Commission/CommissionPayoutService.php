@@ -360,16 +360,32 @@ class CommissionPayoutService
                 'raw' => $r,
             ];
 
-            // A negative สลักหลัง commission (ลดเบี้ย) is a clawback, surfaced via
-            // pendingDeductions — not a payable or waiting line here.
+            // A negative สลักหลัง commission (ลดเบี้ย) is a clawback. For a TEAM
+            // endorsement (upline, source != beneficiary) it is surfaced via
+            // pendingDeductions on the referral tab — drop it from lines here.
+            // For an OWN endorsement (source == beneficiary) it stays as a
+            // NEGATIVE line in the direct bucket so the direct total nets the
+            // clawback directly (the positive +delta is already a line; dropping
+            // the negative to a separate deduction double-counted it — the +delta
+            // inflated the total while the −delta was subtracted again).
             if ($r->payout_type === CommissionLedger::TYPE_ENDORSEMENT_COMMISSION && $full < 0) {
-                continue;
+                $isOwn = $r->source_agent_id !== null && (int) $r->source_agent_id === (int) $r->beneficiary_agent_id;
+                if (! $isOwn) {
+                    continue;
+                }
+                // own negative endorsement: keep as a line (negative amount).
             }
 
-            // Ready only when NOT hard-blocked AND there is a positive increment
-            // to pay this round. Everything else (freelook, customer-unpaid=0,
+            // Ready when NOT hard-blocked AND there is a payable increment this
+            // round. A settled OWN negative endorsement (ลดเบี้ย clawback) is a
+            // negative "ready" amount — it reduces the agent's direct payout
+            // within the lines (not a positive to collect, but it must net in,
+            // not sit in waiting). Everything else (freelook, customer-unpaid,
             // future installments) is waiting.
-            if (! $hardBlocked && $payableNow > 0) {
+            $isOwnNegEndo = $r->payout_type === CommissionLedger::TYPE_ENDORSEMENT_COMMISSION
+                && $full < 0
+                && $r->source_agent_id !== null && (int) $r->source_agent_id === (int) $r->beneficiary_agent_id;
+            if (! $hardBlocked && ($payableNow > 0 || $isOwnNegEndo)) {
                 $ready[] = $line;
             } else {
                 $line['reasons'] = array_merge(
@@ -568,7 +584,11 @@ class CommissionPayoutService
         // Only policies with no ledger row (migrated book) fall through to the
         // policy-stored value below, so nothing vanishes.
         if (($row->ledger_direct_amount ?? null) !== null) {
-            return ['main' => (float) $row->ledger_direct_amount, 'rider' => $rider, 'base' => $base, 'source' => 'ledger'];
+            // Bug 6 — base = the premium the ledger direct amount was computed on
+            // (Σ paid installment premium), not the full policy main_premium.
+            $ledgerBase = (float) ($row->ledger_direct_base ?? 0);
+
+            return ['main' => (float) $row->ledger_direct_amount, 'rider' => $rider, 'base' => $ledgerBase > 0 ? $ledgerBase : $base, 'source' => 'ledger'];
         }
 
         if (($row->actual_agent_amount ?? null) !== null && (float) $row->actual_agent_amount > 0) {
@@ -675,19 +695,25 @@ class CommissionPayoutService
         if ($policyIds !== []) {
             $ledgerDirect = DB::table('commission_ledgers')
                 ->whereIn('policy_id', $policyIds)
-                ->whereIn('payout_type', [
-                    CommissionLedger::TYPE_DIRECT_COMMISSION,
-                    CommissionLedger::TYPE_ENDORSEMENT_COMMISSION,
-                ])
+                // DIRECT_COMMISSION ONLY — NOT the own endorsement lines. The
+                // seller's own สลักหลัง commission is surfaced as its OWN
+                // separate line by collectForKind('direct') (the $own filter),
+                // so folding it in here too would double-count it (the base line
+                // would carry the endorsement delta AND the endorsement line
+                // would appear again). base policy line = DIRECT only.
+                ->where('payout_type', CommissionLedger::TYPE_DIRECT_COMMISSION)
                 ->where('status', '!=', CommissionLedger::STATUS_REVERSED)
-                // own-sale lines only: the seller's own direct + own endorsement
-                // (source == beneficiary). Team override/referral never lands here.
+                // own-sale lines only: the seller's own direct (source==beneficiary).
                 ->whereColumn('source_agent_id', 'beneficiary_agent_id')
                 ->groupBy('policy_id')
                 ->select([
                     'policy_id',
                     DB::raw('COUNT(*) as n'),
                     DB::raw('COALESCE(SUM(amount), 0) as direct_amount'),
+                    // Bug 6 — the base the ledger direct amount was computed on
+                    // (Σ paid installment premium), so base × rate == amount on
+                    // the direct line instead of the full policy main_premium.
+                    DB::raw('COALESCE(SUM(base_premium), 0) as direct_base'),
                 ])
                 ->get()
                 ->keyBy('policy_id');
@@ -704,6 +730,7 @@ class CommissionPayoutService
             // the policy-stored commission. A present row (even summing to 0, e.g.
             // a +X then −X endorsement) IS authoritative.
             $row->ledger_direct_amount = ($led && (int) $led->n > 0) ? (float) $led->direct_amount : null;
+            $row->ledger_direct_base = ($led && (int) $led->n > 0) ? (float) $led->direct_base : null;
         }
 
         return $rows;
@@ -1534,15 +1561,13 @@ class CommissionPayoutService
             ->where('commission_ledgers.amount', '<', 0)
             ->where('commission_ledgers.status', CommissionLedger::STATUS_UNSETTLED)
             ->whereNull('commission_ledgers.payout_batch_id')
-            // Bug 5 — direct tab gets OWN-sale endorsement clawbacks (the sale
-            // this agent made: source == beneficiary); referral tab gets TEAM
-            // clawbacks (a downline's sale clawing back the upline's override/
-            // referral: source != beneficiary). This keeps a team ลดเบี้ย from
-            // reducing the agent's OWN-sales net.
-            ->when($isDirect,
-                fn ($q) => $q->whereColumn('commission_ledgers.source_agent_id', 'commission_ledgers.beneficiary_agent_id'),
-                fn ($q) => $q->whereColumn('commission_ledgers.source_agent_id', '!=', 'commission_ledgers.beneficiary_agent_id'),
-            )
+            // Bug 5 / A4 double-count — the OWN-sale endorsement clawback
+            // (source == beneficiary) is now a NEGATIVE LINE on the direct tab
+            // (collectLines keeps it), so it must NOT also be a deduction — that
+            // double-subtracted it. Endorsement clawbacks are deductions ONLY on
+            // the referral (team) tab (source != beneficiary); the direct tab
+            // gets none here (its own clawback nets within the lines).
+            ->whereColumn('commission_ledgers.source_agent_id', '!=', 'commission_ledgers.beneficiary_agent_id')
             // Same gate as the payable side: a ลดเบี้ย clawback only applies once
             // the refund has actually been paid back (payment settled, not voided).
             ->whereNotNull('pp.settled_at')
