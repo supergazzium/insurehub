@@ -116,7 +116,6 @@ const teamSize = computed(() => relations.value?.downline.length ?? 0)
 const threeMonthVolume = computed(() => progress.value?.currentVolume ?? 0)
 // Pending (รอจ่าย/รอเงื่อนไข) + ได้รับแล้ว — policy-sourced, matches /portal/earnings.
 const pending = computed(() => commission.value?.pending ?? null)
-const paidTotal = computed(() => payoutBatches.value.reduce((s, b) => s + (b.net ?? 0), 0))
 // Bug 1c — the "ค่าคอมทั้งหมด" header must agree with the commission tab below,
 // which sums the LEDGER (direct + referral). The header used to mix a
 // policy-sourced pending preview + paid batches, so it disagreed with the tab.
