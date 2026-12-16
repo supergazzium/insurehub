@@ -525,6 +525,16 @@ class CommissionPayoutService
         $rider = (float) ($row->rider_com_ag ?? 0);
         $base = (float) ($row->main_premium ?? 0);
 
+        // Bug 1a/1b/1c (hybrid ledger-as-source-of-truth): when the policy has
+        // per-payment ledger rows, THAT is the authoritative seller commission —
+        // installment-pro-rated and at the flat base rate. The rider is still
+        // added from policy_riders (ledger's DIRECT sum is the main leg only).
+        // Only policies with no ledger row (migrated book) fall through to the
+        // policy-stored value below, so nothing vanishes.
+        if (($row->ledger_direct_amount ?? null) !== null) {
+            return ['main' => (float) $row->ledger_direct_amount, 'rider' => $rider, 'base' => $base, 'source' => 'ledger'];
+        }
+
         if (($row->actual_agent_amount ?? null) !== null && (float) $row->actual_agent_amount > 0) {
             return ['main' => (float) $row->actual_agent_amount, 'rider' => 0.0, 'base' => $base, 'source' => 'rebate_actual'];
         }
@@ -619,11 +629,45 @@ class CommissionPayoutService
                 ->get()
                 ->keyBy('policy_id');
         }
+        // Bug 1a/1b/1c (hybrid ledger-as-source-of-truth): the seller's DIRECT
+        // commission comes from the per-payment ledger when it exists — this is
+        // the authoritative, installment-pro-rated, flat-base-rate figure. One
+        // grouped query; null for policies with no ledger row (the migrated book
+        // was intentionally never seeded), where resolveAmount() falls back to
+        // the stored policy commission so nothing vanishes.
+        $ledgerDirect = [];
+        if ($policyIds !== []) {
+            $ledgerDirect = DB::table('commission_ledgers')
+                ->whereIn('policy_id', $policyIds)
+                ->whereIn('payout_type', [
+                    CommissionLedger::TYPE_DIRECT_COMMISSION,
+                    CommissionLedger::TYPE_ENDORSEMENT_COMMISSION,
+                ])
+                ->where('status', '!=', CommissionLedger::STATUS_REVERSED)
+                // own-sale lines only: the seller's own direct + own endorsement
+                // (source == beneficiary). Team override/referral never lands here.
+                ->whereColumn('source_agent_id', 'beneficiary_agent_id')
+                ->groupBy('policy_id')
+                ->select([
+                    'policy_id',
+                    DB::raw('COUNT(*) as n'),
+                    DB::raw('COALESCE(SUM(amount), 0) as direct_amount'),
+                ])
+                ->get()
+                ->keyBy('policy_id');
+        }
+
         foreach ($rows as $row) {
             $agg = $riderAgg[$row->policy_id] ?? null;
             $row->rider_com_ag = $agg->rider_com_ag ?? 0;
             $row->rider_names = $agg->rider_names ?? null;
             $row->rider_rate_ag = $agg->rider_rate_ag ?? null;
+
+            $led = $ledgerDirect[$row->policy_id] ?? null;
+            // null = no ledger row for this policy → resolveAmount falls back to
+            // the policy-stored commission. A present row (even summing to 0, e.g.
+            // a +X then −X endorsement) IS authoritative.
+            $row->ledger_direct_amount = ($led && (int) $led->n > 0) ? (float) $led->direct_amount : null;
         }
 
         return $rows;
