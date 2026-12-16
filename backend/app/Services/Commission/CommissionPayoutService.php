@@ -278,6 +278,11 @@ class CommissionPayoutService
                 'commission_ledgers.beneficiary_agent_id',
                 'commission_ledgers.source_agent_id',
                 'commission_ledgers.amount',
+                // Bug 6 — the ACTUAL base the ledger amount was computed on
+                // (endorsement delta / net premium), so base × rate == amount
+                // on the payout line instead of always showing the full annual.
+                'commission_ledgers.base_premium as ledger_base_premium',
+                'commission_ledgers.rate_applied as ledger_rate_applied',
                 'p.policy_no', 'p.application_no', 'p.created_at as policy_created_at',
                 'p.main_premium', 'p.annual_premium', 'p.total_premium_paid', 'p.discount_amount', 'p.credit_card_fee',
                 'a.agent_code', 'a.has_vat', 'a.vat_mode', 'a.vat_type', 'a.kind as agent_kind',
@@ -335,6 +340,8 @@ class CommissionPayoutService
                 'fullAmount' => $full,
                 'alreadyPaid' => $alreadyPaid,
                 'amount' => $payableNow,
+                // Bug 6 — base the ledger amount was actually computed on.
+                'baseUsed' => round((float) ($r->ledger_base_premium ?? 0), 2),
                 'ratio' => [$num, $den],
                 'ratioLabel' => $ratioLabel,
                 'vatType' => $this->resolveVatType($r),
@@ -422,6 +429,9 @@ class CommissionPayoutService
                 'fullAmount' => $commission,
                 'alreadyPaid' => 0.0,
                 'amount' => $commission,
+                // Bug 6 — the base the direct commission is on (the policy's
+                // main premium). base × rate == amount on the payout line.
+                'baseUsed' => round((float) ($amt['base'] ?? ($r->main_premium ?? 0)), 2),
                 'riderCommission' => round($amt['rider'], 2),   // free win: detail view renders this
                 'ratio' => [$num, $den],
                 'ratioLabel' => $gate['ratioLabel'] ?? null,
@@ -934,7 +944,11 @@ class CommissionPayoutService
                 'policyNo' => $l['policyNo'],
                 'applicationNo' => $l['applicationNo'],
                 'lineType' => $l['lineType'],
-                'basePremium' => round((float) ($l['raw']->main_premium ?? 0), 2),
+                // Bug 6 — show the base the amount was actually computed on
+                // (ledger base_premium for override/referral/endorsement lines,
+                // policy main premium for direct) so base × rate == amount,
+                // instead of always the full policy main_premium.
+                'basePremium' => round((float) ($l['baseUsed'] ?? ($l['raw']->main_premium ?? 0)), 2),
                 'agentCommission' => $l['amount'],
                 'riderCommission' => round((float) ($l['riderCommission'] ?? 0), 2),
                 'amount' => $l['amount'],
