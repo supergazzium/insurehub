@@ -230,6 +230,13 @@ class QuoteController extends ApiController
             'premiumMode' => ['sometimes', 'nullable', 'string', 'in:monthly,quarterly,semiannual,annual,single'],
             'newOrRenew' => ['sometimes', 'nullable', 'string', 'in:new,renew'],
             'internalNote' => ['sometimes', 'nullable', 'string'],
+            // Bug 7 — let the quote editor persist the per-policy commission so
+            // the rate isn't lost on save (the PolicyObserver::saving hook also
+            // back-fills a missing rate from the amount as a safety net).
+            'commHubToAgentRate' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:1'],
+            'commHubToAgentAmount' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'commCarrierToHubRate' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:1'],
+            'commCarrierToHubAmount' => ['sometimes', 'nullable', 'numeric', 'min:0'],
         ])->validate();
     }
 
@@ -259,6 +266,10 @@ class QuoteController extends ApiController
             'premiumMode' => 'premium_mode',
             'newOrRenew' => 'new_or_renew',
             'internalNote' => 'internal_note',
+            'commHubToAgentRate' => 'comm_hub_to_agent_rate',
+            'commHubToAgentAmount' => 'comm_hub_to_agent_amount',
+            'commCarrierToHubRate' => 'comm_carrier_to_hub_rate',
+            'commCarrierToHubAmount' => 'comm_carrier_to_hub_amount',
         ];
         $out = [];
         foreach ($map as $camel => $snake) {
