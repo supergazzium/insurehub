@@ -2244,12 +2244,39 @@ async function hydrateFromDraft(id: string, renewMode = false, preset?: Record<s
       form.commCarrierToHubOvAmount = comm.carrierToHubOv?.amount ?? null
       form.commHubToAgentRate = comm.hubToAgent?.rate ?? null
       form.commHubToAgentAmount = comm.hubToAgent?.amount ?? null
-      touched.commCarrierToHubRate = !renewMode
-      touched.commCarrierToHubAmount = !renewMode
-      touched.commCarrierToHubOvRate = !renewMode
-      touched.commCarrierToHubOvAmount = !renewMode
-      touched.commHubToAgentRate = !renewMode
-      touched.commHubToAgentAmount = !renewMode
+      // Bug 7 — only mark a commission field "touched" when it actually hydrated
+      // a value. A draft saved with a null rate used to be marked touched anyway,
+      // which permanently blocked seedCommission from filling the product default
+      // — so the banner showed 30% (product default) while the form field, and
+      // thus the saved value, stayed null. Leaving null fields untouched lets the
+      // product-default seed run and keeps the shown rate === the saved rate.
+      const hydratedTouch = (v: number | null | undefined): boolean => !renewMode && v != null
+      touched.commCarrierToHubRate = hydratedTouch(form.commCarrierToHubRate)
+      touched.commCarrierToHubAmount = hydratedTouch(form.commCarrierToHubAmount)
+      touched.commCarrierToHubOvRate = hydratedTouch(form.commCarrierToHubOvRate)
+      touched.commCarrierToHubOvAmount = hydratedTouch(form.commCarrierToHubOvAmount)
+      touched.commHubToAgentRate = hydratedTouch(form.commHubToAgentRate)
+      touched.commHubToAgentAmount = hydratedTouch(form.commHubToAgentAmount)
+      // Bug 7 — if the hydrated policy had no hub→agent commission rate (null),
+      // fill it now so the saved value matches what is shown. The seedCommission
+      // watcher may have already fired before productDetail resolved (or before
+      // this block overwrote the field back to null), so seed explicitly once the
+      // product is available — untouched fields only, so an operator-entered value
+      // is never clobbered. Prefer a FROZEN snapshot rate when one exists (the
+      // quotation's committed rate), falling back to the product default only when
+      // there is no snapshot.
+      if (!renewMode) {
+        const frozenRate = snapshotCommission.value?.rate ?? null
+        void nextTick(() => {
+          if (!touched.commHubToAgentRate && frozenRate != null) {
+            form.commHubToAgentRate = frozenRate
+            form.commHubToAgentAmount = Math.round(frozenRate * (Number(form.netPremium) || 0) * 100) / 100
+          } else {
+            seedCommission('hubToAgent')
+          }
+          seedCommission('carrierToHub')
+        })
+      }
     }
 
     // C-22: hydrate the per-year override vector; mark touched so create-mode
