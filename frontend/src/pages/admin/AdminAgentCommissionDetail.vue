@@ -530,7 +530,14 @@ function rankBadgeClasses(level: number | null): string {
                 </span>
               </td>
               <td class="px-3 py-2">
-                <div class="font-mono text-xs">{{ row.policyNo ?? '—' }}</div>
+                <div class="flex items-center gap-1">
+                  <span class="font-mono text-xs">{{ row.policyNo ?? row.applicationNo ?? '—' }}</span>
+                  <!-- งวด indicator — distinguishes per-installment accruals on the
+                       same policy/date (งวดที่ 1/12 vs 2/12), matching AgentViewPage. -->
+                  <span v-if="row.installmentNo" class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500 whitespace-nowrap">
+                    งวดที่ {{ row.installmentNo }}<template v-if="row.installmentTotal">/{{ row.installmentTotal }}</template>
+                  </span>
+                </div>
                 <div class="text-[10px] text-slate-400">{{ row.paymentReference ?? '' }}</div>
               </td>
               <td class="px-3 py-2">
