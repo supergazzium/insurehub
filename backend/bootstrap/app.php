@@ -20,6 +20,16 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'tenant' => EnsureTenant::class,
         ]);
+        // Laravel 11 defaults redirectGuestsTo(route('login')), and the
+        // Authenticate middleware follows that redirect whenever the request
+        // doesn't send Accept: application/json — but this is a pure API with
+        // no `login` route, so an unauthenticated browser/plain request blew up
+        // as 500 "Route [login] not defined". Return null for api/* so the
+        // middleware throws a plain AuthenticationException, which the handler
+        // renders as 401 JSON (shouldRenderJsonWhen covers api/* below).
+        $middleware->redirectGuestsTo(
+            fn (Request $request) => $request->is('api/*') ? null : route('login'),
+        );
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

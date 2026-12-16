@@ -41,24 +41,28 @@ return new class extends Migration
             $t->boolean('imported_from_legacy')->default(false)->index();
         });
 
-        DB::statement(<<<'SQL'
-            UPDATE policies p
-            SET p.imported_from_legacy = 1
-            WHERE NOT EXISTS (
-                SELECT 1 FROM policy_events d WHERE d.policy_id = p.id AND d.type = 'draftCreated'
-            )
-            AND (
-                EXISTS (
-                    SELECT 1 FROM policy_events c
-                    WHERE c.policy_id = p.id AND c.type = 'created'
-                    AND (c.payload LIKE '%"imported": true%' OR c.payload LIKE '%"imported":true%')
+        // UPDATE..SET p.col alias-qualified is MySQL-only; on sqlite (test DB)
+        // the policies table is empty at migrate time, so skip the backfill.
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement(<<<'SQL'
+                UPDATE policies p
+                SET p.imported_from_legacy = 1
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM policy_events d WHERE d.policy_id = p.id AND d.type = 'draftCreated'
                 )
-                OR p.com_rec_check IS NOT NULL
-                OR p.recorded_by_username IS NOT NULL
-                OR p.legacy_policy_status_id IS NOT NULL
-                OR p.premium_check IS NOT NULL
-            )
-        SQL);
+                AND (
+                    EXISTS (
+                        SELECT 1 FROM policy_events c
+                        WHERE c.policy_id = p.id AND c.type = 'created'
+                        AND (c.payload LIKE '%"imported": true%' OR c.payload LIKE '%"imported":true%')
+                    )
+                    OR p.com_rec_check IS NOT NULL
+                    OR p.recorded_by_username IS NOT NULL
+                    OR p.legacy_policy_status_id IS NOT NULL
+                    OR p.premium_check IS NOT NULL
+                )
+            SQL);
+        }
 
         $now = now();
         foreach (self::PERMISSIONS as $row) {

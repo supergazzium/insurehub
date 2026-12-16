@@ -142,6 +142,9 @@ const routes: RouteRecordRaw[] = [
       { path: 'products', name: 'products', component: ProductManagement, meta: { moduleKey: 'products' } },
       { path: 'products/new', name: 'product-new', component: () => import('../pages/products/ProductCreatePage.vue'), meta: { moduleKey: 'products' } },
       { path: 'products/:id/edit', name: 'product-edit', component: () => import('../pages/products/ProductDetailPage.vue'), meta: { moduleKey: 'products' } },
+      // Bug 10a — /products/:id had no route → blank page. Redirect to the
+      // edit view, mirroring the agents/:id/edit redirect below.
+      { path: 'products/:id', redirect: (to) => ({ name: 'product-edit', params: { id: to.params.id } }) },
       { path: 'contracts', name: 'contracts', component: ContractManagement, meta: { moduleKey: 'contracts' } },
       { path: 'agents', name: 'agents', component: AgentList, meta: { moduleKey: 'agents' } },
       { path: 'agents/hierarchy', name: 'agents-hierarchy', component: AgentHierarchy, meta: { moduleKey: 'agents' } },

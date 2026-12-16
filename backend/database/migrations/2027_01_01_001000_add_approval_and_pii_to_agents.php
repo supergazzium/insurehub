@@ -42,11 +42,14 @@ return new class extends Migration
             $t->index(['tenant_id', 'approval_status'], 'agents_tenant_approval_idx');
         });
 
-        // Widen PII columns to hold ciphertext.
-        DB::statement('ALTER TABLE agents MODIFY id_card TEXT NULL');
-        DB::statement('ALTER TABLE agents MODIFY bank_account_no TEXT NULL');
-        DB::statement('ALTER TABLE agents MODIFY bank_account_name TEXT NULL');
-        DB::statement('ALTER TABLE agents MODIFY license_number TEXT NULL');
+        // Widen PII columns to hold ciphertext. Raw MODIFY is MySQL-only;
+        // sqlite (test DB) is dynamically typed so widening is a no-op there.
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement('ALTER TABLE agents MODIFY id_card TEXT NULL');
+            DB::statement('ALTER TABLE agents MODIFY bank_account_no TEXT NULL');
+            DB::statement('ALTER TABLE agents MODIFY bank_account_name TEXT NULL');
+            DB::statement('ALTER TABLE agents MODIFY license_number TEXT NULL');
+        }
 
         // Backfill: encrypt existing plaintext values in place.
         $encryptCols = ['id_card', 'bank_account_no', 'bank_account_name', 'license_number'];
@@ -86,9 +89,11 @@ return new class extends Migration
                 'signup_source', 'profile_photo_path', 'id_card_photo_path', 'bank_book_photo_path',
             ]);
         });
-        DB::statement('ALTER TABLE agents MODIFY id_card VARCHAR(20) NULL');
-        DB::statement('ALTER TABLE agents MODIFY bank_account_no VARCHAR(64) NULL');
-        DB::statement('ALTER TABLE agents MODIFY bank_account_name VARCHAR(255) NULL');
-        DB::statement('ALTER TABLE agents MODIFY license_number VARCHAR(32) NULL');
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement('ALTER TABLE agents MODIFY id_card VARCHAR(20) NULL');
+            DB::statement('ALTER TABLE agents MODIFY bank_account_no VARCHAR(64) NULL');
+            DB::statement('ALTER TABLE agents MODIFY bank_account_name VARCHAR(255) NULL');
+            DB::statement('ALTER TABLE agents MODIFY license_number VARCHAR(32) NULL');
+        }
     }
 };

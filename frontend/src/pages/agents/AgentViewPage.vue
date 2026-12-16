@@ -494,7 +494,7 @@ watch(() => route.params.id, () => { if (route.name === 'agent-detail') { editCa
             <h2 class="mb-2 text-sm font-semibold text-slate-700">ค่าคอมล่าสุด</h2>
             <template v-if="commission && commission.ledger.length">
               <div v-for="l in commission.ledger.slice(0, 3)" :key="l.id" class="flex items-center justify-between border-b border-slate-50 py-1 text-xs last:border-0">
-                <span class="text-slate-500">{{ fmtDateThai(l.paymentDate || l.createdAt) }} · {{ l.policyNo || '—' }}</span>
+                <span class="text-slate-500">{{ fmtDateThai(l.paymentDate || l.createdAt) }} · {{ l.policyNo || l.applicationNo || '—' }}</span>
                 <span class="font-medium text-slate-800">฿{{ money2(l.amount) }}</span>
               </div>
             </template>

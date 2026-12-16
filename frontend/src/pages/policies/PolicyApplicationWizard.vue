@@ -3365,136 +3365,6 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       @changed="onPaymentsChanged"
     />
 
-    <section v-if="canEndorse" class="card p-5" data-testid="endorsement-section">
-      <div class="flex items-center justify-between">
-        <div>
-          <h2 class="font-semibold text-slate-900">{{ t('endorsement.sectionTitle') }}</h2>
-          <p class="text-xs text-slate-500 mt-0.5">{{ t('endorsement.sectionSubtitle') }}</p>
-        </div>
-        <button type="button" @click="openNewEndorsement" data-testid="endorsement-new"
-          class="px-3 py-1.5 rounded-lg text-sm bg-brand-600 text-white hover:bg-brand-700 flex items-center gap-1.5">
-          <i class="pi pi-file-edit text-xs" /> {{ t('endorsement.newButton') }}
-          <span v-if="endorsementNextSeq" class="ml-1 px-1.5 rounded bg-white/20 text-[11px] font-semibold">${{ endorsementNextSeq }}</span>
-        </button>
-      </div>
-
-      <div v-if="endorsements.length" class="mt-4 overflow-x-auto">
-        <table class="w-full text-sm" data-testid="endorsement-table">
-          <thead>
-            <tr class="text-left text-xs text-slate-500 border-b border-slate-100">
-              <th class="py-2 pr-3 w-16">{{ t('endorsement.col.seq') }}</th>
-              <th class="py-2 pr-3">{{ t('endorsement.col.date') }}</th>
-              <th class="py-2 pr-3">{{ t('endorsement.col.type') }}</th>
-              <th class="py-2 pr-3">{{ t('endorsement.col.reason') }}</th>
-              <th class="py-2 pr-3 text-right">{{ t('endorsement.col.premiumChange') }}</th>
-              <th class="py-2 pr-3 text-right">{{ t('endorsement.col.coverageChange') }}</th>
-              <th class="py-2 px-3 text-right">{{ t('endorsement.col.additional') }}</th>
-              <th class="py-2 px-3">{{ t('endorsement.col.recordedBy') }}</th>
-              <th class="py-2 pl-3 text-right w-20"></th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="ev in endorsements" :key="ev.id" :data-testid="`endorsement-row-${ev.seq}`"
-              :class="['border-b border-slate-50 align-top', ev.voidedAt ? 'bg-slate-50/70 text-slate-400' : '']">
-              <td class="py-2 pr-3 whitespace-nowrap">
-                <span :class="['inline-flex px-1.5 py-0.5 rounded font-semibold text-xs', ev.voidedAt ? 'bg-slate-100 text-slate-400 line-through' : 'bg-amber-50 text-amber-700 ring-1 ring-amber-200']">
-                  ${{ ev.seq ?? '?' }}
-                </span>
-              </td>
-              <td :class="['py-2 pr-3 whitespace-nowrap', ev.voidedAt ? 'line-through' : 'text-slate-600']">
-                {{ fmtDate(endorsementField(ev, 'effectiveDate')) || fmtDate(ev.occurredAt) || '—' }}
-              </td>
-              <td :class="['py-2 pr-3 whitespace-nowrap', ev.voidedAt ? 'line-through' : 'text-slate-700']">
-                {{ endorsementTypeLabel(ev.type) }}
-                <div v-if="ev.voidedAt" class="no-underline">
-                  <span class="inline-flex mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-rose-50 text-rose-600 ring-1 ring-rose-200"
-                    :title="t('endorsement.voidedBy', { name: ev.voidedByName ?? '—', reason: ev.voidReason ?? '' })">
-                    {{ t('endorsement.voidedBadge') }}
-                  </span>
-                </div>
-              </td>
-              <td class="py-2 pr-3">
-                <div :class="ev.voidedAt ? 'line-through' : 'text-slate-700'">{{ endorsementField(ev, 'sourceNote') || endorsementField(ev, 'reason') || endorsementField(ev, 'note') || '—' }}</div>
-                <div v-if="endorsementField(ev, 'detail')" :class="['text-xs mt-0.5 whitespace-pre-line', ev.voidedAt ? 'line-through' : 'text-slate-500']">{{ endorsementField(ev, 'detail') }}</div>
-                <div v-if="ev.voidedAt" class="text-[11px] text-rose-500 mt-0.5">{{ t('endorsement.voidedBy', { name: ev.voidedByName ?? '—', reason: ev.voidReason ?? '' }) }}</div>
-              </td>
-              <!-- ปรับเบี้ย — signed collect(+, green)/refund(−, red) in the
-                   additional column. Legacy folded rows that also changed the
-                   annual premium still show the premium diff in the first cell. -->
-              <!-- ปรับเบี้ย + ความคุ้มครอง (รวม) — coverage เดิม→ใหม่ + signed เบี้ยเพิ่ม/ลด -->
-              <template v-if="ev.type === 'endorsement.premium_coverage_change'">
-                <td class="py-2 pr-3 text-right text-slate-300">—</td>
-                <td :class="['py-2 pr-3 text-right whitespace-nowrap', ev.voidedAt ? 'line-through' : 'text-slate-600']">
-                  <template v-if="endoBeforeNum(ev,'coverage') !== endoAfterNum(ev,'coverage')">
-                    {{ fmtMoney(endoBeforeNum(ev,'coverage')) }} <span class="text-slate-400">→</span>
-                    <span :class="ev.voidedAt ? '' : 'text-slate-800 font-medium'">{{ fmtMoney(endoAfterNum(ev,'coverage')) }}</span>
-                  </template>
-                  <template v-else>—</template>
-                </td>
-                <td :class="['py-2 px-3 text-right whitespace-nowrap font-medium', ev.voidedAt ? 'line-through' : (endoTotal(ev) < 0 ? 'text-rose-600' : 'text-emerald-600')]">
-                  {{ endoTotal(ev) < 0 ? '−' : '+' }}{{ fmtMoney(endoAbs(endoTotal(ev))) }}
-                </td>
-              </template>
-              <template v-else-if="ev.type === 'endorsement.premium_change'">
-                <td :class="['py-2 pr-3 text-right whitespace-nowrap', ev.voidedAt ? 'line-through' : '']">
-                  <template v-if="endoBeforeNum(ev,'annualPremium') !== endoAfterNum(ev,'annualPremium')">
-                    <span class="text-slate-400">{{ fmtMoney(endoBeforeNum(ev,'annualPremium')) }}</span>
-                    <span class="text-slate-400 mx-1">→</span>
-                    <span :class="ev.voidedAt ? '' : 'text-slate-800 font-medium'">{{ fmtMoney(endoAfterNum(ev,'annualPremium')) }}</span>
-                  </template>
-                  <template v-else>—</template>
-                </td>
-                <td class="py-2 pr-3 text-right text-slate-300">—</td>
-                <td :class="['py-2 px-3 text-right whitespace-nowrap font-medium', ev.voidedAt ? 'line-through' : (endoTotal(ev) < 0 ? 'text-rose-600' : 'text-emerald-600')]">
-                  {{ endoTotal(ev) < 0 ? '−' : '+' }}{{ fmtMoney(endoAbs(endoTotal(ev))) }}
-                </td>
-              </template>
-              <!-- เปลี่ยนความคุ้มครอง — วงเงินเดิม → วงเงินใหม่ -->
-              <template v-else-if="ev.type === 'endorsement.coverage_change'">
-                <td class="py-2 pr-3 text-right text-slate-300">—</td>
-                <td :class="['py-2 pr-3 text-right whitespace-nowrap', ev.voidedAt ? 'line-through' : 'text-slate-600']">
-                  {{ fmtMoney(endoBeforeNum(ev,'coverage')) }} <span class="text-slate-400">→</span>
-                  <span :class="ev.voidedAt ? '' : 'text-slate-800 font-medium'">{{ fmtMoney(endoAfterNum(ev,'coverage')) }}</span>
-                </td>
-                <td class="py-2 px-3 text-right text-slate-300">—</td>
-              </template>
-              <!-- เปลี่ยนวันที่คุ้มครอง — วันหมดอายุเดิม → ใหม่ (in the first column) -->
-              <template v-else-if="ev.type === 'endorsement.date_change'">
-                <td :class="['py-2 pr-3 text-right whitespace-nowrap', ev.voidedAt ? 'line-through' : 'text-slate-600']">
-                  {{ fmtDate(endoBeforeStr(ev,'expiryDate')) || '—' }} <span class="text-slate-400">→</span>
-                  <span :class="ev.voidedAt ? '' : 'text-slate-800 font-medium'">{{ fmtDate(endoAfterStr(ev,'expiryDate')) }}</span>
-                </td>
-                <td class="py-2 pr-3 text-right text-slate-300">—</td>
-                <td class="py-2 px-3 text-right text-slate-300">—</td>
-              </template>
-              <template v-else>
-                <td class="py-2 pr-3 text-right text-slate-300">—</td>
-                <td class="py-2 pr-3 text-right text-slate-300">—</td>
-                <td class="py-2 px-3 text-right text-slate-300">—</td>
-              </template>
-              <td class="py-2 px-3 whitespace-nowrap text-xs">
-                <div :class="ev.voidedAt ? '' : 'text-slate-700'">{{ ev.byUserName || '—' }}</div>
-                <div class="text-slate-400">{{ fmtDate(ev.occurredAt) }}</div>
-              </td>
-              <td class="py-2 pl-3 text-right whitespace-nowrap">
-                <template v-if="!ev.voidedAt && canManageEndorsements">
-                  <button type="button" @click="openEditEndorsement(ev)" :data-testid="`endorsement-edit-${ev.seq}`"
-                    class="text-slate-400 hover:text-brand-600 px-1" :title="t('endorsement.edit')">
-                    <i class="pi pi-pencil text-xs" />
-                  </button>
-                  <button type="button" @click="openVoidEndorsement(ev)" :data-testid="`endorsement-void-${ev.seq}`"
-                    class="text-slate-400 hover:text-rose-600 px-1" :title="t('endorsement.void')">
-                    <i class="pi pi-ban text-xs" />
-                  </button>
-                </template>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <p v-else class="mt-4 text-xs text-slate-400">{{ t('endorsement.empty') }}</p>
-    </section>
-
     <!-- ── Section: การรับกรมธรรม์และจัดส่ง (received + delivery) ────────── -->
     <section class="card p-5">
       <h2 class="font-semibold text-slate-900">{{ t('policyCreate.fulfilment.title') }}</h2>
@@ -3650,6 +3520,139 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       </FormField>
     </section>
     </fieldset>
+
+    <!-- Bug 10b — endorsement section lives OUTSIDE the edit <fieldset> so the
+         "ทำสลักหลัง" button works on an in-force policy without clicking แก้ไข
+         first. It is independently gated by canEndorse (saved, non-draft). -->
+    <section v-if="canEndorse" class="card p-5" data-testid="endorsement-section">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="font-semibold text-slate-900">{{ t('endorsement.sectionTitle') }}</h2>
+          <p class="text-xs text-slate-500 mt-0.5">{{ t('endorsement.sectionSubtitle') }}</p>
+        </div>
+        <button type="button" @click="openNewEndorsement" data-testid="endorsement-new"
+          class="px-3 py-1.5 rounded-lg text-sm bg-brand-600 text-white hover:bg-brand-700 flex items-center gap-1.5">
+          <i class="pi pi-file-edit text-xs" /> {{ t('endorsement.newButton') }}
+          <span v-if="endorsementNextSeq" class="ml-1 px-1.5 rounded bg-white/20 text-[11px] font-semibold">${{ endorsementNextSeq }}</span>
+        </button>
+      </div>
+
+      <div v-if="endorsements.length" class="mt-4 overflow-x-auto">
+        <table class="w-full text-sm" data-testid="endorsement-table">
+          <thead>
+            <tr class="text-left text-xs text-slate-500 border-b border-slate-100">
+              <th class="py-2 pr-3 w-16">{{ t('endorsement.col.seq') }}</th>
+              <th class="py-2 pr-3">{{ t('endorsement.col.date') }}</th>
+              <th class="py-2 pr-3">{{ t('endorsement.col.type') }}</th>
+              <th class="py-2 pr-3">{{ t('endorsement.col.reason') }}</th>
+              <th class="py-2 pr-3 text-right">{{ t('endorsement.col.premiumChange') }}</th>
+              <th class="py-2 pr-3 text-right">{{ t('endorsement.col.coverageChange') }}</th>
+              <th class="py-2 px-3 text-right">{{ t('endorsement.col.additional') }}</th>
+              <th class="py-2 px-3">{{ t('endorsement.col.recordedBy') }}</th>
+              <th class="py-2 pl-3 text-right w-20"></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="ev in endorsements" :key="ev.id" :data-testid="`endorsement-row-${ev.seq}`"
+              :class="['border-b border-slate-50 align-top', ev.voidedAt ? 'bg-slate-50/70 text-slate-400' : '']">
+              <td class="py-2 pr-3 whitespace-nowrap">
+                <span :class="['inline-flex px-1.5 py-0.5 rounded font-semibold text-xs', ev.voidedAt ? 'bg-slate-100 text-slate-400 line-through' : 'bg-amber-50 text-amber-700 ring-1 ring-amber-200']">
+                  ${{ ev.seq ?? '?' }}
+                </span>
+              </td>
+              <td :class="['py-2 pr-3 whitespace-nowrap', ev.voidedAt ? 'line-through' : 'text-slate-600']">
+                {{ fmtDate(endorsementField(ev, 'effectiveDate')) || fmtDate(ev.occurredAt) || '—' }}
+              </td>
+              <td :class="['py-2 pr-3 whitespace-nowrap', ev.voidedAt ? 'line-through' : 'text-slate-700']">
+                {{ endorsementTypeLabel(ev.type) }}
+                <div v-if="ev.voidedAt" class="no-underline">
+                  <span class="inline-flex mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-rose-50 text-rose-600 ring-1 ring-rose-200"
+                    :title="t('endorsement.voidedBy', { name: ev.voidedByName ?? '—', reason: ev.voidReason ?? '' })">
+                    {{ t('endorsement.voidedBadge') }}
+                  </span>
+                </div>
+              </td>
+              <td class="py-2 pr-3">
+                <div :class="ev.voidedAt ? 'line-through' : 'text-slate-700'">{{ endorsementField(ev, 'sourceNote') || endorsementField(ev, 'reason') || endorsementField(ev, 'note') || '—' }}</div>
+                <div v-if="endorsementField(ev, 'detail')" :class="['text-xs mt-0.5 whitespace-pre-line', ev.voidedAt ? 'line-through' : 'text-slate-500']">{{ endorsementField(ev, 'detail') }}</div>
+                <div v-if="ev.voidedAt" class="text-[11px] text-rose-500 mt-0.5">{{ t('endorsement.voidedBy', { name: ev.voidedByName ?? '—', reason: ev.voidReason ?? '' }) }}</div>
+              </td>
+              <!-- ปรับเบี้ย — signed collect(+, green)/refund(−, red) in the
+                   additional column. Legacy folded rows that also changed the
+                   annual premium still show the premium diff in the first cell. -->
+              <!-- ปรับเบี้ย + ความคุ้มครอง (รวม) — coverage เดิม→ใหม่ + signed เบี้ยเพิ่ม/ลด -->
+              <template v-if="ev.type === 'endorsement.premium_coverage_change'">
+                <td class="py-2 pr-3 text-right text-slate-300">—</td>
+                <td :class="['py-2 pr-3 text-right whitespace-nowrap', ev.voidedAt ? 'line-through' : 'text-slate-600']">
+                  <template v-if="endoBeforeNum(ev,'coverage') !== endoAfterNum(ev,'coverage')">
+                    {{ fmtMoney(endoBeforeNum(ev,'coverage')) }} <span class="text-slate-400">→</span>
+                    <span :class="ev.voidedAt ? '' : 'text-slate-800 font-medium'">{{ fmtMoney(endoAfterNum(ev,'coverage')) }}</span>
+                  </template>
+                  <template v-else>—</template>
+                </td>
+                <td :class="['py-2 px-3 text-right whitespace-nowrap font-medium', ev.voidedAt ? 'line-through' : (endoTotal(ev) < 0 ? 'text-rose-600' : 'text-emerald-600')]">
+                  {{ endoTotal(ev) < 0 ? '−' : '+' }}{{ fmtMoney(endoAbs(endoTotal(ev))) }}
+                </td>
+              </template>
+              <template v-else-if="ev.type === 'endorsement.premium_change'">
+                <td :class="['py-2 pr-3 text-right whitespace-nowrap', ev.voidedAt ? 'line-through' : '']">
+                  <template v-if="endoBeforeNum(ev,'annualPremium') !== endoAfterNum(ev,'annualPremium')">
+                    <span class="text-slate-400">{{ fmtMoney(endoBeforeNum(ev,'annualPremium')) }}</span>
+                    <span class="text-slate-400 mx-1">→</span>
+                    <span :class="ev.voidedAt ? '' : 'text-slate-800 font-medium'">{{ fmtMoney(endoAfterNum(ev,'annualPremium')) }}</span>
+                  </template>
+                  <template v-else>—</template>
+                </td>
+                <td class="py-2 pr-3 text-right text-slate-300">—</td>
+                <td :class="['py-2 px-3 text-right whitespace-nowrap font-medium', ev.voidedAt ? 'line-through' : (endoTotal(ev) < 0 ? 'text-rose-600' : 'text-emerald-600')]">
+                  {{ endoTotal(ev) < 0 ? '−' : '+' }}{{ fmtMoney(endoAbs(endoTotal(ev))) }}
+                </td>
+              </template>
+              <!-- เปลี่ยนความคุ้มครอง — วงเงินเดิม → วงเงินใหม่ -->
+              <template v-else-if="ev.type === 'endorsement.coverage_change'">
+                <td class="py-2 pr-3 text-right text-slate-300">—</td>
+                <td :class="['py-2 pr-3 text-right whitespace-nowrap', ev.voidedAt ? 'line-through' : 'text-slate-600']">
+                  {{ fmtMoney(endoBeforeNum(ev,'coverage')) }} <span class="text-slate-400">→</span>
+                  <span :class="ev.voidedAt ? '' : 'text-slate-800 font-medium'">{{ fmtMoney(endoAfterNum(ev,'coverage')) }}</span>
+                </td>
+                <td class="py-2 px-3 text-right text-slate-300">—</td>
+              </template>
+              <!-- เปลี่ยนวันที่คุ้มครอง — วันหมดอายุเดิม → ใหม่ (in the first column) -->
+              <template v-else-if="ev.type === 'endorsement.date_change'">
+                <td :class="['py-2 pr-3 text-right whitespace-nowrap', ev.voidedAt ? 'line-through' : 'text-slate-600']">
+                  {{ fmtDate(endoBeforeStr(ev,'expiryDate')) || '—' }} <span class="text-slate-400">→</span>
+                  <span :class="ev.voidedAt ? '' : 'text-slate-800 font-medium'">{{ fmtDate(endoAfterStr(ev,'expiryDate')) }}</span>
+                </td>
+                <td class="py-2 pr-3 text-right text-slate-300">—</td>
+                <td class="py-2 px-3 text-right text-slate-300">—</td>
+              </template>
+              <template v-else>
+                <td class="py-2 pr-3 text-right text-slate-300">—</td>
+                <td class="py-2 pr-3 text-right text-slate-300">—</td>
+                <td class="py-2 px-3 text-right text-slate-300">—</td>
+              </template>
+              <td class="py-2 px-3 whitespace-nowrap text-xs">
+                <div :class="ev.voidedAt ? '' : 'text-slate-700'">{{ ev.byUserName || '—' }}</div>
+                <div class="text-slate-400">{{ fmtDate(ev.occurredAt) }}</div>
+              </td>
+              <td class="py-2 pl-3 text-right whitespace-nowrap">
+                <template v-if="!ev.voidedAt && canManageEndorsements">
+                  <button type="button" @click="openEditEndorsement(ev)" :data-testid="`endorsement-edit-${ev.seq}`"
+                    class="text-slate-400 hover:text-brand-600 px-1" :title="t('endorsement.edit')">
+                    <i class="pi pi-pencil text-xs" />
+                  </button>
+                  <button type="button" @click="openVoidEndorsement(ev)" :data-testid="`endorsement-void-${ev.seq}`"
+                    class="text-slate-400 hover:text-rose-600 px-1" :title="t('endorsement.void')">
+                    <i class="pi pi-ban text-xs" />
+                  </button>
+                </template>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else class="mt-4 text-xs text-slate-400">{{ t('endorsement.empty') }}</p>
+    </section>
 
     <!-- Bottom action bar — the primary (and only) save location. ปุ่มบันทึกย้าย
          มาไว้ท้ายฟอร์ม เพื่อให้พนักงานกรอกข้อมูลให้ครบก่อนจึงค่อยกดบันทึก. -->
