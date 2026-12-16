@@ -16,11 +16,17 @@ return new class extends Migration
      */
     public function up(): void
     {
-        DB::statement("ALTER TABLE customers MODIFY customer_type VARCHAR(32) NOT NULL DEFAULT 'individual'");
+        // Raw MODIFY is MySQL-only; sqlite (test DB) is dynamically typed so
+        // a column-width change is a no-op there.
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement("ALTER TABLE customers MODIFY customer_type VARCHAR(32) NOT NULL DEFAULT 'individual'");
+        }
     }
 
     public function down(): void
     {
-        DB::statement("ALTER TABLE customers MODIFY customer_type VARCHAR(16) NOT NULL DEFAULT 'individual'");
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement("ALTER TABLE customers MODIFY customer_type VARCHAR(16) NOT NULL DEFAULT 'individual'");
+        }
     }
 };

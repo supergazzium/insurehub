@@ -33,9 +33,14 @@ return new class extends Migration
         // Three FKs relaxed together — all three are picked in Step 1-2 of
         // the wizard and any of them may still be unset while the auto-save
         // fires on the first field blur.
-        DB::statement('ALTER TABLE `policies` MODIFY `writing_agent_id` BIGINT UNSIGNED NULL');
-        DB::statement('ALTER TABLE `policies` MODIFY `product_id` BIGINT UNSIGNED NULL');
-        DB::statement('ALTER TABLE `policies` MODIFY `carrier_id` BIGINT UNSIGNED NULL');
+        // Raw MODIFY is MySQL-only; sqlite (test DB) is dynamically typed and
+        // its columns are already nullable unless declared NOT NULL, so this is
+        // a no-op there.
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement('ALTER TABLE `policies` MODIFY `writing_agent_id` BIGINT UNSIGNED NULL');
+            DB::statement('ALTER TABLE `policies` MODIFY `product_id` BIGINT UNSIGNED NULL');
+            DB::statement('ALTER TABLE `policies` MODIFY `carrier_id` BIGINT UNSIGNED NULL');
+        }
     }
 
     public function down(): void
@@ -43,8 +48,10 @@ return new class extends Migration
         // Down assumes no drafts exist that would violate NOT NULL. Safe
         // because C-14's shipping strategy keeps drafts short-lived
         // (retention cron in C-15).
-        DB::statement('ALTER TABLE `policies` MODIFY `writing_agent_id` BIGINT UNSIGNED NOT NULL');
-        DB::statement('ALTER TABLE `policies` MODIFY `product_id` BIGINT UNSIGNED NOT NULL');
-        DB::statement('ALTER TABLE `policies` MODIFY `carrier_id` BIGINT UNSIGNED NOT NULL');
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement('ALTER TABLE `policies` MODIFY `writing_agent_id` BIGINT UNSIGNED NOT NULL');
+            DB::statement('ALTER TABLE `policies` MODIFY `product_id` BIGINT UNSIGNED NOT NULL');
+            DB::statement('ALTER TABLE `policies` MODIFY `carrier_id` BIGINT UNSIGNED NOT NULL');
+        }
     }
 };

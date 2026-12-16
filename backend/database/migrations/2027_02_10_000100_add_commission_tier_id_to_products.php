@@ -41,13 +41,17 @@ return new class extends Migration
         });
 
         // Backfill from product_types.tier_id where product_type_id is set.
-        DB::statement(<<<'SQL'
-            UPDATE products p
-            JOIN product_types pt ON pt.id = p.product_type_id
-            SET p.commission_tier_id = pt.tier_id
-            WHERE p.product_type_id IS NOT NULL
-              AND p.commission_tier_id IS NULL
-        SQL);
+        // UPDATE..JOIN is MySQL-only; on sqlite (test DB) the products table is
+        // empty at migrate time, so the backfill is a no-op — skip it.
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement(<<<'SQL'
+                UPDATE products p
+                JOIN product_types pt ON pt.id = p.product_type_id
+                SET p.commission_tier_id = pt.tier_id
+                WHERE p.product_type_id IS NOT NULL
+                  AND p.commission_tier_id IS NULL
+            SQL);
+        }
     }
 
     public function down(): void

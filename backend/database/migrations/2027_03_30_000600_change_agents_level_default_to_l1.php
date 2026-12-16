@@ -18,7 +18,9 @@ return new class extends Migration
 {
     public function up(): void
     {
-        DB::statement("ALTER TABLE agents MODIFY level VARCHAR(4) NOT NULL DEFAULT 'l1'");
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement("ALTER TABLE agents MODIFY level VARCHAR(4) NOT NULL DEFAULT 'l1'");
+        }
 
         DB::table('agents')
             ->where('level', 'l5')
@@ -28,6 +30,8 @@ return new class extends Migration
 
     public function down(): void
     {
-        DB::statement("ALTER TABLE agents MODIFY level VARCHAR(4) NOT NULL DEFAULT 'l5'");
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement("ALTER TABLE agents MODIFY level VARCHAR(4) NOT NULL DEFAULT 'l5'");
+        }
     }
 };
