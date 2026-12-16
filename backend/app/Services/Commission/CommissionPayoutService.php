@@ -31,6 +31,14 @@ class CommissionPayoutService
     /** Statuses that count a policy as "approved" for payout eligibility. */
     private const APPROVED_STATUSES = ['active', 'issued'];
 
+    // Bug 8a — statuses VISIBLE on the payout page. Approved ones can be
+    // payable; pre-approval ones (quotation/submitted) are shown only as
+    // "waiting — รออนุมัติ" so their commission isn't invisible, but they can
+    // never become payable until approved.
+    private const PRE_APPROVAL_STATUSES = ['quotation', 'submitted'];
+
+    private const VISIBLE_STATUSES = ['active', 'issued', 'quotation', 'submitted'];
+
     /** Value written to policy_rebates.agent_rebate_status when a batch is paid. */
     public const PAID_STATUS = 'paid';
 
@@ -119,7 +127,7 @@ class CommissionPayoutService
         }
 
         return $q
-            ->whereIn('p.status', self::APPROVED_STATUSES)
+            ->whereIn('p.status', self::VISIBLE_STATUSES)
             // Not already marked paid on the agent leg.
             ->where(function ($w): void {
                 $w->whereNull('r.agent_rebate_status')
@@ -409,10 +417,14 @@ class CommissionPayoutService
             $hasOverride = ($gate['override'] ?? null) !== null;
             $gateReasons = $hasOverride ? [] : ($gate['gates'] ?? []);
             $customerReason = $hasOverride ? null : ($gate['customerReason'] ?? null);
-            // Blocked when a hard gate (freelook/insurer) fires OR the customer
-            // hasn't paid enough yet (customerReason). Mirrors partitionPayable's
-            // gateBlocked — commission isn't payable until the customer has paid.
-            $blocked = $gateReasons !== [] || $customerReason !== null;
+            // Bug 8a — a pre-approval policy (quotation/submitted) is VISIBLE but
+            // never payable: force it to waiting with a รออนุมัติ reason instead
+            // of letting the status filter drop it off the page entirely.
+            $pendingApproval = in_array($r->policy_status ?? '', self::PRE_APPROVAL_STATUSES, true);
+            // Blocked when pre-approval OR a hard gate (freelook/insurer) fires
+            // OR the customer hasn't paid enough yet (customerReason). Mirrors
+            // partitionPayable's gateBlocked — not payable until approved + paid.
+            $blocked = $pendingApproval || $gateReasons !== [] || $customerReason !== null;
             [$num, $den] = $gate['ratio'] ?? [1, 1];
 
             $line = [
@@ -449,11 +461,21 @@ class CommissionPayoutService
             if (! $blocked && $commission > 0) {
                 $ready[] = $line;
             } else {
-                $line['reasons'] = array_merge(
-                    $gateReasons,
-                    $customerReason ? [$customerReason] : [],
-                    $commission <= 0 ? [['code' => 'no_rate', 'label' => 'ยังไม่ตั้งอัตราค่าคอม (ค่าคอม ฿0)']] : [],
-                );
+                // Bug 8b — assign ONE primary reason per waiting line (by
+                // precedence) so the per-reason counts PARTITION the waiting
+                // lines and sum exactly to the header total. (Previously a line
+                // could carry 2+ reasons, double-counting it in the breakdown.)
+                $primary = null;
+                if ($pendingApproval) {
+                    $primary = ['code' => 'pending_approval', 'label' => 'รออนุมัติกรมธรรม์ (ยังไม่ออกเล่ม)'];
+                } elseif ($gateReasons !== []) {
+                    $primary = $gateReasons[0];
+                } elseif ($customerReason) {
+                    $primary = $customerReason;
+                } elseif ($commission <= 0) {
+                    $primary = ['code' => 'no_rate', 'label' => 'ยังไม่ตั้งอัตราค่าคอม (ค่าคอม ฿0)'];
+                }
+                $line['reasons'] = $primary !== null ? [$primary] : [];
                 $waiting[] = $line;
             }
         }
@@ -599,7 +621,7 @@ class CommissionPayoutService
         $rows = $this->eligibleQuery($tenantId, $from, $to, $agentId)
             ->when($agentIds !== null && $agentIds !== [], fn ($q) => $q->whereIn('p.writing_agent_id', $agentIds))
             ->select([
-                'p.id as policy_id', 'p.policy_no', 'p.application_no', 'p.main_premium',
+                'p.id as policy_id', 'p.policy_no', 'p.application_no', 'p.main_premium', 'p.status as policy_status',
                 'p.annual_premium', 'p.total_premium_paid',
                 'p.discount_amount', 'p.credit_card_fee',
                 'p.created_at as policy_created_at',
@@ -859,14 +881,16 @@ class CommissionPayoutService
         // otherwise-empty page instead of looking like there is no money at all.
         $waiting = $lines['waiting'];
         $reasonCounts = [];
+        // Bug 8b — count ONE reason per waiting line (the first/primary), and
+        // bucket a reason-less line under 'other', so Σ reason counts == the
+        // waiting header exactly instead of double-counting multi-reason lines.
         foreach ($waiting as $w) {
-            foreach (($w['reasons'] ?? []) as $r) {
-                $code = $r['code'] ?? 'unknown';
-                if (! isset($reasonCounts[$code])) {
-                    $reasonCounts[$code] = ['code' => $code, 'label' => $r['label'] ?? $code, 'count' => 0];
-                }
-                $reasonCounts[$code]['count']++;
+            $r = ($w['reasons'] ?? [])[0] ?? ['code' => 'other', 'label' => 'รอเงื่อนไขอื่น'];
+            $code = $r['code'] ?? 'other';
+            if (! isset($reasonCounts[$code])) {
+                $reasonCounts[$code] = ['code' => $code, 'label' => $r['label'] ?? $code, 'count' => 0];
             }
+            $reasonCounts[$code]['count']++;
         }
         $waitingAmount = round(array_sum(array_map(
             fn ($w) => max(0, (float) ($w['fullAmount'] ?? 0) - (float) ($w['alreadyPaid'] ?? 0)),
