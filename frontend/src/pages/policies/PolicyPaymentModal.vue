@@ -54,8 +54,36 @@ const taxFormula = ref<TaxFormula>(inferFormula())
 // Tax formula is auto-inferred (inferFormula) and no longer picked in the UI —
 // it's a premium-setup decision set on the policy, not at pay-time.
 
-function breakdownOf(amount: number | null | undefined, extra = 0): PremiumParts {
-  return decomposeByFormula((Number(amount) || 0) + extra, taxFormula.value)
+// Bug 2 — the installment schedule amount is already the pure premium for that
+// งวด (21887 = 12 × ฿10,000, with the ฿480 stamp OUTSIDE the schedule). So paying
+// a SCHEDULED installment must save net = the amount, duty 0, vat 0 — NOT re-run
+// the policy's total tax formula (which wrongly carved ฿38 stamp + 7% VAT out of
+// each ฿10,000 งวด, dropping the commission base below ฿10,000 and disagreeing
+// with the per-installment quick-pay button). This also makes the DISPLAYED split
+// match the SAVED split, and honours VAT 0 on life policies.
+// This policy carries VAT only if its stored premium breakdown has a VAT amount.
+// Life premiums have vat = 0, so the dialog must neither display nor save a VAT
+// split for them (bug 2).
+const policyHasVat = computed<boolean>(() => (Number(props.expected.vat) || 0) > 0)
+
+function breakdownOf(amount: number | null | undefined, extra = 0, scheduled = false): PremiumParts {
+  const a = (Number(amount) || 0) + extra
+  // A SCHEDULED installment on a NO-VAT (life) policy is pure net: its amount is
+  // the premium for that งวด (stamp/VAT live OUTSIDE the schedule), so pass it
+  // through as net with no tax split. But a VAT-carrying (non-life) policy stores
+  // its installment amount VAT-INCLUSIVE (main_premium = net + vat + duty), so a
+  // scheduled งวด must STILL decompose by formula like any gross amount — passing
+  // it through as net would inflate the commission base by the VAT + duty. (bug 2)
+  if (scheduled && !policyHasVat.value) {
+    return { net: round2(a), duty: 0, vat: 0 }
+  }
+  const parts = decomposeByFormula(a, taxFormula.value)
+  // No-VAT policy, non-scheduled (ad-hoc) amount: fold any VAT the formula
+  // produced back into net.
+  if (!policyHasVat.value && parts.vat > 0) {
+    return { net: round2(parts.net + parts.vat), duty: parts.duty, vat: 0 }
+  }
+  return parts
 }
 
 const pendingConfirm = ref<{ code: 'payment_duplicate' | 'payment_overpay'; message: string } | null>(null)
@@ -405,7 +433,7 @@ async function submitPayments(): Promise<void> {
         agentInterestCost: res.agentInterestCost,
       } : {}),
       payments: entered.map((r, idx) => {
-        const b = breakdownOf(r.amount, idx === 0 ? commissionExtra.value : 0)
+        const b = breakdownOf(r.amount, idx === 0 ? commissionExtra.value : 0, !!(isInstallment.value && r.installmentId))
         return {
           paymentDate: r.date,
           amount: Number(r.amount),
@@ -653,7 +681,7 @@ async function submitPayments(): Promise<void> {
             <div v-if="rows[0].amount" class="mt-2 pt-2 border-t border-dashed border-slate-200 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-slate-500">
               <span>เบี้ยสุทธิ <span class="tabular-nums text-slate-800">฿{{ fmt(breakdownOf(rows[0].amount, commissionExtra).net) }}</span></span>
               <span>อากรแสตมป์ <span class="tabular-nums text-slate-800">฿{{ fmt(breakdownOf(rows[0].amount, commissionExtra).duty) }}</span></span>
-              <span>ภาษีมูลค่าเพิ่ม <span class="tabular-nums text-slate-800">฿{{ fmt(breakdownOf(rows[0].amount, commissionExtra).vat) }}</span></span>
+              <span v-if="breakdownOf(rows[0].amount, commissionExtra).vat > 0">ภาษีมูลค่าเพิ่ม <span class="tabular-nums text-slate-800">฿{{ fmt(breakdownOf(rows[0].amount, commissionExtra).vat) }}</span></span>
             </div>
           </div>
 
@@ -732,9 +760,9 @@ async function submitPayments(): Promise<void> {
                 </div>
               </fieldset>
               <div v-if="row.amount" class="mt-2 pt-2 border-t border-dashed border-slate-200 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-slate-500">
-                <span>เบี้ยสุทธิ <span class="tabular-nums text-slate-800">฿{{ fmt(breakdownOf(row.amount).net) }}</span></span>
-                <span>อากรแสตมป์ <span class="tabular-nums text-slate-800">฿{{ fmt(breakdownOf(row.amount).duty) }}</span></span>
-                <span>ภาษีมูลค่าเพิ่ม <span class="tabular-nums text-slate-800">฿{{ fmt(breakdownOf(row.amount).vat) }}</span></span>
+                <span>เบี้ยสุทธิ <span class="tabular-nums text-slate-800">฿{{ fmt(breakdownOf(row.amount, 0, !!row.installmentId).net) }}</span></span>
+                <span>อากรแสตมป์ <span class="tabular-nums text-slate-800">฿{{ fmt(breakdownOf(row.amount, 0, !!row.installmentId).duty) }}</span></span>
+                <span v-if="breakdownOf(row.amount, 0, !!row.installmentId).vat > 0">ภาษีมูลค่าเพิ่ม <span class="tabular-nums text-slate-800">฿{{ fmt(breakdownOf(row.amount, 0, !!row.installmentId).vat) }}</span></span>
               </div>
             </div>
           </div>

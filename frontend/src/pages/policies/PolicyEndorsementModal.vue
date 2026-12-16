@@ -58,6 +58,9 @@ const props = defineProps<{
   /** Coverage window, for the remaining-days reference calc. */
   effectiveDate: string | null
   expiryDate: string | null
+  /** Whether this policy carries VAT. Life premiums do NOT — when false the
+   *  endorsement delta is split into net + duty only, VAT stays 0 (bug 2). */
+  policyHasVat?: boolean
   /** When set, the modal opens in edit mode prefilled from this endorsement. */
   initial?: EndorsementInitial | null
   nextSeq?: number | null
@@ -131,11 +134,13 @@ watch(() => props.open, (open) => {
 
 // รวมเบี้ยที่ต้องชำระ/คืน — an editable field, two-way bound to the 3 parts.
 const additionalGrandTotal = ref<number | null>(null)
-const VAT_RATE = 0.07
+// Bug 2 — VAT applies only when the policy carries VAT. Life premiums have no
+// VAT, so vatRate is 0 and the endorsement delta is net + duty only.
+const vatRate = computed<number>(() => (props.policyHasVat ? 0.07 : 0))
 const STAMP_PER = 250   // อากรแสตมป์ 1 บาท / เบี้ย 250 บาท (ปัดเศษขึ้น)
 const round2 = (n: number): number => Math.round(n * 100) / 100
 const dutyFor = (net: number): number => Math.ceil(net / STAMP_PER)          // 1 บาท/250 บาท
-const vatFor = (net: number, duty: number): number => round2((net + duty) * VAT_RATE) // ฐาน = สุทธิ+อากร
+const vatFor = (net: number, duty: number): number => round2((net + duty) * vatRate.value) // ฐาน = สุทธิ+อากร
 
 // `syncing` guards the mutual watchers from ping-ponging when one side writes
 // the others. Only ONE edited field drives the rest per user action.
@@ -167,7 +172,7 @@ function recalcFromTotal(): void {
     // total = (net + ceil(net/250)) × 1.07. Approximate ceil(net/250) ≈ net/250,
     // so net ≈ total / (1.07 × (1 + 1/250)); then search ±3 บาท at 0.01 for the
     // exact net (the duty step function makes it non-closed-form).
-    const est = round2(total / ((1 + VAT_RATE) * (1 + 1 / STAMP_PER)))
+    const est = round2(total / ((1 + vatRate.value) * (1 + 1 / STAMP_PER)))
     let best = est, bestDiff = Infinity
     for (let cand = Math.max(0, round2(est - 3)); cand <= est + 3; cand = round2(cand + 0.01)) {
       const duty = dutyFor(cand)

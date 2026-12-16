@@ -1117,7 +1117,12 @@ watch(() => form.netPremium, (net) => {
   // สูตร clicked they stay at whatever the operator entered (0 by default).
   if (formulaApplied.value) {
     if (!touched.dutyStamp) form.dutyStamp = Math.round(net * 0.004 * 100) / 100
-    if (!touched.vat) form.vat = Math.round((net + (form.dutyStamp ?? 0)) * 0.07 * 100) / 100
+    // Bug 2 — life premiums carry no VAT; only auto-fill VAT for non-life.
+    if (!touched.vat) {
+      form.vat = form.insureType === 'Life'
+        ? 0
+        : Math.round((net + (form.dutyStamp ?? 0)) * 0.07 * 100) / 100
+    }
   }
   // รวมเบี้ยที่ต้องชำระ is a derived total (the field is disabled) = net + อากร +
   // VAT — kept in sync by the dedicated watcher below, which fires on ANY of the
@@ -3697,6 +3702,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       :current-coverage="Number(form.coverage) || 0"
       :effective-date="form.effectiveDate || null"
       :expiry-date="form.expiryDate || null"
+      :policy-has-vat="form.insureType !== 'Life'"
       :initial="endorsementInitial"
       :next-seq="endorsementNextSeq"
       :saving="endorsementSaving"
