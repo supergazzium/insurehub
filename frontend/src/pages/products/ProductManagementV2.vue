@@ -3,7 +3,6 @@
 import { onMounted, reactive, ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { openInNewTab } from '../../utils/openInNewTab'
 import { useProductStore } from '../../stores/products'
 import { fetchCarrierList, type CarrierListRow } from '../../api/carriers'
 import SearchSelect, { type SearchOption } from '../../components/SearchSelect.vue'
@@ -21,10 +20,11 @@ function openCreate(): void {
   router.push({ name: 'product-new', query: route.query.new === '1' ? { new: '1' } : {} })
 }
 
-/** Open the full-page view/edit form for one product. Replaced the old
- *  slide-in detail drawer. */
+/** Open the full-page view/edit form for one product. Navigate the CURRENT tab
+ *  (a product is a config screen, not a work-queue you keep open) — a plain
+ *  row click always works, with no popup-blocker dependency. */
 function openEdit(id: string): void {
-  openInNewTab(router, { name: 'product-edit', params: { id } })
+  void router.push({ name: 'product-edit', params: { id } })
 }
 // Preserve the policy-wizard flow: ?new=1 on the list jumps straight to the
 // full-page create form (carrying the flag through).
