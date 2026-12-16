@@ -684,18 +684,38 @@ class CommissionPayoutController extends Controller
         $zip->open($tmp, ZipArchive::CREATE | ZipArchive::OVERWRITE);
         $used = [];
         foreach ($codes as $code) {
-            $data = $this->service->buildAgentPdfData($batch, null, $code);
-            if ($data === null) {
-                continue;
+            // Emit BOTH documents per agent code with an EXPLICIT $doc (never
+            // relying on kind inference): a single-kind agent yields exactly one
+            // file (the other $doc returns null → skipped), while a dual-role
+            // agent — seller base AND upline override/referral in the same batch
+            // — gets both its direct and referral documents instead of only the
+            // inferred one. The per-doc filename tag keeps the two distinct.
+            $seenRowSig = [];
+            foreach (['direct', 'referral'] as $doc) {
+                $data = $this->service->buildAgentPdfData($batch, null, $code, $doc);
+                if ($data === null) {
+                    continue;
+                }
+                // endorsement (สลักหลัง) rides in BOTH doc kinds' line-type sets,
+                // so an endorsement-ONLY agent (no base, no override/referral)
+                // returns the SAME rows for both $doc passes. Emit that document
+                // once — otherwise the ZIP would hold two identical PDFs and the
+                // agent could read one payment as two.
+                $sig = md5((string) json_encode($data['rows'] ?? []));
+                if (isset($seenRowSig[$sig])) {
+                    continue;
+                }
+                $seenRowSig[$sig] = true;
+
+                $name = $this->pdfFilename($batch, $data);
+                // Guard against duplicate names within the archive.
+                if (isset($used[$name])) {
+                    $name = preg_replace('/\.pdf$/', '', $name) . '_' . (++$used[$name]) . '.pdf';
+                } else {
+                    $used[$name] = 1;
+                }
+                $zip->addFromString($name, $this->renderAgentPdf($data, $doc)->output());
             }
-            $name = $this->pdfFilename($batch, $data);
-            // Guard against duplicate names within the archive.
-            if (isset($used[$name])) {
-                $name = preg_replace('/\.pdf$/', '', $name) . '_' . (++$used[$name]) . '.pdf';
-            } else {
-                $used[$name] = 1;
-            }
-            $zip->addFromString($name, $this->renderAgentPdf($data)->output());
         }
         $zip->close();
 
@@ -764,11 +784,20 @@ class CommissionPayoutController extends Controller
         $tag = $this->service->vatTag($data['vatType']);
         $name = trim(($data['agent']['name'] ?? '') ?: ($data['agent']['code'] ?? 'agent'));
         $code = $data['agent']['code'] ?? 'agent';
+        // Document-kind tag so a dual-role agent's two files (direct + referral)
+        // in the same ZIP are distinguishable rather than colliding to a bare
+        // numeric suffix. Empty when unknown (keeps single-kind names unchanged
+        // only if $data['doc'] is absent; buildAgentPdfData always sets it).
+        $docTag = match ($data['doc'] ?? null) {
+            'direct' => '_ขายเอง',
+            'referral' => '_แนะนำ',
+            default => '',
+        };
         // The agent code leads the filename and is unique per tenant, so two
         // different agents can never collide even if the display name is
         // truncated (codes are <=16 chars, well within the 120-char cap). The
         // ZIP path additionally dedups identical strings within one archive.
-        $raw = "{$code}_{$name}_{$mmyyyy}{$tag}";
+        $raw = "{$code}_{$name}_{$mmyyyy}{$tag}{$docTag}";
         // Strip filesystem-unsafe chars (spec §5.1 File Name Safety):
         // \ / : * ? " < > | plus control chars → underscore.
         $unsafe = ['\\', '/', ':', '*', '?', '"', '<', '>', '|', "\n", "\r", "\t"];
