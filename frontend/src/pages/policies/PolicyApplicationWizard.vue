@@ -380,6 +380,9 @@ const form = reactive({
 
   // Always
   notes: '' as string,
+  // บันทึกภายใน (policy.internal_note) — internal-only note on the policy,
+  // migrated from the legacy Application.Internal_Note (recorded by staff).
+  internalNote: '' as string,
 
   // การรับกรมธรรม์และจัดส่ง — received-from-carrier + delivered-to-customer
   // tracking. `received`/`delivered` are UI-only "done" checkboxes derived
@@ -1870,6 +1873,7 @@ function buildDraftPayload(): Record<string, unknown> {
     commHubToAgentAmount: form.commHubToAgentAmount,
     commOverride: form.commOverride,
     notes: form.notes || null,
+    internalNote: form.internalNote || null,
     // การรับกรมธรรม์ (received from carrier) — when the "done" box is off we
     // clear the date so the status is unambiguous.
     approvedDate: form.approved ? (form.approvedDate || null) : null,
@@ -2134,6 +2138,7 @@ async function hydrateFromDraft(id: string, renewMode = false, preset?: Record<s
     form.annualPremium = Number(p.annualPremium ?? 0)
     form.premiumMode = (p.premiumMode as typeof form.premiumMode) ?? 'annual'
     form.notes = String(p.notes ?? '')
+    form.internalNote = String(p.internalNote ?? '')
 
     // การรับกรมธรรม์และจัดส่ง — cleared on renewal (fresh document lifecycle).
     // The "done" checkbox is derived from whether a date is present.
@@ -3632,6 +3637,16 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       <FormField :label="t('policyCreate.notes')">
         <textarea v-model="form.notes" v-autosize rows="3"
           class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+      </FormField>
+      <!-- บันทึกภายใน (policy.internal_note) — internal-only, migrated from
+           Application.Internal_Note. Distinct from the customer-facing notes. -->
+      <FormField label="บันทึกภายใน" class="mt-3">
+        <template #label-extra>
+          <i class="pi pi-lock text-[10px] text-amber-600" title="เฉพาะภายใน ไม่แสดงให้ลูกค้า" />
+        </template>
+        <textarea v-model="form.internalNote" v-autosize rows="2" maxlength="255"
+          placeholder="บันทึกภายใน (ไม่แสดงให้ลูกค้า)"
+          class="w-full border border-amber-200 bg-amber-50/40 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-amber-400" />
       </FormField>
     </section>
     </fieldset>
