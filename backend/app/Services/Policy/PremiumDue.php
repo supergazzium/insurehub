@@ -37,7 +37,7 @@ final class PremiumDue
         return "GREATEST({$base}, {$gross})";
     }
 
-    public static function due(float $main, float $compulsory, float $totalPremiumPaid, Collection $installments, float $endorsementTotal): float
+    public static function due(float $main, float $compulsory, float $totalPremiumPaid, Collection $installments, float $endorsementTotal, float $dutyStamp = 0.0): float
     {
         if ($installments->isNotEmpty()) {
             // Installment due = the งวด schedule sum, floored at the policy's own
@@ -58,11 +58,17 @@ final class PremiumDue
             $scheduleSum = $installments->sum(fn (PolicyInstallment $i) => (float) $i->amount_due);
 
             // Fold the signed endorsement total in on top of the schedule floor so
-            // a สลักหลัง moves an installment policy's due too.
-            return round(max($scheduleSum, $main + $compulsory) + $endorsementTotal, 2);
+            // a สลักหลัง moves an installment policy's due too. Duty stamp is part
+            // of the floor (bug 3) — the schedule sum, when larger, already
+            // includes it, so the max() keeps the correct figure either way.
+            return round(max($scheduleSum, $main + $compulsory + $dutyStamp) + $endorsementTotal, 2);
         }
 
-        $base = $main + $compulsory;
+        // Bug 3 — duty stamp (อากรแสตมป์) is part of the bill (premium + stamp),
+        // so `due` must include it. total_premium_paid usually already includes
+        // it; adding it to $base covers the case where total_premium_paid is
+        // 0/unset, where paying premium+stamp was wrongly rejected as overpayment.
+        $base = $main + $compulsory + $dutyStamp;
         // Gross = the policy's own total premium plus any premium-change
         // endorsements. When total_premium_paid is missing (0) — e.g. a policy
         // saved without running a สูตร, or a legacy row — fall back to $base as
@@ -132,6 +138,7 @@ final class PremiumDue
             (float) ($policy->total_premium_paid ?? 0),
             $installments,
             $endorse,
+            (float) ($policy->duty_stamp ?? 0),
         );
         $legacy = (bool) $policy->imported_from_legacy;
         // Legacy-settled only applies when there is NO collection at all; a

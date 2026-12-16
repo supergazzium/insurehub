@@ -188,10 +188,10 @@ class MgmCommissionEngine
 
         $created = [];
 
-        // 1. Seller's own commission on the delta — the policy's hub→agent rate
-        //    (matches the legacy per-policy ENDORSEMENT_COMMISSION) plus the
-        //    seller's own mgmt fee, same composition as DIRECT_COMMISSION.
-        $sellerRate = (float) ($policy->comm_hub_to_agent_rate ?? 0) + $sellerMgmtFee;
+        // 1. Seller's own commission on the delta — the policy's hub→agent BASE
+        //    rate only (bug 1b: the seller's own mgmt fee is NOT added to their
+        //    own commission; it flows up the chain). Matches DIRECT_COMMISSION.
+        $sellerRate = (float) ($policy->comm_hub_to_agent_rate ?? 0);
         $created[] = $this->endorsementRow(
             $policy, $payment, 'seller', (int) $seller->id, (int) $seller->id,
             $signedNet, $sellerRate, $tierId, $sellerRankId,
@@ -419,7 +419,20 @@ class MgmCommissionEngine
         float $sellerMgmtFee,
         ?int $sellerRankId,
     ): CommissionLedger {
-        $directRate = $baseRate->rate + $sellerMgmtFee;
+        // Bug 1b — the seller earns the hub→agent BASE rate only. Their own
+        // management fee does NOT add to their direct commission; management
+        // fees flow only UP the chain (MANAGEMENT_DIFFERENTIAL rows to uplines).
+        // (Was: $baseRate->rate + $sellerMgmtFee, which over-paid the seller.)
+        //
+        // Bug 1b (confirmed) — the seller's direct rate IS the policy's own
+        // hub→agent rate (comm_hub_to_agent_rate), per policy, which is what the
+        // policy + payout screens display and what an operator can edit. The
+        // product rate matrix ($baseRate->rate) is only the FALLBACK for a
+        // migrated policy with no stored hub→agent rate. This makes the ledger
+        // and the policy-stored commission use the same rate (so the two engines
+        // reconcile).
+        $policyRate = $policy->comm_hub_to_agent_rate !== null ? (float) $policy->comm_hub_to_agent_rate : null;
+        $directRate = $policyRate !== null && $policyRate > 0 ? $policyRate : $baseRate->rate;
         $amount = round($basePremium * $directRate, 2);
 
         return $this->upsertLedger(
@@ -431,13 +444,15 @@ class MgmCommissionEngine
             basePremium: $basePremium,
             rateApplied: $directRate,
             amount: $amount,
-            standardRate: $baseRate->rate,
+            standardRate: $directRate,
+            // Seller's own mgmt fee is recorded for audit/visibility but is NOT
+            // part of the seller's direct amount (it's paid up the chain).
             mgmtFeeRate: $sellerMgmtFee,
             tierId: $tierId,
             // Snapshot the rank that was actually applied — the seller's rank
             // AS OF the application date (create_date), not their current rank.
             rankIdAtAccrual: $sellerRankId,
-            mgmtFeeAmount: round($basePremium * $sellerMgmtFee, 2),
+            mgmtFeeAmount: 0.0,
         );
     }
 

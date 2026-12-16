@@ -31,6 +31,14 @@ class CommissionPayoutService
     /** Statuses that count a policy as "approved" for payout eligibility. */
     private const APPROVED_STATUSES = ['active', 'issued'];
 
+    // Bug 8a — statuses VISIBLE on the payout page. Approved ones can be
+    // payable; pre-approval ones (quotation/submitted) are shown only as
+    // "waiting — รออนุมัติ" so their commission isn't invisible, but they can
+    // never become payable until approved.
+    private const PRE_APPROVAL_STATUSES = ['quotation', 'submitted'];
+
+    private const VISIBLE_STATUSES = ['active', 'issued', 'quotation', 'submitted'];
+
     /** Value written to policy_rebates.agent_rebate_status when a batch is paid. */
     public const PAID_STATUS = 'paid';
 
@@ -119,7 +127,7 @@ class CommissionPayoutService
         }
 
         return $q
-            ->whereIn('p.status', self::APPROVED_STATUSES)
+            ->whereIn('p.status', self::VISIBLE_STATUSES)
             // Not already marked paid on the agent leg.
             ->where(function ($w): void {
                 $w->whereNull('r.agent_rebate_status')
@@ -278,6 +286,11 @@ class CommissionPayoutService
                 'commission_ledgers.beneficiary_agent_id',
                 'commission_ledgers.source_agent_id',
                 'commission_ledgers.amount',
+                // Bug 6 — the ACTUAL base the ledger amount was computed on
+                // (endorsement delta / net premium), so base × rate == amount
+                // on the payout line instead of always showing the full annual.
+                'commission_ledgers.base_premium as ledger_base_premium',
+                'commission_ledgers.rate_applied as ledger_rate_applied',
                 'p.policy_no', 'p.application_no', 'p.created_at as policy_created_at',
                 'p.main_premium', 'p.annual_premium', 'p.total_premium_paid', 'p.discount_amount', 'p.credit_card_fee',
                 'a.agent_code', 'a.has_vat', 'a.vat_mode', 'a.vat_type', 'a.kind as agent_kind',
@@ -335,6 +348,8 @@ class CommissionPayoutService
                 'fullAmount' => $full,
                 'alreadyPaid' => $alreadyPaid,
                 'amount' => $payableNow,
+                // Bug 6 — base the ledger amount was actually computed on.
+                'baseUsed' => round((float) ($r->ledger_base_premium ?? 0), 2),
                 'ratio' => [$num, $den],
                 'ratioLabel' => $ratioLabel,
                 'vatType' => $this->resolveVatType($r),
@@ -402,10 +417,14 @@ class CommissionPayoutService
             $hasOverride = ($gate['override'] ?? null) !== null;
             $gateReasons = $hasOverride ? [] : ($gate['gates'] ?? []);
             $customerReason = $hasOverride ? null : ($gate['customerReason'] ?? null);
-            // Blocked when a hard gate (freelook/insurer) fires OR the customer
-            // hasn't paid enough yet (customerReason). Mirrors partitionPayable's
-            // gateBlocked — commission isn't payable until the customer has paid.
-            $blocked = $gateReasons !== [] || $customerReason !== null;
+            // Bug 8a — a pre-approval policy (quotation/submitted) is VISIBLE but
+            // never payable: force it to waiting with a รออนุมัติ reason instead
+            // of letting the status filter drop it off the page entirely.
+            $pendingApproval = in_array($r->policy_status ?? '', self::PRE_APPROVAL_STATUSES, true);
+            // Blocked when pre-approval OR a hard gate (freelook/insurer) fires
+            // OR the customer hasn't paid enough yet (customerReason). Mirrors
+            // partitionPayable's gateBlocked — not payable until approved + paid.
+            $blocked = $pendingApproval || $gateReasons !== [] || $customerReason !== null;
             [$num, $den] = $gate['ratio'] ?? [1, 1];
 
             $line = [
@@ -422,6 +441,13 @@ class CommissionPayoutService
                 'fullAmount' => $commission,
                 'alreadyPaid' => 0.0,
                 'amount' => $commission,
+                // Bug 6 — the base the direct commission is on (the policy's
+                // main premium). base × rate == amount on the payout line.
+                'baseUsed' => round((float) ($amt['base'] ?? ($r->main_premium ?? 0)), 2),
+                // Bug 1 — which engine the amount came from: 'ledger' (per-payment,
+                // installment-correct) when a ledger row exists, else the policy
+                // value. Carried so the detail item can label it honestly.
+                'amountSource' => ($amt['source'] ?? '') === 'ledger' ? 'ledger' : 'policy',
                 'riderCommission' => round($amt['rider'], 2),   // free win: detail view renders this
                 'ratio' => [$num, $den],
                 'ratioLabel' => $gate['ratioLabel'] ?? null,
@@ -439,11 +465,21 @@ class CommissionPayoutService
             if (! $blocked && $commission > 0) {
                 $ready[] = $line;
             } else {
-                $line['reasons'] = array_merge(
-                    $gateReasons,
-                    $customerReason ? [$customerReason] : [],
-                    $commission <= 0 ? [['code' => 'no_rate', 'label' => 'ยังไม่ตั้งอัตราค่าคอม (ค่าคอม ฿0)']] : [],
-                );
+                // Bug 8b — assign ONE primary reason per waiting line (by
+                // precedence) so the per-reason counts PARTITION the waiting
+                // lines and sum exactly to the header total. (Previously a line
+                // could carry 2+ reasons, double-counting it in the breakdown.)
+                $primary = null;
+                if ($pendingApproval) {
+                    $primary = ['code' => 'pending_approval', 'label' => 'รออนุมัติกรมธรรม์ (ยังไม่ออกเล่ม)'];
+                } elseif ($gateReasons !== []) {
+                    $primary = $gateReasons[0];
+                } elseif ($customerReason) {
+                    $primary = $customerReason;
+                } elseif ($commission <= 0) {
+                    $primary = ['code' => 'no_rate', 'label' => 'ยังไม่ตั้งอัตราค่าคอม (ค่าคอม ฿0)'];
+                }
+                $line['reasons'] = $primary !== null ? [$primary] : [];
                 $waiting[] = $line;
             }
         }
@@ -525,6 +561,16 @@ class CommissionPayoutService
         $rider = (float) ($row->rider_com_ag ?? 0);
         $base = (float) ($row->main_premium ?? 0);
 
+        // Bug 1a/1b/1c (hybrid ledger-as-source-of-truth): when the policy has
+        // per-payment ledger rows, THAT is the authoritative seller commission —
+        // installment-pro-rated and at the flat base rate. The rider is still
+        // added from policy_riders (ledger's DIRECT sum is the main leg only).
+        // Only policies with no ledger row (migrated book) fall through to the
+        // policy-stored value below, so nothing vanishes.
+        if (($row->ledger_direct_amount ?? null) !== null) {
+            return ['main' => (float) $row->ledger_direct_amount, 'rider' => $rider, 'base' => $base, 'source' => 'ledger'];
+        }
+
         if (($row->actual_agent_amount ?? null) !== null && (float) $row->actual_agent_amount > 0) {
             return ['main' => (float) $row->actual_agent_amount, 'rider' => 0.0, 'base' => $base, 'source' => 'rebate_actual'];
         }
@@ -579,7 +625,7 @@ class CommissionPayoutService
         $rows = $this->eligibleQuery($tenantId, $from, $to, $agentId)
             ->when($agentIds !== null && $agentIds !== [], fn ($q) => $q->whereIn('p.writing_agent_id', $agentIds))
             ->select([
-                'p.id as policy_id', 'p.policy_no', 'p.application_no', 'p.main_premium',
+                'p.id as policy_id', 'p.policy_no', 'p.application_no', 'p.main_premium', 'p.status as policy_status',
                 'p.annual_premium', 'p.total_premium_paid',
                 'p.discount_amount', 'p.credit_card_fee',
                 'p.created_at as policy_created_at',
@@ -619,11 +665,45 @@ class CommissionPayoutService
                 ->get()
                 ->keyBy('policy_id');
         }
+        // Bug 1a/1b/1c (hybrid ledger-as-source-of-truth): the seller's DIRECT
+        // commission comes from the per-payment ledger when it exists — this is
+        // the authoritative, installment-pro-rated, flat-base-rate figure. One
+        // grouped query; null for policies with no ledger row (the migrated book
+        // was intentionally never seeded), where resolveAmount() falls back to
+        // the stored policy commission so nothing vanishes.
+        $ledgerDirect = [];
+        if ($policyIds !== []) {
+            $ledgerDirect = DB::table('commission_ledgers')
+                ->whereIn('policy_id', $policyIds)
+                ->whereIn('payout_type', [
+                    CommissionLedger::TYPE_DIRECT_COMMISSION,
+                    CommissionLedger::TYPE_ENDORSEMENT_COMMISSION,
+                ])
+                ->where('status', '!=', CommissionLedger::STATUS_REVERSED)
+                // own-sale lines only: the seller's own direct + own endorsement
+                // (source == beneficiary). Team override/referral never lands here.
+                ->whereColumn('source_agent_id', 'beneficiary_agent_id')
+                ->groupBy('policy_id')
+                ->select([
+                    'policy_id',
+                    DB::raw('COUNT(*) as n'),
+                    DB::raw('COALESCE(SUM(amount), 0) as direct_amount'),
+                ])
+                ->get()
+                ->keyBy('policy_id');
+        }
+
         foreach ($rows as $row) {
             $agg = $riderAgg[$row->policy_id] ?? null;
             $row->rider_com_ag = $agg->rider_com_ag ?? 0;
             $row->rider_names = $agg->rider_names ?? null;
             $row->rider_rate_ag = $agg->rider_rate_ag ?? null;
+
+            $led = $ledgerDirect[$row->policy_id] ?? null;
+            // null = no ledger row for this policy → resolveAmount falls back to
+            // the policy-stored commission. A present row (even summing to 0, e.g.
+            // a +X then −X endorsement) IS authoritative.
+            $row->ledger_direct_amount = ($led && (int) $led->n > 0) ? (float) $led->direct_amount : null;
         }
 
         return $rows;
@@ -783,9 +863,17 @@ class CommissionPayoutService
         }
         // Net transfer per beneficiary via payeeAmounts() — for a VAT-add agent
         // (vat_type '2') net = gross*1.07 − WHT, so netAmount must come from the
-        // calculator, not `gross − wht` (BUG-5: the old line dropped the VAT).
+        // calculator, not `gross − wht` (the old line dropped the VAT).
+        //
+        // Bug 5 — the LIST must subtract the same pending clawbacks the per-agent
+        // detail/payout page does (own-sale endorsement ลดเบี้ย + account
+        // deductions for this kind), otherwise the list net (ignoring the
+        // clawback) and the agent's own page (applying it) disagree.
         foreach ($byAgent as $key => $a) {
-            $m = self::payeeAmounts($a['amount'], 0.0, $a['vatType']);
+            $deductions = $this->pendingDeductions($tenantId, (int) $key, $kind);
+            $deduction = (float) array_sum(array_column($deductions, 'amount'));
+            $m = self::payeeAmounts(round(max(0, $a['amount'] - $deduction), 2), 0.0, $a['vatType']);
+            $byAgent[$key]['pendingDeduction'] = round($deduction, 2);
             $byAgent[$key]['netAmount'] = $m['net'];
             $byAgent[$key]['whtAmount'] = $m['wht'];
         }
@@ -797,14 +885,16 @@ class CommissionPayoutService
         // otherwise-empty page instead of looking like there is no money at all.
         $waiting = $lines['waiting'];
         $reasonCounts = [];
+        // Bug 8b — count ONE reason per waiting line (the first/primary), and
+        // bucket a reason-less line under 'other', so Σ reason counts == the
+        // waiting header exactly instead of double-counting multi-reason lines.
         foreach ($waiting as $w) {
-            foreach (($w['reasons'] ?? []) as $r) {
-                $code = $r['code'] ?? 'unknown';
-                if (! isset($reasonCounts[$code])) {
-                    $reasonCounts[$code] = ['code' => $code, 'label' => $r['label'] ?? $code, 'count' => 0];
-                }
-                $reasonCounts[$code]['count']++;
+            $r = ($w['reasons'] ?? [])[0] ?? ['code' => 'other', 'label' => 'รอเงื่อนไขอื่น'];
+            $code = $r['code'] ?? 'other';
+            if (! isset($reasonCounts[$code])) {
+                $reasonCounts[$code] = ['code' => $code, 'label' => $r['label'] ?? $code, 'count' => 0];
             }
+            $reasonCounts[$code]['count']++;
         }
         $waitingAmount = round(array_sum(array_map(
             fn ($w) => max(0, (float) ($w['fullAmount'] ?? 0) - (float) ($w['alreadyPaid'] ?? 0)),
@@ -882,13 +972,17 @@ class CommissionPayoutService
                 'policyNo' => $l['policyNo'],
                 'applicationNo' => $l['applicationNo'],
                 'lineType' => $l['lineType'],
-                'basePremium' => round((float) ($l['raw']->main_premium ?? 0), 2),
+                // Bug 6 — show the base the amount was actually computed on
+                // (ledger base_premium for override/referral/endorsement lines,
+                // policy main premium for direct) so base × rate == amount,
+                // instead of always the full policy main_premium.
+                'basePremium' => round((float) ($l['baseUsed'] ?? ($l['raw']->main_premium ?? 0)), 2),
                 'agentCommission' => $l['amount'],
                 'riderCommission' => round((float) ($l['riderCommission'] ?? 0), 2),
                 'amount' => $l['amount'],
                 'fullAmount' => $l['fullAmount'],
                 'ratioLabel' => $l['ratioLabel'],
-                'amountSource' => 'policy',
+                'amountSource' => $l['amountSource'] ?? 'policy',
                 'policyDate' => $l['policyCreatedAt'] ? substr((string) $l['policyCreatedAt'], 0, 10) : null,
             ];
         }
@@ -934,7 +1028,7 @@ class CommissionPayoutService
             ];
         }
 
-        $deductions = $this->pendingDeductions($tenantId, $agentId);
+        $deductions = $this->pendingDeductions($tenantId, $agentId, $kind);
 
         return [
             'agent' => $agent,
@@ -1400,26 +1494,33 @@ class CommissionPayoutService
      *
      * @return list<array{type:string,label:string,amount:float,source:string,reason:?string}>
      */
-    public function pendingDeductions(int $tenantId, int $agentId): array
+    public function pendingDeductions(int $tenantId, int $agentId, string $kind = self::KIND_DIRECT): array
     {
         $out = [];
+        $isDirect = $kind === self::KIND_DIRECT;
 
-        $ledgers = CommissionLedger::query()
-            ->where('tenant_id', $tenantId)
-            ->where('beneficiary_agent_id', $agentId)
-            ->whereIn('payout_type', CommissionLedger::DEDUCTION_TYPES)
-            ->where('status', CommissionLedger::STATUS_UNSETTLED)
-            ->whereNull('payout_batch_id')
-            ->get();
-        foreach ($ledgers as $ledger) {
-            $type = CommissionPayoutAdjustment::LEDGER_TYPES[$ledger->payout_type] ?? CommissionPayoutAdjustment::TYPE_SPECIAL_DEDUCT;
-            $out[] = [
-                'type' => $type,
-                'label' => CommissionPayoutAdjustment::TYPE_LABELS[$type] ?? $type,
-                'amount' => abs(round((float) $ledger->amount, 2)),
-                'source' => 'ledger',
-                'reason' => null,
-            ];
+        // Bug 5 — keep own-sales (direct) and team (referral) clawbacks separate.
+        // Account-level deductions (DEDUCTION_TYPES ledgers + manual adjustments)
+        // apply to the agent's OWN-SALES payout only, never to the team tab, so a
+        // team clawback can't reduce own-sales net and vice-versa.
+        if ($isDirect) {
+            $ledgers = CommissionLedger::query()
+                ->where('tenant_id', $tenantId)
+                ->where('beneficiary_agent_id', $agentId)
+                ->whereIn('payout_type', CommissionLedger::DEDUCTION_TYPES)
+                ->where('status', CommissionLedger::STATUS_UNSETTLED)
+                ->whereNull('payout_batch_id')
+                ->get();
+            foreach ($ledgers as $ledger) {
+                $type = CommissionPayoutAdjustment::LEDGER_TYPES[$ledger->payout_type] ?? CommissionPayoutAdjustment::TYPE_SPECIAL_DEDUCT;
+                $out[] = [
+                    'type' => $type,
+                    'label' => CommissionPayoutAdjustment::TYPE_LABELS[$type] ?? $type,
+                    'amount' => abs(round((float) $ledger->amount, 2)),
+                    'source' => 'ledger',
+                    'reason' => null,
+                ];
+            }
         }
 
         // สลักหลังลดเบี้ย → NEGATIVE endorsement-commission ledger is a clawback:
@@ -1433,6 +1534,15 @@ class CommissionPayoutService
             ->where('commission_ledgers.amount', '<', 0)
             ->where('commission_ledgers.status', CommissionLedger::STATUS_UNSETTLED)
             ->whereNull('commission_ledgers.payout_batch_id')
+            // Bug 5 — direct tab gets OWN-sale endorsement clawbacks (the sale
+            // this agent made: source == beneficiary); referral tab gets TEAM
+            // clawbacks (a downline's sale clawing back the upline's override/
+            // referral: source != beneficiary). This keeps a team ลดเบี้ย from
+            // reducing the agent's OWN-sales net.
+            ->when($isDirect,
+                fn ($q) => $q->whereColumn('commission_ledgers.source_agent_id', 'commission_ledgers.beneficiary_agent_id'),
+                fn ($q) => $q->whereColumn('commission_ledgers.source_agent_id', '!=', 'commission_ledgers.beneficiary_agent_id'),
+            )
             // Same gate as the payable side: a ลดเบี้ย clawback only applies once
             // the refund has actually been paid back (payment settled, not voided).
             ->whereNotNull('pp.settled_at')
@@ -1450,21 +1560,25 @@ class CommissionPayoutService
             ];
         }
 
-        $adjustments = CommissionPayoutAdjustment::query()
-            ->where('tenant_id', $tenantId)
-            ->where('agent_id', $agentId)
-            ->whereNull('batch_id')
-            ->where('status', CommissionPayoutAdjustment::STATUS_PENDING)
-            ->whereIn('type', CommissionPayoutAdjustment::DEDUCTION_TYPES)
-            ->get();
-        foreach ($adjustments as $adj) {
-            $out[] = [
-                'type' => $adj->type,
-                'label' => CommissionPayoutAdjustment::TYPE_LABELS[$adj->type] ?? $adj->type,
-                'amount' => round((float) $adj->amount, 2),
-                'source' => 'adjustment',
-                'reason' => $adj->reason,
-            ];
+        // Manual adjustments are account-level — applied to the OWN-SALES
+        // (direct) payout only (bug 5: not double-applied on the team tab).
+        if ($isDirect) {
+            $adjustments = CommissionPayoutAdjustment::query()
+                ->where('tenant_id', $tenantId)
+                ->where('agent_id', $agentId)
+                ->whereNull('batch_id')
+                ->where('status', CommissionPayoutAdjustment::STATUS_PENDING)
+                ->whereIn('type', CommissionPayoutAdjustment::DEDUCTION_TYPES)
+                ->get();
+            foreach ($adjustments as $adj) {
+                $out[] = [
+                    'type' => $adj->type,
+                    'label' => CommissionPayoutAdjustment::TYPE_LABELS[$adj->type] ?? $adj->type,
+                    'amount' => round((float) $adj->amount, 2),
+                    'source' => 'adjustment',
+                    'reason' => $adj->reason,
+                ];
+            }
         }
 
         return $out;

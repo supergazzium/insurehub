@@ -91,6 +91,32 @@ class PolicyPaymentObserver
 
     public function updated(PolicyPayment $payment): void
     {
+        // Bug 4 — an endorsement's commission is accrued only when the
+        // endorsement payment is SETTLED (paid), not when it was saved. When
+        // settled_at transitions from null → set on an endorsement payment,
+        // accrue the signed delta now.
+        if ($payment->adjustment_kind === PolicyPayment::ADJ_ENDORSEMENT
+            && $payment->wasChanged('settled_at')
+            && $payment->settled_at !== null
+            && $payment->getOriginal('settled_at') === null
+            && $payment->voided_at === null) {
+            try {
+                $net = round((float) ($payment->net_amount ?? 0), 2);
+                if (abs($net) >= 0.005) {
+                    $policy = $payment->policy()->first();
+                    if ($policy !== null) {
+                        $this->engine->accrueEndorsementDelta($policy, $payment, $net);
+                    }
+                }
+            } catch (\Throwable $e) {
+                Log::error('Endorsement commission accrual failed on settle', [
+                    'payment_id' => $payment->id,
+                    'policy_id' => $payment->policy_id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
         if (! $payment->wasChanged(['amount', 'payment_date', 'policy_id', 'voided_at', 'adjustment_amount'])) {
             return;
         }

@@ -456,6 +456,23 @@ class PolicyController extends ApiController
             ], 409));
         }
 
+        // Bug 9 — a quotation must have a product, a writing agent and a premium.
+        // The endpoint is directly callable (the UI disables the button without a
+        // product, but the API bypassed that), so validate server-side.
+        $missing = [];
+        if ($policy->product_id === null) {
+            $missing['productId'] = ['กรุณาเลือกสินค้า (product) ก่อนออกใบเสนอราคา'];
+        }
+        if ($policy->writing_agent_id === null) {
+            $missing['writingAgentId'] = ['กรุณาระบุตัวแทนผู้ขาย (writing agent) ก่อนออกใบเสนอราคา'];
+        }
+        if ((float) ($policy->annual_premium ?? 0) <= 0 && (float) ($policy->main_premium ?? 0) <= 0) {
+            $missing['premium'] = ['กรุณาระบุเบี้ยประกัน (premium) ก่อนออกใบเสนอราคา'];
+        }
+        if ($missing !== []) {
+            throw \Illuminate\Validation\ValidationException::withMessages($missing);
+        }
+
         $quoteNo = PolicyNumbering::nextQuoteNo($policy->tenant_id);
 
         DB::transaction(function () use ($policy, $quoteNo, $request): void {

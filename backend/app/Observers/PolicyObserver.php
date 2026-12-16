@@ -39,6 +39,31 @@ use Illuminate\Support\Facades\Log;
  */
 class PolicyObserver
 {
+    /**
+     * Bug 7 — keep comm_hub_to_agent_rate and _amount in sync on every save.
+     * The quote editor (and some API callers) persist the commission AMOUNT but
+     * not the RATE, so the policy ended up with amount=X, rate=null → the payout
+     * page then showed ฿0 "waiting for rate". Derive the missing rate from
+     * amount ÷ net_premium (and, symmetrically, a missing amount from rate ×
+     * net_premium) whenever one side is set and the other is not. Runs on both
+     * create and update, so it covers the wizard, the quote editor and the API.
+     */
+    public function saving(Policy $policy): void
+    {
+        $net = (float) ($policy->net_premium ?? 0);
+        if ($net <= 0) {
+            return;
+        }
+        $rate = $policy->comm_hub_to_agent_rate;
+        $amount = $policy->comm_hub_to_agent_amount;
+
+        if (($rate === null || (float) $rate <= 0) && $amount !== null && (float) $amount > 0) {
+            $policy->comm_hub_to_agent_rate = round((float) $amount / $net, 6);
+        } elseif (($amount === null || (float) $amount <= 0) && $rate !== null && (float) $rate > 0) {
+            $policy->comm_hub_to_agent_amount = round($net * (float) $rate, 2);
+        }
+    }
+
     public function created(Policy $policy): void
     {
         $this->captureCommissionSnapshot($policy);
