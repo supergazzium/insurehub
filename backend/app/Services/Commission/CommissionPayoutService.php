@@ -1009,7 +1009,9 @@ class CommissionPayoutService
                 'amount' => $l['amount'],
                 'fullAmount' => $l['fullAmount'],
                 'ratioLabel' => $l['ratioLabel'],
-                'amountSource' => $l['amountSource'] ?? 'policy',
+                // Ledger-sourced lines (own endorsement etc.) carry a ledgerId;
+                // label them 'ledger' so the row isn't mislabelled 'policy'.
+                'amountSource' => $l['amountSource'] ?? (($l['ledgerId'] ?? null) !== null ? 'ledger' : 'policy'),
                 'policyDate' => $l['policyCreatedAt'] ? substr((string) $l['policyCreatedAt'], 0, 10) : null,
             ];
         }
@@ -1561,13 +1563,18 @@ class CommissionPayoutService
             ->where('commission_ledgers.amount', '<', 0)
             ->where('commission_ledgers.status', CommissionLedger::STATUS_UNSETTLED)
             ->whereNull('commission_ledgers.payout_batch_id')
-            // Bug 5 / A4 double-count — the OWN-sale endorsement clawback
-            // (source == beneficiary) is now a NEGATIVE LINE on the direct tab
-            // (collectLines keeps it), so it must NOT also be a deduction — that
-            // double-subtracted it. Endorsement clawbacks are deductions ONLY on
-            // the referral (team) tab (source != beneficiary); the direct tab
-            // gets none here (its own clawback nets within the lines).
+            // Endorsement clawbacks are deductions ONLY on the referral (team)
+            // tab, for TEAM clawbacks (source != beneficiary). The DIRECT tab
+            // gets NONE here:
+            //  - its OWN clawback (source == beneficiary) is already a negative
+            //    LINE on the direct tab (collectLines keeps it) — deducting it
+            //    again double-subtracted it (the A4 fix), and
+            //  - a TEAM clawback belongs to the referral tab, not direct —
+            //    deducting it on direct too was the 5b regression (A3 −240 taken
+            //    on both tabs).
+            // So: referral → team clawbacks; direct → nothing.
             ->whereColumn('commission_ledgers.source_agent_id', '!=', 'commission_ledgers.beneficiary_agent_id')
+            ->when($isDirect, fn ($q) => $q->whereRaw('1 = 0'))
             // Same gate as the payable side: a ลดเบี้ย clawback only applies once
             // the refund has actually been paid back (payment settled, not voided).
             ->whereNotNull('pp.settled_at')
