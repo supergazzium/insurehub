@@ -827,9 +827,17 @@ class CommissionPayoutService
         }
         // Net transfer per beneficiary via payeeAmounts() — for a VAT-add agent
         // (vat_type '2') net = gross*1.07 − WHT, so netAmount must come from the
-        // calculator, not `gross − wht` (BUG-5: the old line dropped the VAT).
+        // calculator, not `gross − wht` (the old line dropped the VAT).
+        //
+        // Bug 5 — the LIST must subtract the same pending clawbacks the per-agent
+        // detail/payout page does (own-sale endorsement ลดเบี้ย + account
+        // deductions for this kind), otherwise the list net (ignoring the
+        // clawback) and the agent's own page (applying it) disagree.
         foreach ($byAgent as $key => $a) {
-            $m = self::payeeAmounts($a['amount'], 0.0, $a['vatType']);
+            $deductions = $this->pendingDeductions($tenantId, (int) $key, $kind);
+            $deduction = (float) array_sum(array_column($deductions, 'amount'));
+            $m = self::payeeAmounts(round(max(0, $a['amount'] - $deduction), 2), 0.0, $a['vatType']);
+            $byAgent[$key]['pendingDeduction'] = round($deduction, 2);
             $byAgent[$key]['netAmount'] = $m['net'];
             $byAgent[$key]['whtAmount'] = $m['wht'];
         }
@@ -978,7 +986,7 @@ class CommissionPayoutService
             ];
         }
 
-        $deductions = $this->pendingDeductions($tenantId, $agentId);
+        $deductions = $this->pendingDeductions($tenantId, $agentId, $kind);
 
         return [
             'agent' => $agent,
@@ -1444,26 +1452,33 @@ class CommissionPayoutService
      *
      * @return list<array{type:string,label:string,amount:float,source:string,reason:?string}>
      */
-    public function pendingDeductions(int $tenantId, int $agentId): array
+    public function pendingDeductions(int $tenantId, int $agentId, string $kind = self::KIND_DIRECT): array
     {
         $out = [];
+        $isDirect = $kind === self::KIND_DIRECT;
 
-        $ledgers = CommissionLedger::query()
-            ->where('tenant_id', $tenantId)
-            ->where('beneficiary_agent_id', $agentId)
-            ->whereIn('payout_type', CommissionLedger::DEDUCTION_TYPES)
-            ->where('status', CommissionLedger::STATUS_UNSETTLED)
-            ->whereNull('payout_batch_id')
-            ->get();
-        foreach ($ledgers as $ledger) {
-            $type = CommissionPayoutAdjustment::LEDGER_TYPES[$ledger->payout_type] ?? CommissionPayoutAdjustment::TYPE_SPECIAL_DEDUCT;
-            $out[] = [
-                'type' => $type,
-                'label' => CommissionPayoutAdjustment::TYPE_LABELS[$type] ?? $type,
-                'amount' => abs(round((float) $ledger->amount, 2)),
-                'source' => 'ledger',
-                'reason' => null,
-            ];
+        // Bug 5 — keep own-sales (direct) and team (referral) clawbacks separate.
+        // Account-level deductions (DEDUCTION_TYPES ledgers + manual adjustments)
+        // apply to the agent's OWN-SALES payout only, never to the team tab, so a
+        // team clawback can't reduce own-sales net and vice-versa.
+        if ($isDirect) {
+            $ledgers = CommissionLedger::query()
+                ->where('tenant_id', $tenantId)
+                ->where('beneficiary_agent_id', $agentId)
+                ->whereIn('payout_type', CommissionLedger::DEDUCTION_TYPES)
+                ->where('status', CommissionLedger::STATUS_UNSETTLED)
+                ->whereNull('payout_batch_id')
+                ->get();
+            foreach ($ledgers as $ledger) {
+                $type = CommissionPayoutAdjustment::LEDGER_TYPES[$ledger->payout_type] ?? CommissionPayoutAdjustment::TYPE_SPECIAL_DEDUCT;
+                $out[] = [
+                    'type' => $type,
+                    'label' => CommissionPayoutAdjustment::TYPE_LABELS[$type] ?? $type,
+                    'amount' => abs(round((float) $ledger->amount, 2)),
+                    'source' => 'ledger',
+                    'reason' => null,
+                ];
+            }
         }
 
         // สลักหลังลดเบี้ย → NEGATIVE endorsement-commission ledger is a clawback:
@@ -1477,6 +1492,15 @@ class CommissionPayoutService
             ->where('commission_ledgers.amount', '<', 0)
             ->where('commission_ledgers.status', CommissionLedger::STATUS_UNSETTLED)
             ->whereNull('commission_ledgers.payout_batch_id')
+            // Bug 5 — direct tab gets OWN-sale endorsement clawbacks (the sale
+            // this agent made: source == beneficiary); referral tab gets TEAM
+            // clawbacks (a downline's sale clawing back the upline's override/
+            // referral: source != beneficiary). This keeps a team ลดเบี้ย from
+            // reducing the agent's OWN-sales net.
+            ->when($isDirect,
+                fn ($q) => $q->whereColumn('commission_ledgers.source_agent_id', 'commission_ledgers.beneficiary_agent_id'),
+                fn ($q) => $q->whereColumn('commission_ledgers.source_agent_id', '!=', 'commission_ledgers.beneficiary_agent_id'),
+            )
             // Same gate as the payable side: a ลดเบี้ย clawback only applies once
             // the refund has actually been paid back (payment settled, not voided).
             ->whereNotNull('pp.settled_at')
@@ -1494,21 +1518,25 @@ class CommissionPayoutService
             ];
         }
 
-        $adjustments = CommissionPayoutAdjustment::query()
-            ->where('tenant_id', $tenantId)
-            ->where('agent_id', $agentId)
-            ->whereNull('batch_id')
-            ->where('status', CommissionPayoutAdjustment::STATUS_PENDING)
-            ->whereIn('type', CommissionPayoutAdjustment::DEDUCTION_TYPES)
-            ->get();
-        foreach ($adjustments as $adj) {
-            $out[] = [
-                'type' => $adj->type,
-                'label' => CommissionPayoutAdjustment::TYPE_LABELS[$adj->type] ?? $adj->type,
-                'amount' => round((float) $adj->amount, 2),
-                'source' => 'adjustment',
-                'reason' => $adj->reason,
-            ];
+        // Manual adjustments are account-level — applied to the OWN-SALES
+        // (direct) payout only (bug 5: not double-applied on the team tab).
+        if ($isDirect) {
+            $adjustments = CommissionPayoutAdjustment::query()
+                ->where('tenant_id', $tenantId)
+                ->where('agent_id', $agentId)
+                ->whereNull('batch_id')
+                ->where('status', CommissionPayoutAdjustment::STATUS_PENDING)
+                ->whereIn('type', CommissionPayoutAdjustment::DEDUCTION_TYPES)
+                ->get();
+            foreach ($adjustments as $adj) {
+                $out[] = [
+                    'type' => $adj->type,
+                    'label' => CommissionPayoutAdjustment::TYPE_LABELS[$adj->type] ?? $adj->type,
+                    'amount' => round((float) $adj->amount, 2),
+                    'source' => 'adjustment',
+                    'reason' => $adj->reason,
+                ];
+            }
         }
 
         return $out;
