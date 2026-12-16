@@ -444,6 +444,10 @@ class CommissionPayoutService
                 // Bug 6 — the base the direct commission is on (the policy's
                 // main premium). base × rate == amount on the payout line.
                 'baseUsed' => round((float) ($amt['base'] ?? ($r->main_premium ?? 0)), 2),
+                // Bug 1 — which engine the amount came from: 'ledger' (per-payment,
+                // installment-correct) when a ledger row exists, else the policy
+                // value. Carried so the detail item can label it honestly.
+                'amountSource' => ($amt['source'] ?? '') === 'ledger' ? 'ledger' : 'policy',
                 'riderCommission' => round($amt['rider'], 2),   // free win: detail view renders this
                 'ratio' => [$num, $den],
                 'ratioLabel' => $gate['ratioLabel'] ?? null,
@@ -978,7 +982,7 @@ class CommissionPayoutService
                 'amount' => $l['amount'],
                 'fullAmount' => $l['fullAmount'],
                 'ratioLabel' => $l['ratioLabel'],
-                'amountSource' => 'policy',
+                'amountSource' => $l['amountSource'] ?? 'policy',
                 'policyDate' => $l['policyCreatedAt'] ? substr((string) $l['policyCreatedAt'], 0, 10) : null,
             ];
         }
