@@ -84,15 +84,13 @@ final class EndorsementRecorder
             'endorsement_event_id' => $event->id,
         ]);
 
-        // Commission on the additional net premium (signed) flows to BOTH the
-        // seller (direct) AND the upline (referral + management differential) —
-        // the same three flows as a normal payment, just on the สลักหลัง delta:
-        // เพิ่มเบี้ย pays commission out to the whole chain, ลดเบี้ย/refund claws
-        // it back from the whole chain. Delegated to the engine so the
-        // rate/upline/rank logic stays in one place.
-        if (abs($net) >= 0.005) {
-            app(MgmCommissionEngine::class)->accrueEndorsementDelta($policy, $payment, $net);
-        }
+        // Bug 4 — commission on the endorsement delta is NOT accrued here (on
+        // save). Like base premium, endorsement commission is created only when
+        // the endorsement premium is actually PAID (settled). The endorsement
+        // PolicyPayment is created unsettled (settled_at NULL) above; when it is
+        // settled, PolicyPaymentObserver::updated() calls accrueEndorsementDelta.
+        // (Previously accrued here immediately, dated on the effective date,
+        // before the customer paid.)
     }
 
     /** Void the endorsement's payment + its commission ledgers (edit/void path).
