@@ -2302,8 +2302,20 @@ class CommissionPayoutService
         // line type (that mixed ค่าคอมหลัก + ค่าแนะนำ + ค่าบริหาร into one file).
         // Infer the kind from the items actually in the batch: a direct batch
         // has base lines, a referral batch has override/referral lines.
+        //
+        // The inference MUST be scoped to THIS agent's lines, not the whole
+        // batch: a batch can legitimately hold both kinds at once (a seller's
+        // base alongside their upline's override/referral — e.g. reversal/
+        // reissue rounds). A batch-wide base check would infer 'direct' for the
+        // whole batch and silently drop every upline agent's referral/override
+        // PDF from the bulk ZIP (buildAgentPdfData → null → skipped). Per-agent
+        // inference gives the seller a direct doc and the upline a referral doc.
         if ($doc === null) {
-            $hasBase = $batch->items()->where('line_type', 'base')->exists();
+            $hasBase = $batch->items()
+                ->where('line_type', 'base')
+                ->when($agentId !== null, fn ($q) => $q->where('agent_id', $agentId))
+                ->when($agentId === null && $agentCode !== null, fn ($q) => $q->where('agent_code', $agentCode))
+                ->exists();
             $doc = $hasBase ? 'direct' : 'referral';
         }
 
