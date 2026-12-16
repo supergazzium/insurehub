@@ -777,6 +777,11 @@ watch(() => route.params.id, () => { if (route.name === 'agent-detail') { editCa
                       <span class="font-medium">{{ l.policyNo || l.applicationNo || '—' }}</span>
                       <i class="pi pi-external-link text-[9px] opacity-0 group-hover:opacity-60" />
                     </a>
+                    <!-- งวด indicator — so two per-installment accruals on the same
+                         policy/date read as "งวดที่ 1/12" vs "งวดที่ 2/12", not duplicates. -->
+                    <span v-if="l.installmentNo" class="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500 whitespace-nowrap">
+                      งวดที่ {{ l.installmentNo }}<template v-if="l.installmentTotal">/{{ l.installmentTotal }}</template>
+                    </span>
                     <!-- Squeeze the selling agent in as a dim sub-line. -->
                     <div v-if="l.sourceAgentName" class="truncate text-[10px] text-slate-400" :title="l.sourceAgentName">{{ l.sourceAgentName }}</div>
                   </td>
