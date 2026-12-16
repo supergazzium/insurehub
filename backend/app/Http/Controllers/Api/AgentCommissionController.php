@@ -57,6 +57,9 @@ class AgentCommissionController extends ApiController
         // Ledger rows for this agent as beneficiary.
         $rows = DB::table('commission_ledgers as cl')
             ->join('policy_payments as pp', 'pp.id', '=', 'cl.policy_payment_id')
+            // งวด (installment) the payment settled, so per-installment accruals
+            // (same policy, same date) are distinguishable on the ledger.
+            ->leftJoin('policy_installments as inst', 'inst.id', '=', 'pp.policy_installment_id')
             ->join('policies as pol', 'pol.id', '=', 'cl.policy_id')
             ->leftJoin('agents as src', 'src.id', '=', 'cl.source_agent_id')
             ->leftJoin('carriers as c', 'c.id', '=', 'pol.carrier_id')
@@ -77,6 +80,7 @@ class AgentCommissionController extends ApiController
                 'cl.standard_rate', 'cl.mgmt_fee_rate',
                 'cl.created_at',
                 'pp.reference as paymentReference', 'pp.payment_date',
+                'inst.installment_no as installmentNo', 'inst.installment_total as installmentTotal',
                 'pol.policy_no', 'pol.application_no', 'pol.id as policy_id',
                 'src.agent_code as sourceAgentCode',
                 // Source (selling) agent's name — for the "who sold this" hover.
@@ -155,6 +159,11 @@ class AgentCommissionController extends ApiController
                 'createdAt' => $r->created_at,
                 'paymentReference' => $r->paymentReference,
                 'paymentDate' => $r->payment_date,
+                // งวด the accrual came from (null for a single/non-installment
+                // payment), so two per-installment rows on the same policy/date
+                // read as "งวดที่ 1/12" vs "งวดที่ 2/12" instead of duplicates.
+                'installmentNo' => $r->installmentNo !== null ? (int) $r->installmentNo : null,
+                'installmentTotal' => $r->installmentTotal !== null ? (int) $r->installmentTotal : null,
                 'policyNo' => $r->policy_no,
                 'applicationNo' => $r->application_no,
                 'policyId' => (string) $r->policy_id,

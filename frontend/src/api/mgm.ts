@@ -162,6 +162,9 @@ export interface AgentCommissionLedgerRow {
   createdAt: string | null
   paymentReference: string | null
   paymentDate: string | null
+  // งวด the accrual came from (null = single/non-installment payment).
+  installmentNo: number | null
+  installmentTotal: number | null
   policyNo: string | null
   applicationNo: string | null
   policyId: string
