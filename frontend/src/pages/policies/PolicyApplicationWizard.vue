@@ -2388,6 +2388,14 @@ function initFromRoute(): void {
   // source policy (party/product/premium/risk), fresh identifiers + dates.
   const renewFrom = route.query.renewFrom
   if (typeof renewFrom === 'string' && renewFrom.trim() !== '') {
+    // We're on /policies/new (no props.id): this is always a BRAND-NEW renewal
+    // draft. When reached via a soft re-init from an already-open wizard (e.g.
+    // startRenewal on a live policy, edit-draft → new?renewFrom), draftId still
+    // holds the PREVIOUS policy's id. Clear it so hydrateFromDraft treats this
+    // as a fresh draft (keepExistingDraft=false → loadedStatus reset → isDraft
+    // → autosave CREATEs a new draft instead of PATCHing the source policy).
+    // The old hard reload got this for free by remounting with draftId=null.
+    draftId.value = null
     void applyRenewalSource(renewFrom.trim())
   }
 }
