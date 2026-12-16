@@ -690,11 +690,23 @@ class CommissionPayoutController extends Controller
             // agent — seller base AND upline override/referral in the same batch
             // — gets both its direct and referral documents instead of only the
             // inferred one. The per-doc filename tag keeps the two distinct.
+            $seenRowSig = [];
             foreach (['direct', 'referral'] as $doc) {
                 $data = $this->service->buildAgentPdfData($batch, null, $code, $doc);
                 if ($data === null) {
                     continue;
                 }
+                // endorsement (สลักหลัง) rides in BOTH doc kinds' line-type sets,
+                // so an endorsement-ONLY agent (no base, no override/referral)
+                // returns the SAME rows for both $doc passes. Emit that document
+                // once — otherwise the ZIP would hold two identical PDFs and the
+                // agent could read one payment as two.
+                $sig = md5((string) json_encode($data['rows'] ?? []));
+                if (isset($seenRowSig[$sig])) {
+                    continue;
+                }
+                $seenRowSig[$sig] = true;
+
                 $name = $this->pdfFilename($batch, $data);
                 // Guard against duplicate names within the archive.
                 if (isset($used[$name])) {
