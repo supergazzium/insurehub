@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Http\Requests\PolicyRequest;
+use App\Support\SqlDialect;
 use App\Http\Resources\PolicyListResource;
 use App\Http\Resources\PolicyResource;
 use App\Mail\PolicyRenewalNoticeMail;
@@ -171,7 +172,7 @@ class PolicyController extends ApiController
                         ->whereNull('rn.deleted_at')
                         ->whereNotIn('rn.status', Policy::DEAD_STATUSES);
                 })
-                ->orderByRaw('ABS(DATEDIFF(p.expiry_date, CURDATE()))');
+                ->orderByRaw('ABS('.SqlDialect::dateDiff('p.expiry_date', SqlDialect::currentDate()).')');
         }
 
         // Tier-1 #5 — the list UI offers a "200 ต่อหน้า" option; honour it instead

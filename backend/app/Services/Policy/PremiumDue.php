@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Policy;
 
 use App\Models\Policy;
+use App\Support\SqlDialect;
 use App\Models\PolicyInstallment;
 use App\Models\PolicyPayment;
 use Illuminate\Support\Collection;
@@ -34,7 +35,7 @@ final class PremiumDue
         $base = '(COALESCE(p.main_premium,0) + COALESCE(p.compulsory_premium,0))';
         $gross = "((CASE WHEN COALESCE(p.total_premium_paid,0) > 0 THEN p.total_premium_paid ELSE {$base} END) + ({$endorsementExpr}))";
 
-        return "GREATEST({$base}, {$gross})";
+        return SqlDialect::greatest($base, $gross);
     }
 
     public static function due(float $main, float $compulsory, float $totalPremiumPaid, Collection $installments, float $endorsementTotal, float $dutyStamp = 0.0): float

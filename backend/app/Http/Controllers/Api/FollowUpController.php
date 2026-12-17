@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Support\SqlDialect;
 use App\Models\PendingChange;
 use App\Models\Tenant;
 use App\Services\Policy\PolicyVerification;
@@ -330,7 +331,7 @@ class FollowUpController extends Controller
 
         $today = now()->toDateString();
 
-        return "DATEDIFF('{$today}', COALESCE({$ref}))";
+        return SqlDialect::dateDiff("'{$today}'", "COALESCE({$ref})");
     }
 
     private function overdueSub(int $tenantId)

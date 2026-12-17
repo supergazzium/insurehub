@@ -59,7 +59,18 @@ class InstallmentSchedule
         // main-coverage component alone — otherwise a life policy's งวด bill only
         // a few percent of what's owed.
         $mainCoverage = (float) ($policy->main_premium ?: $policy->net_premium ?: $policy->annual_premium ?: 0);
-        $riderSum = round((float) $policy->riders()->sum('premium'), 2);
+        // Rider premiums add to the per-period gross. Only hit the DB for a
+        // persisted policy — for a transient/in-memory model (unit tests, preview)
+        // use an already-loaded `riders` relation if present, else treat as 0.
+        // Querying ->riders()->sum() on an unsaved model would run a WHERE
+        // policy_id IS NULL against a table that may not exist in that context.
+        if ($policy->exists) {
+            $riderSum = round((float) $policy->riders()->sum('premium'), 2);
+        } else {
+            $riderSum = $policy->relationLoaded('riders')
+                ? round((float) $policy->riders->sum('premium'), 2)
+                : 0.0;
+        }
         $main = round($mainCoverage + $riderSum, 2);
         $compulsory = (float) ($policy->compulsory_premium ?? 0);
         $total = round($main + $compulsory, 2);

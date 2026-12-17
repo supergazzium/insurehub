@@ -39,11 +39,38 @@ class DraftInstallmentScheduleTest extends TestCase
         ]);
     }
 
+    /** A policy requires product_id/carrier_id/writing_agent_id (all NOT NULL FKs).
+     *  Seed a carrier+product+agent and return [carrierId, productId, agentId]. */
+    private function refs(): array
+    {
+        $carrierId = (int) DB::table('carriers')->insertGetId([
+            'tenant_id' => $this->tenantId, 'code' => 'C'.(++$this->seq),
+            'name' => 'Carrier', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $productId = (int) DB::table('products')->insertGetId([
+            'tenant_id' => $this->tenantId, 'carrier_id' => $carrierId,
+            'code' => 'P'.str_pad((string) $this->seq, 6, '0', STR_PAD_LEFT),
+            'name' => 'Product', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $agentId = (int) DB::table('agents')->insertGetId([
+            'tenant_id' => $this->tenantId, 'agent_code' => 'AG'.str_pad((string) $this->seq, 4, '0', STR_PAD_LEFT),
+            'agent_type' => 'AG', 'first_name' => 'Agent', 'last_name' => (string) $this->seq,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return [$carrierId, $productId, $agentId];
+    }
+
     private function makePolicy(array $attrs): \App\Models\Policy
     {
+        [$carrierId, $productId, $agentId] = $this->refs();
+
         return \App\Models\Policy::create(array_merge([
             'tenant_id' => $this->tenantId,
             'customer_id' => $this->customerId(),
+            'product_id' => $productId,
+            'carrier_id' => $carrierId,
+            'writing_agent_id' => $agentId,
             'status' => 'draft',
             'main_premium' => 12000,
             'net_premium' => 12000,
@@ -88,9 +115,13 @@ class DraftInstallmentScheduleTest extends TestCase
     public function test_installment_base_includes_rider_premiums(): void
     {
         // main 1,000 + two riders 300 + 200 = 1,500 gross, split over 3 งวด = 500 each.
+        [$carrierId, $productId, $agentId] = $this->refs();
         $policy = \App\Models\Policy::create([
             'tenant_id' => $this->tenantId,
             'customer_id' => $this->customerId(),
+            'product_id' => $productId,
+            'carrier_id' => $carrierId,
+            'writing_agent_id' => $agentId,
             'status' => 'active',
             'main_premium' => 1000,
             'net_premium' => 1000,
