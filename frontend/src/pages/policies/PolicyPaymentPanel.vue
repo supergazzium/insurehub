@@ -222,8 +222,7 @@ async function saveQuickPay(): Promise<void> {
     // a life งวด passes through (amount is already net); a non-life งวด is stripped
     // of its VAT + อากร. Without this the backend fell back to the gross amount and
     // over-credited commission on VAT-carrying policies. (bug 2)
-    const scheduled = !!q.installmentId
-    const net = commissionNetOf(Number(q.amount), { dutyStamp: props.expected.dutyStamp, vat: props.expected.vat }, scheduled)
+    const net = commissionNetOf(Number(q.amount), { dutyStamp: props.expected.dutyStamp, vat: props.expected.vat })
     await createPolicyPayments(props.policyId, {
       payMode: 'full',
       payee,

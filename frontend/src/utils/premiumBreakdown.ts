@@ -74,25 +74,30 @@ export function inferFormula(dutyStamp: number, vat: number): TaxFormula {
 }
 
 /**
- * The COMMISSION base (เบี้ยสุทธิ, net of VAT + อากร) for a single paid amount.
+ * Auto-split a paid amount into เบี้ยสุทธิ / อากร / VAT using the policy's สูตร,
+ * inferred from its stored อากร/VAT. Commission is always rate × net — อากร and
+ * VAT never enter it.
  *
- * Commission is always rate × net premium — VAT and stamp duty never enter it.
- *
- * - A SCHEDULED installment on a policy WITHOUT VAT (life) is already pure net:
- *   its amount is the premium for that งวด (stamp/VAT live outside the schedule),
- *   so it passes straight through.
- * - A VAT-carrying (non-life) policy stores its installment amount VAT-inclusive
- *   (main_premium = net + vat + duty), so even a scheduled งวด must be decomposed
- *   back to net — otherwise the commission base is inflated by the VAT + duty.
- * - An ad-hoc (non-scheduled) amount is always treated as gross and decomposed.
+ * A policy whose stored breakdown has NO tax at all (อากร = 0 AND VAT = 0) has no
+ * สูตร to apply — the amount IS the net, so it passes straight through. Without
+ * this guard the duty>0,vat>0 fallback (สูตร 1) would fabricate a 0.4% อากร + 7%
+ * VAT out of a pure-net amount (e.g. a life งวด) and shrink the commission base.
  */
+export function autoSplitAmount(
+  amount: number,
+  policy: { dutyStamp: number; vat: number },
+): PremiumParts {
+  const a = Number(amount) || 0
+  const duty = Number(policy.dutyStamp) || 0
+  const vat = Number(policy.vat) || 0
+  if (duty === 0 && vat === 0) return { net: round2(a), duty: 0, vat: 0 }
+  return decomposeByFormula(a, inferFormula(duty, vat))
+}
+
+/** The COMMISSION base (เบี้ยสุทธิ) for a paid amount — the net from autoSplitAmount. */
 export function commissionNetOf(
   amount: number,
   policy: { dutyStamp: number; vat: number },
-  scheduled = false,
 ): number {
-  const a = Number(amount) || 0
-  const hasVat = (Number(policy.vat) || 0) > 0
-  if (scheduled && !hasVat) return round2(a)
-  return decomposeByFormula(a, inferFormula(policy.dutyStamp, policy.vat)).net
+  return autoSplitAmount(amount, policy).net
 }

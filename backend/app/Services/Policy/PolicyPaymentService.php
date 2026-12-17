@@ -58,12 +58,6 @@ class PolicyPaymentService
                 throw new HttpResponseException(response()->json(['code' => 'policy_not_payable', 'message' => $reason], 422));
             }
 
-            // Bug 2 — life premiums carry NO VAT. The frontend may send a VAT
-            // split (formula 2 / the VAT leg of formula 1) regardless; ignore it
-            // for a no-VAT policy so vat_amount is 0 and net_amount = gross − duty.
-            // Otherwise commission (which is accrued on net_amount) is ~6.5% low.
-            $carriesVat = ! \App\Support\Freelook::isLife($policy->product);
-
             $payMode = $data['payMode'] ?? PolicyPayment::MODE_FULL;
             $payee = $data['payee'] ?? PolicyPayment::PAYEE_INSUREHUB;
             [$adjustment, $adjustmentKind] = $this->resolveAdjustment($policy, $payMode, (float) ($data['adjustmentAmount'] ?? 0));
@@ -96,16 +90,15 @@ class PolicyPaymentService
                 $method = self::normalizeMethod($p['method']);
                 $rowAdjustment = $index === 0 ? $adjustment : 0.0;
 
-                // Bug 2 — for a no-VAT (life) policy, drop any VAT the frontend
-                // split out: vat = 0 and net = amount − duty, so commission is
-                // accrued on the full net premium, not a VAT-reduced figure.
+                // The payment dialog sends เบี้ยสุทธิ / อากร / VAT as operator-editable
+                // fields; net_amount (the commission base) is trusted exactly as sent.
+                // อากร + VAT are recorded for the receipt only and never enter
+                // commission. (No life/non-life re-derivation here — the dialog's
+                // สูตร auto-fill already produces the right split, and the operator
+                // may override it.)
                 $netAmount = $p['netAmount'] ?? null;
                 $dutyAmount = $p['dutyAmount'] ?? null;
                 $vatAmount = $p['vatAmount'] ?? null;
-                if (! $carriesVat && (float) ($vatAmount ?? 0) > 0) {
-                    $vatAmount = 0.0;
-                    $netAmount = round((float) $p['amount'] - (float) ($dutyAmount ?? 0), 2);
-                }
 
                 $payment = $policy->payments()->create([
                     'policy_installment_id' => $installmentId,

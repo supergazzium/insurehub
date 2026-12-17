@@ -55,19 +55,16 @@ final class EndorsementRecorder
     public static function syncEndorsementPayment(Policy $policy, PolicyEvent $event): void
     {
         $p = $event->payload ?? [];
+        // The endorsement form sends เบี้ยสุทธิ / อากร / VAT / total as four fields
+        // the operator can edit by hand. เบี้ยสุทธิ (net) is the commission base and
+        // is trusted as-sent — อากร and VAT are recorded for the receipt but never
+        // enter commission. (No life/non-life re-derivation here: a stale guard used
+        // to fold VAT into net for non-life, which both inverted the life test and
+        // inflated the non-life commission base.)
         $net = round((float) ($p['additionalPremium'] ?? 0), 2);   // already signed (− on decrease)
         $duty = round((float) ($p['additionalDutyStamp'] ?? 0), 2);
         $vat = round((float) ($p['additionalVat'] ?? 0), 2);
         $total = round((float) ($p['additionalTotal'] ?? ($net + $duty + $vat)), 2);
-
-        // Bug 2 — life premiums carry NO VAT. If the endorsement form split VAT
-        // out of a life policy's delta, drop it: vat = 0 and net = total − duty,
-        // so the endorsement commission is accrued on the full net, not a
-        // VAT-reduced figure.
-        if (abs($vat) > 0.005 && ! \App\Support\Freelook::isLife($policy->product)) {
-            $vat = 0.0;
-            $net = round($total - $duty, 2);
-        }
         $effectiveDate = $p['effectiveDate'] ?? now('Asia/Bangkok')->toDateString();
 
         // Replace any prior payment for this event (edit path) so amounts stay in
