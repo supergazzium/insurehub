@@ -56,12 +56,24 @@ class PayoutGoldenTest extends TestCase
             ? $this->runClawbackCase($first)
             : $this->runStructureCase($first);
 
-        $batch = CommissionPayoutBatch::query()->latest('id')->firstOrFail();
-        $batch = $service->approveBatch($batch, $this->staff->id);
+        // Direct (own-sale) and referral/override lines are now separate payout
+        // KINDS, so a scenario with an upline produces TWO batches. Approve every
+        // batch the scenario created, then find each role's payee across them —
+        // the seller lands in the direct batch, uplines in the referral batch.
+        $batches = CommissionPayoutBatch::query()->orderBy('id')->get();
+        foreach ($batches as $b) {
+            if (in_array($b->status, [CommissionPayoutBatch::STATUS_DRAFT, CommissionPayoutBatch::STATUS_GENERATED], true)) {
+                $service->approveBatch($b, $this->staff->id);
+            }
+        }
 
         foreach ($expected as $row) {
             $agent = $roles[$row['role']];
-            $payee = CommissionPayoutPayee::query()->where('batch_id', $batch->id)->where('agent_id', $agent->id)->firstOrFail();
+            // Newest payee for this agent — the clawback case pays a first round,
+            // then a second round that carries the deduction; the golden amounts
+            // (incl. deduction) are the SECOND round, i.e. the latest payee row.
+            $payee = CommissionPayoutPayee::query()->where('agent_id', $agent->id)
+                ->orderByDesc('id')->firstOrFail();
             $label = "{$row['case']} {$row['role']}";
             $this->assertSame($row['gross'], number_format((float) $payee->gross_amount, 2, '.', ''), "{$label} gross");
             $this->assertSame($row['deduction'], number_format((float) $payee->deduction_amount, 2, '.', ''), "{$label} deduction");
@@ -88,7 +100,15 @@ class PayoutGoldenTest extends TestCase
         }
         $roles['seller'] = $this->payoutAgent(1, $roles['upline1'] ?? null, $kind, $vat);
         $this->sellAndPay($roles['seller']);
-        app(CommissionPayoutService::class)->createBatch((int) $this->tenant->id, null, null, $this->admin->id);
+
+        $service = app(CommissionPayoutService::class);
+        $tid = (int) $this->tenant->id;
+        // Direct batch (seller own-sale) always; referral batch too when the
+        // structure has uplines (their override/referral lines are a separate kind).
+        $service->createBatch($tid, null, null, $this->admin->id, null, null, null, null, CommissionPayoutService::KIND_DIRECT);
+        if (isset($roles['upline1'])) {
+            $service->createBatch($tid, null, null, $this->admin->id, null, null, null, null, CommissionPayoutService::KIND_REFERRAL);
+        }
 
         return $roles;
     }
@@ -99,8 +119,13 @@ class PayoutGoldenTest extends TestCase
         $upline = $this->payoutAgent(1);
         $seller = $this->payoutAgent(1, $upline);
         $old = $this->sellAndPay($seller);
-        $first = $service->createBatch((int) $this->tenant->id, null, null, $this->admin->id);
+        $tid = (int) $this->tenant->id;
+        // Pay out the first round (direct + referral) so there is a settled
+        // history for the clawback to net against.
+        $first = $service->createBatch($tid, null, null, $this->admin->id, null, null, null, null, CommissionPayoutService::KIND_DIRECT);
         $service->markPaid($service->approveBatch($first, $this->staff->id), now()->toDateString(), 'TRF-1', $this->admin->id);
+        $firstRef = $service->createBatch($tid, null, null, $this->admin->id, null, null, null, null, CommissionPayoutService::KIND_REFERRAL);
+        $service->markPaid($service->approveBatch($firstRef, $this->staff->id), now()->toDateString(), 'TRF-1R', $this->admin->id);
 
         $old->update(['status' => 'cancelled', 'cancel_date' => now()->toDateString()]);
         $this->actingAsAdmin();
@@ -108,8 +133,10 @@ class PayoutGoldenTest extends TestCase
             'clawbackAmount' => 500, 'checks' => ['refund' => 'na', 'clawback' => 'done', 'carrierDeduct' => 'done'], 'markReviewed' => true,
         ])->assertOk()->assertJsonPath('data.uplineRatio', 0.25);
 
+        // Second round carries the clawback deductions against the new sale.
         $this->sellAndPay($seller);
-        $service->createBatch((int) $this->tenant->id, null, null, $this->admin->id);
+        $service->createBatch($tid, null, null, $this->admin->id, null, null, null, null, CommissionPayoutService::KIND_DIRECT);
+        $service->createBatch($tid, null, null, $this->admin->id, null, null, null, null, CommissionPayoutService::KIND_REFERRAL);
 
         return ['seller' => $seller, 'upline1' => $upline];
     }

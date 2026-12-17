@@ -59,11 +59,25 @@ class PolicyNumbering
     private static function nextSerial(int $tenantId, string $column, string $prefix, int $width): string
     {
         $suffixStart = strlen($prefix) + 1;
+        $driver = DB::connection()->getDriverName();
+
+        // SUBSTRING/REGEXP/CAST-AS-UNSIGNED are MySQL-only. Build the numeric-suffix
+        // guard and the integer cast per driver so the allocator works under the
+        // sqlite test connection too (same result on both).
+        if ($driver === 'sqlite') {
+            // sqlite: SUBSTR + GLOB numeric guard; CAST(... AS INTEGER).
+            $numericGuard = "SUBSTR({$column}, {$suffixStart}) GLOB '[0-9]*' AND SUBSTR({$column}, {$suffixStart}) NOT GLOB '*[^0-9]*'";
+            $maxExpr = "CAST(SUBSTR({$column}, {$suffixStart}) AS INTEGER)";
+        } else {
+            $numericGuard = "SUBSTRING({$column}, {$suffixStart}) REGEXP '^[0-9]+$'";
+            $maxExpr = "CAST(SUBSTRING({$column}, {$suffixStart}) AS UNSIGNED)";
+        }
+
         $maxNum = (int) DB::table('policies')
             ->where('tenant_id', $tenantId)
             ->where($column, 'like', $prefix.'%')
-            ->whereRaw("SUBSTRING({$column}, ?) REGEXP '^[0-9]+$'", [$suffixStart])
-            ->max(DB::raw("CAST(SUBSTRING({$column}, {$suffixStart}) AS UNSIGNED)"));
+            ->whereRaw($numericGuard)
+            ->max(DB::raw($maxExpr));
 
         return str_pad((string) ($maxNum + 1), $width, '0', STR_PAD_LEFT);
     }

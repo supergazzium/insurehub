@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Support\PolicyPeriodLabel;
+use App\Support\SqlDialect;
 use App\Support\RenewalFollowUpOptions;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Database\Query\Builder;
@@ -67,7 +68,7 @@ class ReportController extends ApiController
             // `DATEDIFF <= 7` had no lower bound, so every already-lapsed policy
             // (negative days) counted as urgent — in the grace window the urgent
             // count ballooned to 303 (229 of them long-expired). Bound to 0..7.
-            ->selectRaw('COUNT(*) as total, SUM(CASE WHEN DATEDIFF(p.expiry_date, CURDATE()) BETWEEN 0 AND 7 THEN 1 ELSE 0 END) as urgent')
+            ->selectRaw('COUNT(*) as total, SUM(CASE WHEN '.SqlDialect::dateDiff('p.expiry_date', SqlDialect::currentDate()).' BETWEEN 0 AND 7 THEN 1 ELSE 0 END) as urgent')
             ->first();
 
         $dueQ = $this->expiringSoonBaseQuery($tenantId, $from, $to, false);
@@ -96,7 +97,7 @@ class ReportController extends ApiController
             // ones, then by nearest expiry within each band. An explicit sortBy
             // from the UI is still honoured as-is.
             ->when(! $explicitSort, fn ($q) => $q
-                ->orderByRaw('CASE WHEN DATEDIFF(p.expiry_date, CURDATE()) >= 0 THEN 0 ELSE 1 END')
+                ->orderByRaw('CASE WHEN '.SqlDialect::dateDiff('p.expiry_date', SqlDialect::currentDate()).' >= 0 THEN 0 ELSE 1 END')
                 ->orderBy('p.expiry_date', 'asc'))
             ->when($explicitSort, fn ($q) => $q->orderBy($sortBy, $sortDir))
             ->orderBy('p.id') // deterministic tiebreak within equal sort values
@@ -230,7 +231,10 @@ class ReportController extends ApiController
             ->whereNotNull('ref_app_to_id')
             ->select(
                 'ref_app_to_id',
-                DB::raw('COUNT(*) as any_children'),
+                // Count only LIVE children — a cancelled/rejected/deleted renewal
+                // must NOT keep the source stuck at "renewed" (its stage reverts
+                // to not_started when the renewal is cancelled).
+                DB::raw("SUM(CASE WHEN deleted_at IS NULL AND status NOT IN ('cancelled','rejected') THEN 1 ELSE 0 END) as any_children"),
                 DB::raw("MAX(CASE WHEN deleted_at IS NULL AND status NOT IN ('cancelled','rejected') THEN id END) as live_child_id"),
             )
             ->groupBy('ref_app_to_id');
@@ -267,7 +271,7 @@ class ReportController extends ApiController
                 'p.id', 'p.application_no', 'p.policy_no',
                 'p.expiry_date', 'p.annual_premium',
                 'p.motor_license_no', 'p.motor_vehicle_brand', 'p.motor_vehicle_model',
-                DB::raw('DATEDIFF(p.expiry_date, CURDATE()) as days_remaining'),
+                DB::raw(SqlDialect::dateDiff('p.expiry_date', SqlDialect::currentDate()).' as days_remaining'),
                 'c.customer_code', 'c.email as customer_email',
                 DB::raw("COALESCE(NULLIF(c.phone, ''), c.tel_phone) as customer_phone"), 'c.customer_type',
                 DB::raw("CONCAT_WS(' ', c.first_name, c.last_name) as customer_name"),
@@ -300,7 +304,7 @@ class ReportController extends ApiController
             ]);
 
         if ($withWindow) {
-            $query->whereBetween('p.expiry_date', [$from, $to]);
+            $query->whereDate('p.expiry_date', '>=', $from)->whereDate('p.expiry_date', '<=', $to);
         }
 
         return $query;
@@ -308,8 +312,11 @@ class ReportController extends ApiController
 
     private function onlyFollowupDue(Builder $q): void
     {
+        // Compare the DATE portion so a next-followup dated TODAY is "due" — a raw
+        // datetime (…00:00:00) string-compared against a bare CURDATE() would sort
+        // past it and drop same-day rows on drivers that store the time.
         $q->whereNotNull('lf.next_followup_at')
-            ->whereRaw('lf.next_followup_at <= CURDATE()')
+            ->whereRaw(SqlDialect::dateOf('lf.next_followup_at').' <= '.SqlDialect::currentDate())
             ->whereNull('rn.live_child_id');
     }
 
@@ -344,7 +351,7 @@ class ReportController extends ApiController
             WHEN ev_qrc.latest IS NOT NULL THEN 'quote_received'
             WHEN ev_qr.latest IS NOT NULL THEN 'quote_requested'
             WHEN ev_n.latest IS NOT NULL OR ev_c.latest IS NOT NULL OR ev_r.latest IS NOT NULL THEN 'contacted'
-            WHEN DATEDIFF(p.expiry_date, CURDATE()) < 0 THEN 'expired'
+            WHEN ".SqlDialect::dateDiff('p.expiry_date', SqlDialect::currentDate())." < 0 THEN 'expired'
             ELSE 'not_started'
         END)";
     }
@@ -663,9 +670,9 @@ class ReportController extends ApiController
             ->where('p.tenant_id', $tenantId)
             ->whereNull('p.deleted_at')
             ->whereNotNull('p.app_date')
-            ->whereBetween(DB::raw("DATE_FORMAT(p.app_date, '%Y-%m')"), [$fromMonth, $toMonth])
+            ->whereBetween(DB::raw(SqlDialect::yearMonth('p.app_date')), [$fromMonth, $toMonth])
             ->select([
-                DB::raw("DATE_FORMAT(p.app_date, '%Y-%m') as month"),
+                DB::raw(SqlDialect::yearMonth('p.app_date').' as month'),
                 'a.agent_code',
                 DB::raw("CONCAT_WS(' ', a.first_name, a.last_name) as agent_name"),
                 DB::raw('COUNT(*) as apps_written'),
@@ -677,7 +684,7 @@ class ReportController extends ApiController
                 // read from there. See PR-D.
                 DB::raw('0 as commission_ag_total'),
             ])
-            ->groupBy(DB::raw("DATE_FORMAT(p.app_date, '%Y-%m'), a.agent_code, a.first_name, a.last_name"))
+            ->groupBy(DB::raw(SqlDialect::yearMonth('p.app_date').', a.agent_code, a.first_name, a.last_name'))
             ->orderBy('month', 'desc')
             ->orderBy('premium_total', 'desc')
             ->limit($this->perPage($request, 200, 1000))
@@ -763,12 +770,12 @@ class ReportController extends ApiController
             ->whereNull('p.deleted_at')
             ->whereNotNull('p.app_date')
             ->select([
-                DB::raw("DATE_FORMAT(p.app_date, '%Y-%m') as month"),
+                DB::raw(SqlDialect::yearMonth('p.app_date').' as month'),
                 'p.new_or_renew as kind',
                 DB::raw('COUNT(*) as policies'),
                 DB::raw('SUM(COALESCE(p.annual_premium, 0)) as premium_total'),
             ])
-            ->groupBy(DB::raw("DATE_FORMAT(p.app_date, '%Y-%m'), p.new_or_renew"))
+            ->groupBy(DB::raw(SqlDialect::yearMonth('p.app_date').', p.new_or_renew'))
             ->orderBy('month', 'desc')
             ->limit(1000)
             ->get();
@@ -916,7 +923,7 @@ class ReportController extends ApiController
                 COUNT(*) as total_policies,
                 SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) as active_policies,
                 SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) as cancelled_policies,
-                SUM(CASE WHEN expiry_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 60 DAY)
+                SUM(CASE WHEN expiry_date BETWEEN ".SqlDialect::currentDate()." AND ".SqlDialect::dateAddDays(SqlDialect::currentDate(), 60)."
                     AND status = 'active' THEN 1 ELSE 0 END) as expiring_60d,
                 SUM(CASE WHEN status = 'active' THEN COALESCE(annual_premium, 0) ELSE 0 END) as in_force_premium
             ")
@@ -974,7 +981,7 @@ class ReportController extends ApiController
             DB::raw("CONCAT_WS(' ', a.first_name, a.last_name) as agent_name"),
             'ca.code as carrier_code', 'ca.name as carrier_name',
             'pr.code as product_code', 'pr.name as product_name',
-            DB::raw('DATEDIFF(CURDATE(), p.effective_date) as days_since_effective'),
+            DB::raw(SqlDialect::dateDiff(SqlDialect::currentDate(), 'p.effective_date').' as days_since_effective'),
         ]);
 
         return response()->json([
@@ -1019,7 +1026,7 @@ class ReportController extends ApiController
             ->leftJoin('carriers as ca', 'ca.id', '=', 'p.carrier_id')
             ->where('p.tenant_id', $tenantId)
             ->whereNull('p.deleted_at')
-            ->whereBetween('p.mailing_date', [$from, $to])
+            ->whereDate('p.mailing_date', '>=', $from)->whereDate('p.mailing_date', '<=', $to)
             ->orderBy('p.mailing_date')
             ->limit($this->perPage($request, 500, 2000))
             ->get([

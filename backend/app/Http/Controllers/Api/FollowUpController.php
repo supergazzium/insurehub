@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Support\SqlDialect;
 use App\Models\PendingChange;
 use App\Models\Tenant;
 use App\Services\Policy\PolicyVerification;
@@ -115,7 +116,7 @@ class FollowUpController extends Controller
             'p.premium_paying_term', 'pr.pay_years',
             DB::raw($this->nextAnniversarySql().' as next_premium_due'),
             DB::raw(self::TERM_SQL.' as effective_term'),
-            DB::raw("TIMESTAMPDIFF(YEAR, p.effective_date, ".$this->nextAnniversarySql().") as next_premium_year"),
+            DB::raw(SqlDialect::yearsBetween('p.effective_date', $this->nextAnniversarySql()).' as next_premium_year'),
             DB::raw("{$agingExpr} as aging_days"),
         ])
             ->orderByRaw("{$agingExpr} IS NULL")
@@ -178,7 +179,8 @@ class FollowUpController extends Controller
                 'clawback' => $r->cancel_check_clawback,
                 'carrierDeduct' => $r->cancel_check_carrier_deduct,
             ],
-            'oldestDueDate' => $r->oldest_due,
+            // Date only (strip any time component the driver's date-cast adds).
+            'oldestDueDate' => $r->oldest_due !== null ? substr((string) $r->oldest_due, 0, 10) : null,
             'overdueCount' => $r->overdue_count !== null ? (int) $r->overdue_count : 0,
             'overdueAmount' => $r->overdue_amount !== null ? round((float) $r->overdue_amount, 2) : 0.0,
             // ทวงเบี้ยรายปี — surfaced for the premium_due category.
@@ -287,11 +289,13 @@ class FollowUpController extends Controller
     private function nextAnniversarySql(): string
     {
         $today = now()->toDateString();
+        // completed years from effective_date to today
+        $yrs = SqlDialect::yearsBetween('p.effective_date', "'{$today}'");
+        // that anniversary this year; +1 year if it has already passed
+        $annThisYear = SqlDialect::dateAddYears('p.effective_date', $yrs);
+        $bump = SqlDialect::ifThen("{$annThisYear} < '{$today}'", '1', '0');
 
-        return "DATE_ADD(p.effective_date, INTERVAL ("
-            ."TIMESTAMPDIFF(YEAR, p.effective_date, '{$today}') "
-            ."+ IF(DATE_ADD(p.effective_date, INTERVAL TIMESTAMPDIFF(YEAR, p.effective_date, '{$today}') YEAR) < '{$today}', 1, 0)"
-            .") YEAR)";
+        return SqlDialect::dateAddYears('p.effective_date', "({$yrs}) + {$bump}");
     }
 
     /**
@@ -311,26 +315,30 @@ class FollowUpController extends Controller
             ->whereRaw("{$next} BETWEEN ? AND ?", [$today, $windowEnd])
             // anniversary year index (= years from effective to that date) must
             // be within the paying term; past the term is จ่ายครบ.
-            ->whereRaw("TIMESTAMPDIFF(YEAR, p.effective_date, {$next}) BETWEEN 1 AND ".self::TERM_SQL);
+            ->whereRaw(SqlDialect::yearsBetween('p.effective_date', $next).' BETWEEN 1 AND '.self::TERM_SQL);
     }
 
     private function agingExpr(string $category, string $stage): string
     {
+        // Each arm returns a complete reference-date EXPRESSION. Multi-candidate
+        // arms wrap their fallbacks in COALESCE here; single-expression arms
+        // (no_commission, premium_due) stay bare — COALESCE needs ≥2 args, and a
+        // 1-arg COALESCE, which MySQL tolerates, is a hard error on sqlite.
         $ref = match ($category) {
-            'approval' => '(SELECT MAX(pe.occurred_at) FROM policy_events pe WHERE pe.policy_id = p.id AND pe.type IN ('.self::SUBMIT_EVENTS.')), p.app_date, p.updated_at',
-            'no_policy_no' => 'p.approved_date, p.issue_date, p.effective_date',
-            'not_delivered' => $stage === 'in_transit' ? 'p.shipped_date, p.mailing_date' : 'p.received_date, p.issue_date, p.effective_date',
-            'freelook' => $stage === 'awaiting_return' ? 'p.freelook_doc_sent_at' : 'p.freelook_doc_sent_at, p.delivered_date, p.issue_date, p.effective_date',
-            'unpaid' => 'ov.oldest_due, os.oldest_due',
+            'approval' => 'COALESCE((SELECT MAX(pe.occurred_at) FROM policy_events pe WHERE pe.policy_id = p.id AND pe.type IN ('.self::SUBMIT_EVENTS.')), p.app_date, p.updated_at)',
+            'no_policy_no' => 'COALESCE(p.approved_date, p.issue_date, p.effective_date)',
+            'not_delivered' => $stage === 'in_transit' ? 'COALESCE(p.shipped_date, p.mailing_date)' : 'COALESCE(p.received_date, p.issue_date, p.effective_date)',
+            'freelook' => $stage === 'awaiting_return' ? 'p.freelook_doc_sent_at' : 'COALESCE(p.freelook_doc_sent_at, p.delivered_date, p.issue_date, p.effective_date)',
+            'unpaid' => 'COALESCE(ov.oldest_due, os.oldest_due)',
             'premium_due' => $this->nextAnniversarySql(),
             'no_commission' => 'p.effective_date',
-            'cancelled' => 'p.cancel_date, p.updated_at',
+            'cancelled' => 'COALESCE(p.cancel_date, p.updated_at)',
             default => 'p.updated_at',
         };
 
         $today = now()->toDateString();
 
-        return "DATEDIFF('{$today}', COALESCE({$ref}))";
+        return SqlDialect::dateDiff("'{$today}'", $ref);
     }
 
     private function overdueSub(int $tenantId)
@@ -416,8 +424,15 @@ class FollowUpController extends Controller
             // overdue งวด (ov, installment policies) OR a non-installment policy
             // whose premium is still owed (os). Mirrors the ติดตามเงิน list so a
             // fully-unpaid annual policy isn't silently missing from งานค้าง.
+            // A LEGACY (migrated) policy with zero payment rows was paid before
+            // migration (it just has no PolicyPayment row) — treat it as settled,
+            // not outstanding, so it is never chased here. (The subquery's own
+            // legacy filter doesn't survive the correlated-join context on every
+            // driver, so guard it explicitly at the category level too.)
             'unpaid' => $q->whereIn('p.status', ['active', 'issued'])
-                ->where(fn ($w) => $w->whereNotNull('ov.policy_id')->orWhereNotNull('os.policy_id')),
+                ->where(fn ($w) => $w->whereNotNull('ov.policy_id')->orWhereNotNull('os.policy_id'))
+                ->where(fn ($w) => $w->where('p.imported_from_legacy', false)
+                    ->orWhereRaw(PremiumDue::PAID_COUNT_SQL.' > 0')),
             'premium_due' => $this->premiumDueBranch($q->whereIn('p.status', ['active', 'issued'])),
             'no_commission' => $q->where('p.status', 'active')
                 ->whereNotNull('p.policy_no')->where('p.policy_no', '!=', '')
@@ -446,7 +461,7 @@ class FollowUpController extends Controller
         return match ($stage) {
             'not_sent' => $q->whereNull('p.freelook_doc_sent_at'),
             'awaiting_return' => $q->whereNotNull('p.freelook_doc_sent_at'),
-            'near_end' => $q->whereBetween('p.freelook_end_date', [$today, now()->addDays(7)->toDateString()]),
+            'near_end' => $q->whereDate('p.freelook_end_date', '>=', $today)->whereDate('p.freelook_end_date', '<=', now()->addDays(7)->toDateString()),
             'no_delivery_date' => $q->whereNull('p.delivered_date'),
             default => $q,
         };

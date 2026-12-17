@@ -60,9 +60,17 @@ class EndorsementSequenceTest extends TestCase
 
     private function premium(Policy $p, float $newPremium, string $reason = 'เพิ่มทุน')
     {
+        // The endpoint moves the premium by `additionalPremium` (a positive
+        // magnitude) in the `direction` given — it does NOT read newAnnualPremium.
+        // So derive both from the intended target vs the current premium.
+        $current = (float) ($p->fresh()->annual_premium ?? 0);
+        $delta = $newPremium - $current;
+        $direction = $delta >= 0 ? 'increase' : 'decrease';
+
         return $this->postJson("/api/v1/policies/{$p->id}/endorsements/premium", [
             'reason' => $reason, 'effectiveDate' => now()->toDateString(),
-            'newAnnualPremium' => $newPremium, 'additionalPremium' => 500,
+            'direction' => $direction,
+            'additionalPremium' => abs($delta),
         ]);
     }
 
@@ -107,15 +115,24 @@ class EndorsementSequenceTest extends TestCase
 
     public function test_voiding_a_premium_endorsement_restores_the_previous_premium(): void
     {
+        // A ปรับเบี้ย (premium adjustment) does NOT move annual_premium/main_premium
+        // — those stay the policy's base figures. Instead it records a signed
+        // additional-premium (the collect/refund), tracked in endorsementPremiumTotal.
+        // Voiding an endorsement removes its additional premium; voiding all
+        // returns the running total to 0. (EndorsementController::storePremiumChange
+        // snapshots before==after on purpose.)
         $p = $this->makePolicy(['annual_premium' => 12000, 'main_premium' => 12100, 'coverage' => 500000]);
         $this->actingAsAdmin();
-        $first = $this->premium($p, 13000)->assertCreated()->json('data.id');
-        $second = $this->premium($p, 15000)->assertCreated()->json('data.id');
-        $this->assertEquals(15000, (float) $p->fresh()->annual_premium);
+        // premium() derives additionalPremium from (target − current); current is
+        // always 12000 (the base never moves), so these add +1000 then +3000.
+        $first = $this->premium($p, 13000)->assertCreated()->json('data.id');  // +1000
+        $second = $this->premium($p, 15000)->assertCreated()->json('data.id'); // +3000
+        $this->assertEquals(12000, (float) $p->fresh()->annual_premium, 'base premium is untouched by ปรับเบี้ย');
+        $this->getJson("/api/v1/policies/{$p->id}")->assertOk()->assertJsonPath('data.endorsementPremiumTotal', 4000);
 
         $this->postJson("/api/v1/policies/{$p->id}/endorsements/{$second}/void", ['reason' => 'ลูกค้ายกเลิกการเพิ่มทุน'])->assertOk();
-        $this->assertEquals(13000, (float) $p->fresh()->annual_premium);
-        $this->getJson("/api/v1/policies/{$p->id}")->assertOk()->assertJsonPath('data.endorsementPremiumTotal', 500);
+        $this->assertEquals(12000, (float) $p->fresh()->annual_premium);
+        $this->getJson("/api/v1/policies/{$p->id}")->assertOk()->assertJsonPath('data.endorsementPremiumTotal', 1000);
 
         $this->postJson("/api/v1/policies/{$p->id}/endorsements/{$first}/void", ['reason' => 'ผิดกรมธรรม์'])->assertOk();
         $fresh = $p->fresh();
@@ -131,16 +148,19 @@ class EndorsementSequenceTest extends TestCase
         $p = $this->makePolicy();
         $this->actingAsAdmin();
         $id = $this->general($p)->assertCreated()->json('data.id');
-        $prem = $this->premium($p, 14000)->assertCreated()->json('data.id');
+        $prem = $this->premium($p, 14000)->assertCreated()->json('data.id'); // +2000 additional
 
         $this->patchJson("/api/v1/policies/{$p->id}/endorsements/{$id}", ['reason' => 'แก้ชื่อผู้ขับขี่', 'detail' => 'เปลี่ยนเป็นนางสาว ข.'])->assertOk()
             ->assertJsonPath('data.seq', 1)
             ->assertJsonPath('data.payload.detail', 'เปลี่ยนเป็นนางสาว ข.');
         $this->patchJson("/api/v1/policies/{$p->id}/endorsements/{$prem}", ['reason' => 'x'])->assertStatus(422);
+        // Editing a premium endorsement rewrites its additional amount (direction
+        // required); the base annual_premium stays put — only the additional moves.
         $this->patchJson("/api/v1/policies/{$p->id}/endorsements/premium/{$prem}", [
-            'reason' => 'ปรับเบี้ย', 'effectiveDate' => now()->toDateString(), 'newAnnualPremium' => 14500, 'additionalPremium' => 400,
+            'reason' => 'ปรับเบี้ย', 'effectiveDate' => now()->toDateString(), 'direction' => 'increase', 'additionalPremium' => 400,
         ])->assertOk()->assertJsonPath('data.seq', 2);
-        $this->assertEquals(14500, (float) $p->fresh()->annual_premium);
+        $this->assertEquals(12000, (float) $p->fresh()->annual_premium);
+        $this->getJson("/api/v1/policies/{$p->id}")->assertOk()->assertJsonPath('data.endorsementPremiumTotal', 400);
 
         $this->postJson("/api/v1/policies/{$p->id}/endorsements/{$id}/void", ['reason' => 'ซ้ำ'])->assertOk();
         $this->postJson("/api/v1/policies/{$p->id}/endorsements/{$id}/void", ['reason' => 'อีกครั้ง'])->assertStatus(422)
@@ -179,10 +199,15 @@ class EndorsementSequenceTest extends TestCase
         $this->assertSame(0, PolicyEvent::query()->where('policy_id', $p->id)
             ->where('type', 'endorsement.premium_change')->count());
 
-        // With the permission, it goes through and applies the new premium.
+        // With the permission, it goes through. The ปรับเบี้ย records a +6000
+        // additional premium (base annual_premium stays 12000 by design) and the
+        // premium-change event is now present.
         $this->grant('operations', 'policies.update');
         $this->premium($p, 18000)->assertCreated();
-        $this->assertEquals(18000, (float) $p->fresh()->annual_premium);
+        $this->assertEquals(12000, (float) $p->fresh()->annual_premium);
+        $this->getJson("/api/v1/policies/{$p->id}")->assertOk()->assertJsonPath('data.endorsementPremiumTotal', 6000);
+        $this->assertSame(1, PolicyEvent::query()->where('policy_id', $p->id)
+            ->where('type', 'endorsement.premium_change')->count());
     }
 
     public function test_drafts_cannot_be_endorsed_and_other_tenants_are_hidden(): void

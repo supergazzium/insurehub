@@ -244,9 +244,9 @@ class PayoutMoneySafetyTest extends TestCase
         $batch = $this->service->createBatch((int) $this->tenant->id, '2026-03-01', '2026-03-31', $this->admin->id);
 
         $this->assertSame('PO-2603-01', $batch->reference_code);
-        // Single-month span → a single month label (no range dash). Month name
-        // language follows app locale, so assert structure not spelling.
-        $this->assertStringContainsString('2026', $batch->period_label);
+        // Single-month span → a single month label (no range dash). The label
+        // uses the Buddhist year (พ.ศ. = ค.ศ. + 543), so March 2026 → 2569.
+        $this->assertStringContainsString('2569', $batch->period_label);
         $this->assertStringNotContainsString('–', $batch->period_label);
 
         // Second batch in the same month increments.
@@ -256,16 +256,19 @@ class PayoutMoneySafetyTest extends TestCase
         $this->assertSame('PO-2603-02', $batch2->reference_code);
     }
 
-    public function test_multi_month_span_uses_a_range_label(): void
+    public function test_multi_month_span_is_named_by_the_working_month(): void
     {
         $agent = $this->payoutAgent(1);
         $this->sellAndPay($agent, premium: 20000, rate: 0.10, policyAttrs: ['created_at' => '2024-01-15 10:00:00']);
         $batch = $this->service->createBatch((int) $this->tenant->id, '2024-01-01', '2026-12-31', $this->admin->id);
 
-        // Not just "ธันวาคม 2026" — a range.
-        $this->assertStringContainsString('–', $batch->period_label);
-        $this->assertStringContainsString('2024', $batch->period_label);
-        $this->assertStringContainsString('2026', $batch->period_label);
+        // A range that spans months is NOT labelled as a range — the round is
+        // named by its WORKING MONTH, anchored to the `to` month (the same month
+        // the PO-YYMM-NN reference uses). So Dec 2026 → "รอบเดือน ธันวาคม 2569"
+        // (Buddhist year), no dash, no start-year.
+        $this->assertStringContainsString('2569', $batch->period_label);
+        $this->assertStringNotContainsString('–', $batch->period_label);
+        $this->assertStringNotContainsString('2024', $batch->period_label);
     }
 
     public function test_cancelled_batch_never_keeps_a_payment_date(): void

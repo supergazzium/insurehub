@@ -109,8 +109,14 @@ final class CustomerTier
         $sql = 'CASE';
         $bindings = [];
         foreach ($tiers as $t) {
-            $sql .= " WHEN {$totalExpr} >= ? THEN ?";
-            $bindings[] = (float) $t['min'];
+            // Inline the numeric threshold as a LITERAL rather than a bound param.
+            // PDO binds a PHP float as a STRING, and sqlite then does a text-vs-
+            // numeric comparison inside the CASE that silently fails (55000 >= ?
+            // bound 50000.0 yields NULL), so every tier fell through to ELSE NULL
+            // under the test connection. The value is an internal number (not user
+            // text) — cast to float and inline it; only the string key stays bound.
+            $min = (float) $t['min'];
+            $sql .= " WHEN {$totalExpr} >= {$min} THEN ?";
             $bindings[] = $t['key'];
         }
 

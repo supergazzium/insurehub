@@ -32,6 +32,16 @@ class BackfillCommissionReceivablesTest extends TestCase
             'id' => 1, 'tenant_id' => $this->tenantId, 'code' => 'C1', 'name' => 'Carrier 1',
             'created_at' => now(), 'updated_at' => now(),
         ]);
+        // policies.product_id / writing_agent_id are NOT NULL FKs — seed one each.
+        DB::table('products')->insert([
+            'id' => 1, 'tenant_id' => $this->tenantId, 'carrier_id' => 1,
+            'code' => 'P000001', 'name' => 'Product 1', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('agents')->insert([
+            'id' => 1, 'tenant_id' => $this->tenantId, 'agent_code' => 'AG0001',
+            'agent_type' => 'AG', 'first_name' => 'Agent', 'last_name' => '1',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
     }
 
     private function policy(array $attrs): int
@@ -45,6 +55,8 @@ class BackfillCommissionReceivablesTest extends TestCase
             ]),
             'imported_from_legacy' => true,
             'carrier_id' => 1,
+            'product_id' => 1,
+            'writing_agent_id' => 1,
             'policy_year' => 1,
             'status' => 'active',
             'created_at' => now(), 'updated_at' => now(),

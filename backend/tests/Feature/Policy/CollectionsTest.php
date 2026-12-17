@@ -121,11 +121,14 @@ class CollectionsTest extends TestCase
 
     public function test_overpayment_needs_confirmation_including_legacy_policies_already_settled(): void
     {
-        $p = $this->makePolicy();
+        // duty/vat 0: this test is about overpayment detection (over = paid − due),
+        // not tax. PremiumDue includes อากร in the bill (Bug 3), so the fixture's
+        // default ฿45 duty would make over 955 instead of the round 1000.
+        $p = $this->makePolicy(['duty_stamp' => 0, 'vat' => 0]);
         $this->pay($p, 13000)->assertStatus(409)->assertJsonPath('code', 'payment_overpay')->assertJsonPath('over', 1000);
         $this->pay($p, 13000, ['confirmOverpay' => true])->assertCreated();
 
-        $legacy = $this->makePolicy(['imported_from_legacy' => true]);
+        $legacy = $this->makePolicy(['imported_from_legacy' => true, 'duty_stamp' => 0, 'vat' => 0]);
         $this->pay($legacy, 500)->assertStatus(409)->assertJsonPath('code', 'payment_overpay');
         $this->assertSame(0, PolicyPayment::query()->where('policy_id', $legacy->id)->count());
     }

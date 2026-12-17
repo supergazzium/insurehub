@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * C-14 — relax `policies.writing_agent_id` to nullable so the wizard's
@@ -33,13 +35,22 @@ return new class extends Migration
         // Three FKs relaxed together — all three are picked in Step 1-2 of
         // the wizard and any of them may still be unset while the auto-save
         // fires on the first field blur.
-        // Raw MODIFY is MySQL-only; sqlite (test DB) is dynamically typed and
-        // its columns are already nullable unless declared NOT NULL, so this is
-        // a no-op there.
+        // These columns were created NOT NULL (foreignId()->constrained()), so the
+        // relax must run on BOTH drivers — the original "sqlite is already nullable"
+        // assumption was wrong and left the test schema NOT NULL while production
+        // (MySQL) was relaxed, diverging the two. Raw MODIFY on MySQL (fast, no
+        // table rebuild); Schema change() on sqlite (Laravel 11 rebuilds the table
+        // natively, no doctrine/dbal needed).
         if (DB::getDriverName() === 'mysql') {
             DB::statement('ALTER TABLE `policies` MODIFY `writing_agent_id` BIGINT UNSIGNED NULL');
             DB::statement('ALTER TABLE `policies` MODIFY `product_id` BIGINT UNSIGNED NULL');
             DB::statement('ALTER TABLE `policies` MODIFY `carrier_id` BIGINT UNSIGNED NULL');
+        } else {
+            Schema::table('policies', function (Blueprint $table): void {
+                $table->unsignedBigInteger('writing_agent_id')->nullable()->change();
+                $table->unsignedBigInteger('product_id')->nullable()->change();
+                $table->unsignedBigInteger('carrier_id')->nullable()->change();
+            });
         }
     }
 

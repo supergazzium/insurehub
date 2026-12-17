@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Commission;
 
 use App\Models\AuditEntry;
+use App\Support\SqlDialect;
 use App\Models\CommissionReceivable;
 use App\Models\CommissionReceiptBatch;
 use App\Models\Policy;
@@ -961,7 +962,7 @@ class CommissionReceiptService
 
         $monthly = $recBase()
             ->whereNotNull('p.effective_date')
-            ->selectRaw("DATE_FORMAT(p.effective_date, '%Y-%m') as ym")
+            ->selectRaw(SqlDialect::yearMonth('p.effective_date').' as ym')
             ->selectRaw("SUM(CASE WHEN cr.commission_type <> 'ADJ' THEN cr.expected_amount ELSE 0 END) as expected")
             ->selectRaw("SUM(CASE WHEN cr.status = 'Received' THEN cr.received_amount ELSE 0 END) as received")
             ->selectRaw("SUM(CASE WHEN cr.commission_type = 'OV' THEN cr.expected_amount ELSE 0 END) as ov_expected")

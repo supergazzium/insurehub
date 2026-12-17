@@ -49,12 +49,15 @@ class CustomerTierTest extends TestCase
     {
         [$sql, $bindings] = CustomerTier::caseSql('x', CustomerTier::normalize(CustomerTier::DEFAULTS));
 
+        // The numeric thresholds are inlined as literals (PDO binds a float as a
+        // string, which sqlite mis-compares inside the CASE); only the tier keys
+        // stay bound.
         $this->assertSame(
-            'CASE WHEN x >= ? THEN ? WHEN x >= ? THEN ? WHEN x >= ? THEN ? WHEN x >= ? THEN ? WHEN x >= ? THEN ? ELSE NULL END',
+            'CASE WHEN x >= 700001 THEN ? WHEN x >= 300001 THEN ? WHEN x >= 100001 THEN ? WHEN x >= 15001 THEN ? WHEN x >= 0 THEN ? ELSE NULL END',
             $sql,
         );
         $this->assertSame(
-            [700001.0, 'black_diamond', 300001.0, 'diamond', 100001.0, 'platinum', 15001.0, 'gold', 0.0, 'silver'],
+            ['black_diamond', 'diamond', 'platinum', 'gold', 'silver'],
             $bindings,
         );
     }
