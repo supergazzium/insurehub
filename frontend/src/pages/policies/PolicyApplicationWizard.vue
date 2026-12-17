@@ -1953,9 +1953,16 @@ function buildDraftPayload(): Record<string, unknown> {
 // ── Action buttons ────────────────────────────────────────────────────────
 
 async function ensureDraftForPayment(): Promise<void> {
-  if (draftId.value) return
   if (!form.customerId) throw new Error('customer required')
-  await saveDraftNow()
+  // Always flush any PENDING autosave before a payment — not only when the draft
+  // doesn't exist yet. The draft is created the moment a customer is picked, but
+  // fields chosen AFTER that (notably the writing agent) are only persisted by
+  // the 800ms debounced autosave. Recording a payment before that debounce fired
+  // used to save the policy with writing_agent_id still NULL, so no commission
+  // could accrue. Flushing here guarantees the latest form state (incl. the
+  // writing agent) is written before the payment is recorded.
+  window.clearTimeout(autosaveTimer)
+  await doAutosave()
   if (!draftId.value) throw new Error('draft not created')
 }
 
@@ -2795,7 +2802,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
             :placeholder="t('policyCreate.agentPlaceholder')"
             icon-class="pi-briefcase"
             :initial-label="agentPicked ? (`${agentPicked.firstName} ${agentPicked.lastName}`.trim() || agentPicked.agentCode) : ''"
-            @picked="(r) => agentPicked = r as AgentListRow | null"
+            @picked="(r) => { agentPicked = r as AgentListRow | null; scheduleAutosave() }"
           />
         </FormField>
 
