@@ -1069,7 +1069,12 @@ class ReportController extends ApiController
             ->where('p.tenant_id', $tenantId)
             ->whereNull('p.deleted_at')
             ->whereNull('pp.voided_at')
-            ->whereBetween('pp.payment_date', [$from, $to])
+            // Compare on the DATE portion so the `to` day is inclusive regardless
+            // of how the driver stores the `date`-cast column (MySQL keeps a pure
+            // DATE; sqlite writes 'Y-m-d 00:00:00', which a raw string whereBetween
+            // would sort PAST a bare 'Y-m-d' upper bound and drop same-day rows).
+            ->whereDate('pp.payment_date', '>=', $from)
+            ->whereDate('pp.payment_date', '<=', $to)
             ->orderByDesc('pp.payment_date')
             ->limit($this->perPage($request, 500, 5000))
             ->get([
