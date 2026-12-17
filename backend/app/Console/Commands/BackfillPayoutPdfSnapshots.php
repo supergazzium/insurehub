@@ -85,7 +85,7 @@ class BackfillPayoutPdfSnapshots extends Command
             ->groupBy('policy_id')
             ->select([
                 'policy_id',
-                DB::raw("GROUP_CONCAT(name SEPARATOR ', ') as rider_names"),
+                DB::raw(\App\Support\SqlDialect::groupConcat('name', ', ').' as rider_names'),
                 DB::raw('MAX(com_rate_ag) as rider_rate_ag'),
             ])
             ->get()

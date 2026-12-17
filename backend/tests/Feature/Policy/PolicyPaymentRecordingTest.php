@@ -59,7 +59,7 @@ class PolicyPaymentRecordingTest extends TestCase
 
     public function test_it_records_payee_mode_note_and_the_summary_and_activates_an_issued_policy(): void
     {
-        $p = $this->makePolicy(['status' => 'issued', 'main_premium' => 12000, 'total_premium_paid' => 12000]);
+        $p = $this->makePolicy(['status' => 'issued', 'main_premium' => 12000, 'total_premium_paid' => 12000, 'duty_stamp' => 0, 'vat' => 0]);
 
         $res = $this->pay($p, 12000, ['payMode' => 'full', 'payee' => 'insurehub'], ['note' => 'โอนเข้าบัญชีบริษัท', 'reference' => 'SLIP-001'])
             ->assertCreated();
@@ -77,7 +77,7 @@ class PolicyPaymentRecordingTest extends TestCase
 
     public function test_index_returns_the_summary_and_hides_voided_rows_unless_asked(): void
     {
-        $p = $this->makePolicy(['main_premium' => 12000, 'total_premium_paid' => 12000]);
+        $p = $this->makePolicy(['main_premium' => 12000, 'total_premium_paid' => 12000, 'duty_stamp' => 0, 'vat' => 0]);
         $this->pay($p, 5000)->assertCreated();
         $second = $this->pay($p, 4000, [], ['paymentDate' => now()->subDay()->toDateString()])->assertCreated()->json('data.0.id');
         $this->postJson("/api/v1/policies/{$p->id}/payments/{$second}/void", ['reason' => 'ลงยอดผิด'])->assertOk();
@@ -151,7 +151,7 @@ class PolicyPaymentRecordingTest extends TestCase
 
     public function test_a_discount_payment_closes_the_premium_and_is_not_chased(): void
     {
-        $p = $this->makePolicy(['main_premium' => 12000, 'total_premium_paid' => 12000, 'discount_amount' => 1500]);
+        $p = $this->makePolicy(['main_premium' => 12000, 'total_premium_paid' => 12000, 'discount_amount' => 1500, 'duty_stamp' => 0, 'vat' => 0]);
 
         $this->pay($p, 10500, ['payMode' => 'with_discount', 'adjustmentAmount' => 1500])->assertCreated()
             ->assertJsonPath('data.0.adjustmentKind', 'discount')
@@ -168,7 +168,7 @@ class PolicyPaymentRecordingTest extends TestCase
 
     public function test_pay_to_carrier_counts_as_paid_but_is_split_in_the_summary_and_report(): void
     {
-        $p = $this->makePolicy(['main_premium' => 12000, 'total_premium_paid' => 12000]);
+        $p = $this->makePolicy(['main_premium' => 12000, 'total_premium_paid' => 12000, 'duty_stamp' => 0, 'vat' => 0]);
 
         $this->pay($p, 12000, ['payee' => 'carrier'])->assertCreated()
             ->assertJsonPath('meta.status', 'paid')
@@ -183,7 +183,7 @@ class PolicyPaymentRecordingTest extends TestCase
 
     public function test_commission_deducted_by_the_agent_is_credited_and_netted_out_of_the_payout(): void
     {
-        $p = $this->mgmPolicy();
+        $p = $this->mgmPolicy(['duty_stamp' => 0, 'vat' => 0]);
 
         $this->pay($p, 18000, ['payMode' => 'less_commission', 'adjustmentAmount' => 2000])->assertCreated()
             ->assertJsonPath('data.0.adjustmentKind', 'commission_deducted')

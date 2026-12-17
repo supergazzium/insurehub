@@ -58,3 +58,46 @@ export function decomposeByFormula(gross: number, formula: TaxFormula): PremiumP
   // Absorb rounding into vat so the three parts sum back to the gross exactly.
   return { net, duty, vat: round2(g - net - duty) }
 }
+
+/**
+ * Infer which tax สูตร a policy uses from its stored premium breakdown.
+ *   duty 150 → 4, duty 20 → 3, duty 0 & vat>0 → 2, else 1.
+ * Mirrors the dialog's inferFormula so every pay path decomposes identically.
+ */
+export function inferFormula(dutyStamp: number, vat: number): TaxFormula {
+  const duty = Number(dutyStamp) || 0
+  const v = Number(vat) || 0
+  if (Math.round(duty) === 150) return 4
+  if (Math.round(duty) === 20) return 3
+  if (duty === 0 && v > 0) return 2
+  return 1
+}
+
+/**
+ * Auto-split a paid amount into เบี้ยสุทธิ / อากร / VAT using the policy's สูตร,
+ * inferred from its stored อากร/VAT. Commission is always rate × net — อากร and
+ * VAT never enter it.
+ *
+ * A policy whose stored breakdown has NO tax at all (อากร = 0 AND VAT = 0) has no
+ * สูตร to apply — the amount IS the net, so it passes straight through. Without
+ * this guard the duty>0,vat>0 fallback (สูตร 1) would fabricate a 0.4% อากร + 7%
+ * VAT out of a pure-net amount (e.g. a life งวด) and shrink the commission base.
+ */
+export function autoSplitAmount(
+  amount: number,
+  policy: { dutyStamp: number; vat: number },
+): PremiumParts {
+  const a = Number(amount) || 0
+  const duty = Number(policy.dutyStamp) || 0
+  const vat = Number(policy.vat) || 0
+  if (duty === 0 && vat === 0) return { net: round2(a), duty: 0, vat: 0 }
+  return decomposeByFormula(a, inferFormula(duty, vat))
+}
+
+/** The COMMISSION base (เบี้ยสุทธิ) for a paid amount — the net from autoSplitAmount. */
+export function commissionNetOf(
+  amount: number,
+  policy: { dutyStamp: number; vat: number },
+): number {
+  return autoSplitAmount(amount, policy).net
+}

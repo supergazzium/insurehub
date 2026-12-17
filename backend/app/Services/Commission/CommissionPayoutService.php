@@ -679,7 +679,7 @@ class CommissionPayoutService
                 ->select([
                     'policy_id',
                     DB::raw('COALESCE(SUM(com_amt_ag), 0) as rider_com_ag'),
-                    DB::raw("GROUP_CONCAT(name SEPARATOR ', ') as rider_names"),
+                    DB::raw(\App\Support\SqlDialect::groupConcat('name', ', ').' as rider_names'),
                     DB::raw('MAX(com_rate_ag) as rider_rate_ag'),
                 ])
                 ->get()

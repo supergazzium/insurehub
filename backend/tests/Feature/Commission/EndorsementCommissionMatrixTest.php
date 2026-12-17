@@ -50,6 +50,16 @@ class EndorsementCommissionMatrixTest extends TestCase
             ->orderByDesc('id')->first();
     }
 
+    /** Settle an endorsement payment so its commission accrues (Bug 4: endorsement
+     *  commission is created only when the สลักหลัง premium is actually collected). */
+    private function settleEndo(Policy $p, PolicyPayment $pay): void
+    {
+        $this->actingAsAdmin();
+        $this->postJson("/api/v1/policies/{$p->id}/payments/{$pay->id}/settle", [
+            'settledDate' => now()->toDateString(), 'method' => 'transfer',
+        ])->assertOk();
+    }
+
     private function endoCommission(Policy $p, int $agentId): float
     {
         return (float) CommissionLedger::query()
@@ -78,6 +88,9 @@ class EndorsementCommissionMatrixTest extends TestCase
         $this->assertSame(2000.0, (float) $pay->net_amount);
         $this->assertNull($pay->settled_at, 'starts pending (รอเก็บ)');
 
+        // Commission accrues only once the สลักหลัง is collected (Bug 4). Settle it.
+        $this->settleEndo($policy, $pay);
+
         // Commission: seller (direct) positive = 2000 × 0.10.
         $this->assertEqualsWithDelta(200.0, $this->endoCommission($policy, $seller->id), 0.01,
             'seller endorsement commission = net × hub→agent rate');
@@ -101,6 +114,9 @@ class EndorsementCommissionMatrixTest extends TestCase
         $pay = $this->endoPayment($policy);
         $this->assertSame(-1070.0, (float) $pay->amount, 'ลดเบี้ย → negative payment (คืนลูกค้า)');
         $this->assertNull($pay->settled_at, 'starts pending (รอคืน)');
+
+        // The clawback accrues once the refund สลักหลัง is settled (Bug 4).
+        $this->settleEndo($policy, $pay);
 
         $this->assertEqualsWithDelta(-100.0, $this->endoCommission($policy, $seller->id), 0.01,
             'seller commission clawed back −1000 × 0.10');
@@ -150,8 +166,11 @@ class EndorsementCommissionMatrixTest extends TestCase
         ]);
         $ev = $this->endorse($policy, 'increase', 2000);
 
+        // Settle so the endorsement commission actually accrues (Bug 4), THEN void.
+        $this->settleEndo($policy, $this->endoPayment($policy));
         $this->assertGreaterThan(0, CommissionLedger::query()
-            ->where('policy_id', $policy->id)->where('payout_type', CommissionLedger::TYPE_ENDORSEMENT_COMMISSION)->count());
+            ->where('policy_id', $policy->id)->where('payout_type', CommissionLedger::TYPE_ENDORSEMENT_COMMISSION)
+            ->where('status', '!=', CommissionLedger::STATUS_REVERSED)->count());
 
         $this->postJson("/api/v1/policies/{$policy->id}/endorsements/{$ev['id']}/void", ['reason' => 'ยกเลิก'])->assertOk();
 
@@ -201,9 +220,14 @@ class EndorsementCommissionMatrixTest extends TestCase
     public function test_endorsement_moves_the_policy_premium_summary(): void
     {
         $seller = $this->payoutAgent(1);
+        // duty_stamp 0: this test is about how an endorsement moves the premium
+        // SUMMARY (due/paid/outstanding), not tax. PremiumDue includes อากร in the
+        // bill (Bug 3), so the fixture's default ฿45 duty would otherwise skew the
+        // round baseline — zero it here to keep the summary math about the งวด only.
         $policy = $this->makePolicy([
             'writing_agent_id' => $seller->id, 'product_id' => $this->mgmProduct->id,
             'main_premium' => 10000, 'total_premium_paid' => 10000, 'net_premium' => 10000,
+            'duty_stamp' => 0, 'vat' => 0,
             'comm_hub_to_agent_rate' => 0.10, 'status' => 'active',
         ]);
 
@@ -263,6 +287,9 @@ class EndorsementCommissionMatrixTest extends TestCase
         ]);
 
         $this->endorse($policy, 'increase', 2000, 10, 140);
+
+        // Endorsement commission accrues on settle (Bug 4) — collect it first.
+        $this->settleEndo($policy, $this->endoPayment($policy));
 
         $rows = CommissionLedger::query()
             ->where('policy_id', $policy->id)

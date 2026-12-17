@@ -12,6 +12,7 @@ import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
 import PolicyPaymentModal, { type ExpectedPremium } from './PolicyPaymentModal.vue'
 import InstallmentPlanDialog from './InstallmentPlanDialog.vue'
 import { lastPaymentChannel, rememberPaymentChannel } from '../../utils/lastPaymentChannel'
+import { commissionNetOf } from '../../utils/premiumBreakdown'
 import { fetchReminders, type ReminderRow } from '../../api/collections'
 
 const props = defineProps<{
@@ -216,6 +217,12 @@ async function saveQuickPay(): Promise<void> {
   quickError.value = null
   try {
     const payee = props.installmentMode === 'split' ? 'carrier' : 'insurehub'
+    // Commission is rate × net premium — never the gross. Send the net for this
+    // งวด so the quick-pay button and the full dialog produce the SAME commission:
+    // a life งวด passes through (amount is already net); a non-life งวด is stripped
+    // of its VAT + อากร. Without this the backend fell back to the gross amount and
+    // over-credited commission on VAT-carrying policies. (bug 2)
+    const net = commissionNetOf(Number(q.amount), { dutyStamp: props.expected.dutyStamp, vat: props.expected.vat })
     await createPolicyPayments(props.policyId, {
       payMode: 'full',
       payee,
@@ -223,6 +230,7 @@ async function saveQuickPay(): Promise<void> {
         paymentDate: q.date,
         amount: Number(q.amount),
         method: q.method,
+        netAmount: net,
         ...(q.proofDocumentId ? { proofDocumentId: q.proofDocumentId } : {}),
         ...(q.installmentId ? { installmentId: Number(q.installmentId) } : {}),
       }],
