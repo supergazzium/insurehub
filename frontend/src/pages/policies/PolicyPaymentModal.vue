@@ -108,7 +108,6 @@ const payMode = ref<PayMode>('full')
 // clerk shouldn't touch while writing down a payment. Hide them behind an
 // "advanced" toggle, collapsed by default. The auto-inferred values still apply.
 const showAdvanced = ref(false)
-const showFullDetails = ref(false)  // #3: slip/reference/note optional disclosure
 const adjustment = ref<number | null>(null)
 const amountTouched = ref(false)
 
@@ -656,26 +655,56 @@ async function submitPayments(): Promise<void> {
                 </select>
               </div>
             </div>
-            <!-- #3: slip / reference / note are optional — hidden until needed. -->
-            <button type="button" class="mt-2 text-[11px] text-slate-400 hover:text-slate-600 inline-flex items-center gap-1"
-              @click="showFullDetails = !showFullDetails">
-              <i :class="showFullDetails ? 'pi pi-chevron-down' : 'pi pi-chevron-right'" class="text-[9px]" />
-              เพิ่มรายละเอียด (สลิป / เลขอ้างอิง / หมายเหตุ)
-            </button>
-            <div v-if="showFullDetails" class="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <!-- เบี้ยสุทธิ / อากรแสตมป์ / ภาษีมูลค่าเพิ่ม / รวมเบี้ย — always shown,
+                 explicit. Auto-filled from เงินที่ได้รับจริง via the policy's สูตร,
+                 each editable by hand. เบี้ยสุทธิ (net) is the commission base;
+                 รวมเบี้ย (total) = net + อากร + VAT and tracks เงินที่ได้รับจริง. -->
+            <div class="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
-                <label class="block text-[10px] text-slate-400 mb-0.5">สลิป / หลักฐาน</label>
+                <label class="block text-[10px] text-slate-400 mb-0.5">เบี้ยสุทธิ (ฐานค่าคอม)</label>
+                <input :value="splitOf(rows[0], commissionExtra).net"
+                  @input="rows[0].net = ($event.target as HTMLInputElement).value === '' ? null : Number(($event.target as HTMLInputElement).value); onSplitEdited(rows[0])"
+                  type="number" min="0" step="0.01" data-testid="payment-net"
+                  class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm tabular-nums focus:outline-none focus:border-brand-400" />
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-400 mb-0.5">อากรแสตมป์</label>
+                <input :value="splitOf(rows[0], commissionExtra).duty"
+                  @input="rows[0].duty = ($event.target as HTMLInputElement).value === '' ? null : Number(($event.target as HTMLInputElement).value); onSplitEdited(rows[0])"
+                  type="number" min="0" step="0.01" data-testid="payment-duty"
+                  class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm tabular-nums focus:outline-none focus:border-brand-400" />
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-400 mb-0.5">ภาษีมูลค่าเพิ่ม (VAT)</label>
+                <input :value="splitOf(rows[0], commissionExtra).vat"
+                  @input="rows[0].vat = ($event.target as HTMLInputElement).value === '' ? null : Number(($event.target as HTMLInputElement).value); onSplitEdited(rows[0])"
+                  type="number" min="0" step="0.01" data-testid="payment-vat"
+                  class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm tabular-nums focus:outline-none focus:border-brand-400" />
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-400 mb-0.5">รวมเบี้ย</label>
+                <input :value="round2((splitOf(rows[0], commissionExtra).net) + (splitOf(rows[0], commissionExtra).duty) + (splitOf(rows[0], commissionExtra).vat))"
+                  type="number" readonly tabindex="-1"
+                  class="w-full border border-slate-100 bg-slate-50 rounded-md px-2 py-1 text-sm tabular-nums text-slate-500" />
+              </div>
+            </div>
+
+            <!-- Slip upload + reference + note — always shown (no hide/show toggle),
+                 explicit. The slip sits alongside the amount fields above. -->
+            <div class="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div class="col-span-2 sm:col-span-1">
+                <label class="block text-[10px] text-slate-400 mb-0.5">แนบสลิป / หลักฐาน</label>
                 <div class="flex items-center gap-1">
-                  <label class="flex-1 min-w-0 flex items-center gap-1.5 text-xs px-2 py-1 rounded border border-slate-300 text-slate-600 hover:bg-slate-50 cursor-pointer">
+                  <label class="flex-1 min-w-0 flex items-center gap-1.5 text-xs px-2 py-1.5 rounded border border-slate-300 text-slate-600 hover:bg-slate-50 cursor-pointer">
                     <i class="pi pi-upload text-[10px]" />
-                    <span class="truncate">{{ rows[0].proofFile?.name || 'แนบไฟล์' }}</span>
+                    <span class="truncate">{{ rows[0].proofFile?.name || 'เลือกไฟล์สลิป' }}</span>
                     <input type="file" class="hidden" accept="image/jpeg,image/png,image/webp,application/pdf" data-testid="payment-proof" @change="onProofPick(0, $event)" />
                   </label>
                   <button v-if="rows[0].proofFile" type="button" class="text-slate-400 hover:text-rose-500 p-1" title="เอาไฟล์ออก" @click="clearProof(0)"><i class="pi pi-times text-[10px]" /></button>
                 </div>
               </div>
-              <div class="col-span-2">
-                <label class="block text-[10px] text-slate-400 mb-0.5">เลขอ้างอิง / เลขที่สลิป (ถ้ามี)</label>
+              <div>
+                <label class="block text-[10px] text-slate-400 mb-0.5">เลขอ้างอิง / เลขที่สลิป</label>
                 <input v-model.trim="rows[0].reference" type="text" maxlength="255" placeholder="—"
                   class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
               </div>
@@ -683,41 +712,6 @@ async function submitPayments(): Promise<void> {
                 <label class="block text-[10px] text-slate-400 mb-0.5">หมายเหตุ</label>
                 <input v-model.trim="rows[0].note" type="text" maxlength="255" placeholder="—"
                   class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
-              </div>
-            </div>
-            <!-- เบี้ยสุทธิ / อากร / VAT — auto-filled from เงินที่ได้รับจริง via the
-                 policy's สูตร, each editable by hand. เบี้ยสุทธิ (net) is the
-                 commission base. เบี้ยทั้งหมด (total) = net + อากร + VAT and tracks
-                 เงินที่ได้รับจริง. -->
-            <div v-if="rows[0].amount" class="mt-2 pt-2 border-t border-dashed border-slate-200">
-              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div>
-                  <label class="block text-[10px] text-slate-400 mb-0.5">เบี้ยสุทธิ (ฐานค่าคอม)</label>
-                  <input :value="splitOf(rows[0], commissionExtra).net"
-                    @input="rows[0].net = ($event.target as HTMLInputElement).value === '' ? null : Number(($event.target as HTMLInputElement).value); onSplitEdited(rows[0])"
-                    type="number" min="0" step="0.01" data-testid="payment-net"
-                    class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm tabular-nums focus:outline-none focus:border-brand-400" />
-                </div>
-                <div>
-                  <label class="block text-[10px] text-slate-400 mb-0.5">อากรแสตมป์</label>
-                  <input :value="splitOf(rows[0], commissionExtra).duty"
-                    @input="rows[0].duty = ($event.target as HTMLInputElement).value === '' ? null : Number(($event.target as HTMLInputElement).value); onSplitEdited(rows[0])"
-                    type="number" min="0" step="0.01" data-testid="payment-duty"
-                    class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm tabular-nums focus:outline-none focus:border-brand-400" />
-                </div>
-                <div>
-                  <label class="block text-[10px] text-slate-400 mb-0.5">ภาษีมูลค่าเพิ่ม (VAT)</label>
-                  <input :value="splitOf(rows[0], commissionExtra).vat"
-                    @input="rows[0].vat = ($event.target as HTMLInputElement).value === '' ? null : Number(($event.target as HTMLInputElement).value); onSplitEdited(rows[0])"
-                    type="number" min="0" step="0.01" data-testid="payment-vat"
-                    class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm tabular-nums focus:outline-none focus:border-brand-400" />
-                </div>
-                <div>
-                  <label class="block text-[10px] text-slate-400 mb-0.5">เบี้ยทั้งหมด</label>
-                  <input :value="round2((splitOf(rows[0], commissionExtra).net) + (splitOf(rows[0], commissionExtra).duty) + (splitOf(rows[0], commissionExtra).vat))"
-                    type="number" readonly tabindex="-1"
-                    class="w-full border border-slate-100 bg-slate-50 rounded-md px-2 py-1 text-sm tabular-nums text-slate-500" />
-                </div>
               </div>
             </div>
           </div>
