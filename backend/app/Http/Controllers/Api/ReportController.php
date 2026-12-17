@@ -301,7 +301,7 @@ class ReportController extends ApiController
             ]);
 
         if ($withWindow) {
-            $query->whereBetween('p.expiry_date', [$from, $to]);
+            $query->whereDate('p.expiry_date', '>=', $from)->whereDate('p.expiry_date', '<=', $to);
         }
 
         return $query;
@@ -1020,7 +1020,7 @@ class ReportController extends ApiController
             ->leftJoin('carriers as ca', 'ca.id', '=', 'p.carrier_id')
             ->where('p.tenant_id', $tenantId)
             ->whereNull('p.deleted_at')
-            ->whereBetween('p.mailing_date', [$from, $to])
+            ->whereDate('p.mailing_date', '>=', $from)->whereDate('p.mailing_date', '<=', $to)
             ->orderBy('p.mailing_date')
             ->limit($this->perPage($request, 500, 2000))
             ->get([

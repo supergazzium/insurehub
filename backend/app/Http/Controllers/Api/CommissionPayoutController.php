@@ -619,7 +619,8 @@ class CommissionPayoutController extends Controller
             ->where('commission_payout_payees.tenant_id', $this->tenantId($request))
             ->where('commission_payout_payees.wht_form', $data['form'])
             ->where('b.status', CommissionPayoutBatch::STATUS_PAID)
-            ->whereBetween('b.payment_date', [$start->toDateString(), $end->toDateString()])
+            ->whereDate('b.payment_date', '>=', $start->toDateString())
+            ->whereDate('b.payment_date', '<=', $end->toDateString())
             ->orderBy('commission_payout_payees.cert_no')
             ->select('commission_payout_payees.*')
             ->get();

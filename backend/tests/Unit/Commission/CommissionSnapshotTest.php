@@ -8,7 +8,7 @@ use App\Models\Policy;
 use App\Models\ProductCommissionBand;
 use App\Models\ProductCommissionRate;
 use App\Services\Commission\CommissionSnapshot;
-use PHPUnit\Framework\TestCase;
+use Tests\TestCase;
 
 /**
  * C-20: the frozen-commission snapshot must read back the same rate rows and

@@ -453,7 +453,7 @@ class FollowUpController extends Controller
         return match ($stage) {
             'not_sent' => $q->whereNull('p.freelook_doc_sent_at'),
             'awaiting_return' => $q->whereNotNull('p.freelook_doc_sent_at'),
-            'near_end' => $q->whereBetween('p.freelook_end_date', [$today, now()->addDays(7)->toDateString()]),
+            'near_end' => $q->whereDate('p.freelook_end_date', '>=', $today)->whereDate('p.freelook_end_date', '<=', now()->addDays(7)->toDateString()),
             'no_delivery_date' => $q->whereNull('p.delivered_date'),
             default => $q,
         };
