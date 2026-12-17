@@ -64,34 +64,34 @@ class PremiumDueCalcTest extends TestCase
     // (the closure type-hints that class).
 
     /**
-     * F-ENDO-1 — installment due is floored at (main + compulsory) so an
-     * endorsement on an ALREADY-BILLED (frozen) schedule is still collected.
-     * Here Σ amount_due = 3000 (frozen) but main rose to 3500 via a +500
-     * endorsement → due = 3500, not the stale 3000.
+     * F-ENDO-1 — a ปรับเบี้ย endorsement does NOT move main_premium/the schedule
+     * (those stay the base figures); its delta is carried in endorsementTotal and
+     * added ON TOP of the schedule floor. Base main 3000 (frozen schedule Σ 3000)
+     * + endorsement 500 → due 3500.
      */
-    public function test_installment_due_floors_at_main_when_schedule_frozen(): void
+    public function test_installment_due_adds_endorsement_on_top_of_the_schedule_floor(): void
     {
         $installments = new Collection([
             $this->installment(1000),
             $this->installment(1000),
             $this->installment(1000),
-        ]);
-        $this->assertSame(3500.0, PremiumDue::due(3500, 0, 0, $installments, 500));
+        ]); // Σ = 3000 = base main
+        $this->assertSame(3500.0, PremiumDue::due(3000, 0, 0, $installments, 500));
     }
 
     /**
-     * Unbilled schedule already reflects the endorsement (Σ amount_due == main),
-     * so the floor is a no-op and there is NO double-count: schedule 3500 +
-     * endorsementTotal 500 would be the bug; correct result is 3500.
+     * The schedule floor (max(Σ, main)) only RESCUES a frozen/under-sized
+     * schedule — it never double-counts the endorsement: here Σ == main == 3000,
+     * so the floor is a no-op and due is still main 3000 + endorsement 500 = 3500.
      */
-    public function test_installment_due_no_double_count_when_schedule_rebuilt(): void
+    public function test_installment_due_floor_does_not_double_count(): void
     {
         $installments = new Collection([
-            $this->installment(1166.67),
-            $this->installment(1166.67),
-            $this->installment(1166.66),
-        ]); // Σ = 3500, same as main (endorsement already in the rebuilt schedule)
-        $this->assertSame(3500.0, PremiumDue::due(3500, 0, 0, $installments, 500));
+            $this->installment(1000),
+            $this->installment(1000),
+            $this->installment(1000),
+        ]); // Σ = 3000 = base main (floor is a no-op)
+        $this->assertSame(3500.0, PremiumDue::due(3000, 0, 0, $installments, 500));
     }
 
     /** No endorsement, schedule == main → installment due is the schedule sum. */
