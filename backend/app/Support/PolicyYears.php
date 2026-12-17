@@ -39,15 +39,20 @@ final class PolicyYears
             $policyYear = max(1, (int) $source->policy_year) + 1;
         }
 
-        // ปีของลูกค้า (customer_year) tracks act_year (the พ.ร.บ. year): a renewal
-        // bumps the act year by 1, so customer_year follows. Prefer the policy's
-        // own act_year when set; else carry the source's customer_year forward;
-        // else fall back to the customer-history ordinal for a brand-new policy.
-        $customerYear = (int) ($policy->act_year ?? 0) > 0
-            ? (int) $policy->act_year
-            : ($source?->customer_year !== null
-                ? (int) $source->customer_year + 1
-                : self::customerYearFromHistory($policy));
+        // ปีของลูกค้า (customer_year): a RENEWAL always bumps the source's
+        // customer_year by 1 — including when the renewal changes product/carrier
+        // (which resets policy_year to 1 but must NOT reset the customer's year
+        // lineage). The source takes precedence over this policy's own act_year so
+        // a reset act_year (=1) can't wipe the carried-forward year. Only a
+        // brand-new (non-renewal) policy falls back to act_year, then to the
+        // customer-history ordinal.
+        if ($source?->customer_year !== null) {
+            $customerYear = (int) $source->customer_year + 1;
+        } elseif ((int) ($policy->act_year ?? 0) > 0) {
+            $customerYear = (int) $policy->act_year;
+        } else {
+            $customerYear = self::customerYearFromHistory($policy);
+        }
 
         return ['policyYear' => $policyYear, 'customerYear' => $customerYear];
     }
