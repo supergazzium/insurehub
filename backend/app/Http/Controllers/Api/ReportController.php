@@ -664,9 +664,9 @@ class ReportController extends ApiController
             ->where('p.tenant_id', $tenantId)
             ->whereNull('p.deleted_at')
             ->whereNotNull('p.app_date')
-            ->whereBetween(DB::raw("DATE_FORMAT(p.app_date, '%Y-%m')"), [$fromMonth, $toMonth])
+            ->whereBetween(DB::raw(SqlDialect::yearMonth('p.app_date')), [$fromMonth, $toMonth])
             ->select([
-                DB::raw("DATE_FORMAT(p.app_date, '%Y-%m') as month"),
+                DB::raw(SqlDialect::yearMonth('p.app_date').' as month'),
                 'a.agent_code',
                 DB::raw("CONCAT_WS(' ', a.first_name, a.last_name) as agent_name"),
                 DB::raw('COUNT(*) as apps_written'),
@@ -678,7 +678,7 @@ class ReportController extends ApiController
                 // read from there. See PR-D.
                 DB::raw('0 as commission_ag_total'),
             ])
-            ->groupBy(DB::raw("DATE_FORMAT(p.app_date, '%Y-%m'), a.agent_code, a.first_name, a.last_name"))
+            ->groupBy(DB::raw(SqlDialect::yearMonth('p.app_date').', a.agent_code, a.first_name, a.last_name'))
             ->orderBy('month', 'desc')
             ->orderBy('premium_total', 'desc')
             ->limit($this->perPage($request, 200, 1000))
@@ -764,12 +764,12 @@ class ReportController extends ApiController
             ->whereNull('p.deleted_at')
             ->whereNotNull('p.app_date')
             ->select([
-                DB::raw("DATE_FORMAT(p.app_date, '%Y-%m') as month"),
+                DB::raw(SqlDialect::yearMonth('p.app_date').' as month'),
                 'p.new_or_renew as kind',
                 DB::raw('COUNT(*) as policies'),
                 DB::raw('SUM(COALESCE(p.annual_premium, 0)) as premium_total'),
             ])
-            ->groupBy(DB::raw("DATE_FORMAT(p.app_date, '%Y-%m'), p.new_or_renew"))
+            ->groupBy(DB::raw(SqlDialect::yearMonth('p.app_date').', p.new_or_renew'))
             ->orderBy('month', 'desc')
             ->limit(1000)
             ->get();

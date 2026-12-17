@@ -107,6 +107,14 @@ final class SqlDialect
             : "DATE_ADD($dateExpr, INTERVAL ($yearsExpr) YEAR)";
     }
 
+    /** Format a date expression as 'YYYY-MM'. MySQL DATE_FORMAT / sqlite strftime. */
+    public static function yearMonth(string $dateExpr, ?string $connection = null): string
+    {
+        return self::isSqlite($connection)
+            ? "strftime('%Y-%m', $dateExpr)"
+            : "DATE_FORMAT($dateExpr, '%Y-%m')";
+    }
+
     /** Portable conditional: MySQL IF(c,a,b) / sqlite CASE WHEN c THEN a ELSE b END. */
     public static function ifThen(string $cond, string $then, string $else, ?string $connection = null): string
     {
