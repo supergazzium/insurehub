@@ -3383,26 +3383,6 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       </p>
     </section>
 
-    <!-- :main-premium = main + Σ riders (mainPlusRiderTotal), matching
-         InstallmentSchedule::plan(). Passing form.mainPremium alone dropped a
-         life policy's rider premiums from each งวด of the plan preview. -->
-    <PolicyPaymentPanel
-      :key="paymentPanelKey"
-      :policy-id="draftId"
-      :disabled="!form.customerId"
-      :expected="expectedPremium"
-      :carrier-label="carrierLabel"
-      :installment-count="Number(form.installmentCount) || 1"
-      :frequency-label="t(`policyCreate.premiumModes.${form.premiumMode}`)"
-      :main-premium="mainPlusRiderTotal"
-      :compulsory-premium="Number(form.compulsoryPremium) || 0"
-      :installment-mode="form.installmentMode"
-      :premium-mode="form.premiumMode"
-      :type-of-paid="loadedTypeOfPaid"
-      :allowed-modes="premiumModeOptions"
-      :ensure-draft="ensureDraftForPayment"
-      @changed="onPaymentsChanged"
-    />
 
     <!-- ── Section: การรับกรมธรรม์และจัดส่ง (received + delivery) ────────── -->
     <section class="card p-5">
@@ -3559,6 +3539,33 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       </FormField>
     </section>
     </fieldset>
+
+
+    <!-- Payments live OUTSIDE the edit <fieldset> — recording a payment,
+         settling a งวด, or voiding one is a post-issuance operation that
+         must work on a locked (view-mode) policy without clicking แก้ไข.
+         The panel is self-contained (own API calls + own disabled gating).
+         (sibling of the Bug 10b endorsement-section move) -->
+    <!-- :main-premium = main + Σ riders (mainPlusRiderTotal), matching
+         InstallmentSchedule::plan(). Passing form.mainPremium alone dropped a
+         life policy's rider premiums from each งวด of the plan preview. -->
+    <PolicyPaymentPanel
+      :key="paymentPanelKey"
+      :policy-id="draftId"
+      :disabled="!form.customerId"
+      :expected="expectedPremium"
+      :carrier-label="carrierLabel"
+      :installment-count="Number(form.installmentCount) || 1"
+      :frequency-label="t(`policyCreate.premiumModes.${form.premiumMode}`)"
+      :main-premium="mainPlusRiderTotal"
+      :compulsory-premium="Number(form.compulsoryPremium) || 0"
+      :installment-mode="form.installmentMode"
+      :premium-mode="form.premiumMode"
+      :type-of-paid="loadedTypeOfPaid"
+      :allowed-modes="premiumModeOptions"
+      :ensure-draft="ensureDraftForPayment"
+      @changed="onPaymentsChanged"
+    />
 
     <!-- Bug 10b — endorsement section lives OUTSIDE the edit <fieldset> so the
          "ทำสลักหลัง" button works on an in-force policy without clicking แก้ไข
