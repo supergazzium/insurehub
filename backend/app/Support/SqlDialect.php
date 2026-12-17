@@ -82,6 +82,40 @@ final class SqlDialect
     }
 
     /**
+     * Whole completed years from date $a to date $b (MySQL TIMESTAMPDIFF(YEAR,…)).
+     * Both are date/datetime SQL expressions. On sqlite: year delta minus 1 when
+     * $b's month-day precedes $a's (an incomplete final year), matching MySQL.
+     */
+    public static function yearsBetween(string $a, string $b, ?string $connection = null): string
+    {
+        if (! self::isSqlite($connection)) {
+            return "TIMESTAMPDIFF(YEAR, $a, $b)";
+        }
+
+        return "(CAST(strftime('%Y', $b) AS INTEGER) - CAST(strftime('%Y', $a) AS INTEGER)"
+            ." - (CASE WHEN strftime('%m-%d', $b) < strftime('%m-%d', $a) THEN 1 ELSE 0 END))";
+    }
+
+    /**
+     * Add a (possibly expression-valued) number of whole years to a date.
+     * MySQL DATE_ADD(d, INTERVAL (expr) YEAR) / sqlite DATE(d, (expr)||' years').
+     */
+    public static function dateAddYears(string $dateExpr, string $yearsExpr, ?string $connection = null): string
+    {
+        return self::isSqlite($connection)
+            ? "DATE($dateExpr, ($yearsExpr) || ' years')"
+            : "DATE_ADD($dateExpr, INTERVAL ($yearsExpr) YEAR)";
+    }
+
+    /** Portable conditional: MySQL IF(c,a,b) / sqlite CASE WHEN c THEN a ELSE b END. */
+    public static function ifThen(string $cond, string $then, string $else, ?string $connection = null): string
+    {
+        return self::isSqlite($connection)
+            ? "(CASE WHEN $cond THEN $then ELSE $else END)"
+            : "IF($cond, $then, $else)";
+    }
+
+    /**
      * Add (or subtract, with a negative $days) whole days to a date expression.
      * MySQL DATE_ADD(expr, INTERVAL n DAY) / sqlite DATE(expr, '+n day').
      */

@@ -17,6 +17,7 @@ final class EndorsementRecorder
         'endorsement.premium_change',   // ปรับเบี้ย (เพิ่ม/ลด)
         'endorsement.coverage_change',  // เปลี่ยนความคุ้มครอง
         'endorsement.date_change',      // เปลี่ยนวันที่คุ้มครอง
+        'endorsement.other',            // อื่น ๆ (เช่น แก้ที่อยู่) — generic/misc สลักหลัง
     ];
 
     public static function record(Policy $policy, string $type, array $payload, ?int $userId, ?callable $apply = null): PolicyEvent
