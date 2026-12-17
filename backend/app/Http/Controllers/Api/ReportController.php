@@ -231,7 +231,10 @@ class ReportController extends ApiController
             ->whereNotNull('ref_app_to_id')
             ->select(
                 'ref_app_to_id',
-                DB::raw('COUNT(*) as any_children'),
+                // Count only LIVE children — a cancelled/rejected/deleted renewal
+                // must NOT keep the source stuck at "renewed" (its stage reverts
+                // to not_started when the renewal is cancelled).
+                DB::raw("SUM(CASE WHEN deleted_at IS NULL AND status NOT IN ('cancelled','rejected') THEN 1 ELSE 0 END) as any_children"),
                 DB::raw("MAX(CASE WHEN deleted_at IS NULL AND status NOT IN ('cancelled','rejected') THEN id END) as live_child_id"),
             )
             ->groupBy('ref_app_to_id');
@@ -309,8 +312,11 @@ class ReportController extends ApiController
 
     private function onlyFollowupDue(Builder $q): void
     {
+        // Compare the DATE portion so a next-followup dated TODAY is "due" — a raw
+        // datetime (…00:00:00) string-compared against a bare CURDATE() would sort
+        // past it and drop same-day rows on drivers that store the time.
         $q->whereNotNull('lf.next_followup_at')
-            ->whereRaw('lf.next_followup_at <= '.SqlDialect::currentDate())
+            ->whereRaw(SqlDialect::dateOf('lf.next_followup_at').' <= '.SqlDialect::currentDate())
             ->whereNull('rn.live_child_id');
     }
 

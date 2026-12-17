@@ -274,8 +274,13 @@ class RenewalFlowTest extends TestCase
         $this->assertSame('not_started', $stage());
         $id = $this->postJson('/api/v1/policies/draft', $this->draftPayload($source))->assertCreated()->json('data.id');
         $this->assertSame('renewed', $stage());
+        // Cancelling the renewal child drops the source out of "renewed" (no live
+        // child). It does NOT fall all the way back to not_started — starting the
+        // renewal logged an append-only touchpoint, so the stage reflects that the
+        // renewal WAS worked: it reverts to "contacted" (see renewalStage's
+        // started-then-cancelled branch), not to not_started.
         Policy::findOrFail($id)->update(['status' => 'cancelled']);
-        $this->assertSame('not_started', $stage());
+        $this->assertSame('contacted', $stage());
     }
 
     public function test_submitting_a_renewal_requires_confirming_the_new_terms(): void

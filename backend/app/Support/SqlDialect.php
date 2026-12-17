@@ -107,6 +107,13 @@ final class SqlDialect
             : "DATE_ADD($dateExpr, INTERVAL ($yearsExpr) YEAR)";
     }
 
+    /** The DATE part of a date/datetime expression. DATE(x) is valid on both
+     *  MySQL and sqlite; wrapped here so the intent reads clearly at call sites. */
+    public static function dateOf(string $expr): string
+    {
+        return "DATE($expr)";
+    }
+
     /** Format a date expression as 'YYYY-MM'. MySQL DATE_FORMAT / sqlite strftime. */
     public static function yearMonth(string $dateExpr, ?string $connection = null): string
     {
