@@ -58,3 +58,41 @@ export function decomposeByFormula(gross: number, formula: TaxFormula): PremiumP
   // Absorb rounding into vat so the three parts sum back to the gross exactly.
   return { net, duty, vat: round2(g - net - duty) }
 }
+
+/**
+ * Infer which tax สูตร a policy uses from its stored premium breakdown.
+ *   duty 150 → 4, duty 20 → 3, duty 0 & vat>0 → 2, else 1.
+ * Mirrors the dialog's inferFormula so every pay path decomposes identically.
+ */
+export function inferFormula(dutyStamp: number, vat: number): TaxFormula {
+  const duty = Number(dutyStamp) || 0
+  const v = Number(vat) || 0
+  if (Math.round(duty) === 150) return 4
+  if (Math.round(duty) === 20) return 3
+  if (duty === 0 && v > 0) return 2
+  return 1
+}
+
+/**
+ * The COMMISSION base (เบี้ยสุทธิ, net of VAT + อากร) for a single paid amount.
+ *
+ * Commission is always rate × net premium — VAT and stamp duty never enter it.
+ *
+ * - A SCHEDULED installment on a policy WITHOUT VAT (life) is already pure net:
+ *   its amount is the premium for that งวด (stamp/VAT live outside the schedule),
+ *   so it passes straight through.
+ * - A VAT-carrying (non-life) policy stores its installment amount VAT-inclusive
+ *   (main_premium = net + vat + duty), so even a scheduled งวด must be decomposed
+ *   back to net — otherwise the commission base is inflated by the VAT + duty.
+ * - An ad-hoc (non-scheduled) amount is always treated as gross and decomposed.
+ */
+export function commissionNetOf(
+  amount: number,
+  policy: { dutyStamp: number; vat: number },
+  scheduled = false,
+): number {
+  const a = Number(amount) || 0
+  const hasVat = (Number(policy.vat) || 0) > 0
+  if (scheduled && !hasVat) return round2(a)
+  return decomposeByFormula(a, inferFormula(policy.dutyStamp, policy.vat)).net
+}

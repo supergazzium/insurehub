@@ -7,7 +7,7 @@ import {
 } from '../../api/policies'
 import { ApiError } from '../../api/client'
 import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
-import { decomposeByFormula, type PremiumParts, type TaxFormula } from '../../utils/premiumBreakdown'
+import { decomposeByFormula, inferFormula as inferFormulaShared, type PremiumParts, type TaxFormula } from '../../utils/premiumBreakdown'
 import { calcInstallment, INSTALLMENT_MODES, type InstallmentMode, type InstallmentResult } from '../../utils/installmentCalc'
 
 export interface ExpectedPremium {
@@ -43,12 +43,9 @@ const instCompulsory = ref<number>(0)
 const instCount = ref<number>(2)
 
 function inferFormula(): TaxFormula {
-  const duty = props.expected.dutyStamp || 0
-  const vat = props.expected.vat || 0
-  if (Math.round(duty) === 150) return 4
-  if (Math.round(duty) === 20) return 3
-  if (duty === 0 && vat > 0) return 2
-  return 1
+  // Shared with the quick-pay path (PolicyPaymentPanel) so every pay route
+  // decomposes identically — single source of truth in premiumBreakdown.ts.
+  return inferFormulaShared(props.expected.dutyStamp || 0, props.expected.vat || 0)
 }
 const taxFormula = ref<TaxFormula>(inferFormula())
 // Tax formula is auto-inferred (inferFormula) and no longer picked in the UI —
