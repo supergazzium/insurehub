@@ -179,7 +179,8 @@ class FollowUpController extends Controller
                 'clawback' => $r->cancel_check_clawback,
                 'carrierDeduct' => $r->cancel_check_carrier_deduct,
             ],
-            'oldestDueDate' => $r->oldest_due,
+            // Date only (strip any time component the driver's date-cast adds).
+            'oldestDueDate' => $r->oldest_due !== null ? substr((string) $r->oldest_due, 0, 10) : null,
             'overdueCount' => $r->overdue_count !== null ? (int) $r->overdue_count : 0,
             'overdueAmount' => $r->overdue_amount !== null ? round((float) $r->overdue_amount, 2) : 0.0,
             // ทวงเบี้ยรายปี — surfaced for the premium_due category.
@@ -423,8 +424,15 @@ class FollowUpController extends Controller
             // overdue งวด (ov, installment policies) OR a non-installment policy
             // whose premium is still owed (os). Mirrors the ติดตามเงิน list so a
             // fully-unpaid annual policy isn't silently missing from งานค้าง.
+            // A LEGACY (migrated) policy with zero payment rows was paid before
+            // migration (it just has no PolicyPayment row) — treat it as settled,
+            // not outstanding, so it is never chased here. (The subquery's own
+            // legacy filter doesn't survive the correlated-join context on every
+            // driver, so guard it explicitly at the category level too.)
             'unpaid' => $q->whereIn('p.status', ['active', 'issued'])
-                ->where(fn ($w) => $w->whereNotNull('ov.policy_id')->orWhereNotNull('os.policy_id')),
+                ->where(fn ($w) => $w->whereNotNull('ov.policy_id')->orWhereNotNull('os.policy_id'))
+                ->where(fn ($w) => $w->where('p.imported_from_legacy', false)
+                    ->orWhereRaw(PremiumDue::PAID_COUNT_SQL.' > 0')),
             'premium_due' => $this->premiumDueBranch($q->whereIn('p.status', ['active', 'issued'])),
             'no_commission' => $q->where('p.status', 'active')
                 ->whereNotNull('p.policy_no')->where('p.policy_no', '!=', '')
