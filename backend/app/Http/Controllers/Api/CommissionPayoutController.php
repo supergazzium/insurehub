@@ -236,7 +236,11 @@ class CommissionPayoutController extends Controller
                 $byAgent[$key] = [
                     'agentId' => $item->agent_id ? (string) $item->agent_id : null,
                     'agentCode' => $item->agent_code,
-                    'agentName' => trim(($item->agent->first_name ?? '') . ' ' . ($item->agent->last_name ?? '')),
+                    // Frozen payee_name snapshot (captured at create) so a later
+                    // agent rename/kind-change never rewrites this batch's shown
+                    // name; live agent only for legacy items without the snapshot.
+                    'agentName' => $item->payee_name
+                        ?: trim(($item->agent->first_name ?? '') . ' ' . ($item->agent->last_name ?? '')),
                     'vatType' => $item->vat_type,
                     'itemCount' => 0,
                     'commission' => 0.0,

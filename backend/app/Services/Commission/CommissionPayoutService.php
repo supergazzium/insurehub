@@ -1203,6 +1203,15 @@ class CommissionPayoutService
                 'note' => $note,
             ]);
 
+            // Snapshot the payee identity (name / kind / tax id) onto each item at
+            // CREATE time so a later agent edit (individual→corporate, name change)
+            // never retroactively rewrites a batch already in flight. One lookup
+            // for every beneficiary on the batch.
+            $payeeAgents = \App\Models\Agent::query()
+                ->whereIn('id', $lines->pluck('beneficiaryAgentId')->filter()->unique()->all())
+                ->get(['id', 'kind', 'first_name', 'last_name', 'juristic_name', 'tax_id', 'id_card'])
+                ->keyBy('id');
+
             $byAgent = [];
             $total = 0.0;
             $consumeLedgerIds = [];
@@ -1211,6 +1220,8 @@ class CommissionPayoutService
                 $vatType = $line['vatType'];
                 $itemVat = self::vatFor($amount, $vatType);
                 $wht = round($amount * self::WHT_RATE, 2);
+                $payeeAgent = $payeeAgents->get((int) $line['beneficiaryAgentId']);
+                $payeeIsCorp = ($payeeAgent?->kind ?? 'individual') === 'corporate';
 
                 // Premium / rate / product snapshot columns the PDF renders
                 // (เบี้ย, ค่าคอม%, product/rider). snapshotColumns() builds them
@@ -1233,6 +1244,11 @@ class CommissionPayoutService
                         'source_agent_id' => $line['sourceAgentId'],
                         'agent_code' => $line['agentCode'],
                         'vat_type' => $vatType,
+                        'payee_name' => $payeeIsCorp
+                            ? $payeeAgent?->juristic_name
+                            : trim(($payeeAgent?->first_name ?? '').' '.($payeeAgent?->last_name ?? '')),
+                        'payee_kind' => $payeeAgent?->kind ?? 'individual',
+                        'payee_tax_id' => $payeeIsCorp ? $payeeAgent?->tax_id : $payeeAgent?->id_card,
                         'vat_amount' => $itemVat,
                         'snapshot_base_premium' => round((float) ($line['raw']->main_premium ?? 0), 2),
                         'snapshot_agent_commission' => $amount,
@@ -2596,8 +2612,13 @@ class CommissionPayoutService
             ? round((float) $agentRow->net_transfer, 2)
             : round($sumCommA + $bonus - $otherDeduct - $whtTaxTotal, 2);
 
+        // Frozen name, in order of authority: the agent-row snapshot, then the
+        // item's payee_name snapshot (captured at create time), then — only for
+        // legacy items with neither — the live agent. This keeps a batch's printed
+        // name stable after a later agent edit (individual→corporate / rename).
         $agentName = $agentRow?->agent_name
-            ?: ($first->agent ? trim("{$first->agent->first_name} {$first->agent->last_name}") : '');
+            ?: ($first->payee_name
+                ?: ($first->agent ? trim("{$first->agent->first_name} {$first->agent->last_name}") : ''));
 
         $v2 = $this->v2StatementExtras($batch, $agentId, $agentCode, $doc);
 
@@ -2681,7 +2702,11 @@ class CommissionPayoutService
         $rows = [];
         foreach ($items as $it) {
             $cust = $it->policy?->customer;
-            $agentName = $it->agent ? trim("{$it->agent->first_name} {$it->agent->last_name}") : '';
+            // Prefer the item's payee_name snapshot (frozen at create time) so a
+            // later agent edit never rewrites an existing batch's export; fall back
+            // to the live agent only for legacy items that predate the snapshot.
+            $agentName = $it->payee_name
+                ?: ($it->agent ? trim("{$it->agent->first_name} {$it->agent->last_name}") : '');
             $rows[] = [
                 'application_no' => $it->policy?->application_no,
                 'policy_no' => $it->policy?->policy_no,
