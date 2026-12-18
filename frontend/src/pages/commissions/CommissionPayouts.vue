@@ -72,15 +72,6 @@ function clearFilter(): void {
   void load()
 }
 
-function openAgent(a: AgentOutstandingRow): void {
-  if (!a.agentId) return
-  router.push({
-    name: 'agent-payout-detail',
-    params: { agentId: a.agentId },
-    query: { from: fromDate.value || undefined, to: toDate.value || undefined, kind: kind.value },
-  })
-}
-
 // ── Bulk selection → create batch (30–50 agents at a time) ──────────────
 const selected = ref<Set<string>>(new Set())
 // Only agents with a payable id + non-zero amount are selectable.
@@ -167,7 +158,7 @@ onMounted(load)
     <header class="mb-5">
       <h1 class="text-xl font-semibold text-slate-800">ทำจ่ายค่าคอม — ตัวแทน</h1>
       <p class="mt-1 text-sm text-slate-500">
-        เลือกตัวแทนหลายคน (30–50) เพื่อสร้างรอบจ่ายพร้อมกัน แล้วสร้างเอกสารและบันทึกจ่ายทีละตัวแทน · หรือคลิกชื่อเพื่อทำจ่ายรายตัว
+        เลือกตัวแทนหลายคน (30–50) เพื่อสร้างรอบจ่ายพร้อมกัน แล้วสร้างเอกสารและบันทึกจ่ายทีละตัวแทนในรอบจ่าย
       </p>
     </header>
 
@@ -289,7 +280,6 @@ onMounted(load)
             <th class="px-4 py-3">VAT</th>
             <th class="px-4 py-3 text-right">รายการ</th>
             <th class="px-4 py-3 text-right">ยอดค้างจ่าย</th>
-            <th class="px-4 py-3"></th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100">
@@ -309,8 +299,8 @@ onMounted(load)
                 @change="toggleAgent(a)"
               />
             </td>
-            <td class="cursor-pointer px-4 py-3 font-medium text-slate-700" @click="openAgent(a)">{{ a.agentCode ?? '—' }}</td>
-            <td class="cursor-pointer px-4 py-3 text-slate-700" @click="openAgent(a)">{{ a.agentName }}</td>
+            <td class="px-4 py-3 font-medium text-slate-700">{{ a.agentCode ?? '—' }}</td>
+            <td class="px-4 py-3 text-slate-700">{{ a.agentName }}</td>
             <td class="px-4 py-3 text-xs text-slate-500">
               {{ a.vatType === '3' ? 'รวม VAT' : a.vatType === '2' ? 'บวก VAT' : 'ไม่มี' }}
             </td>
@@ -318,7 +308,6 @@ onMounted(load)
             <td class="px-4 py-3 text-right font-semibold" :class="a.amount > 0 ? 'text-emerald-700' : 'text-slate-400'">
               ฿{{ money(a.amount) }}
             </td>
-            <td class="cursor-pointer px-4 py-3 text-right" @click="openAgent(a)"><i class="pi pi-chevron-right text-slate-300" /></td>
           </tr>
         </tbody>
       </table>

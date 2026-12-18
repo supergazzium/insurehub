@@ -184,16 +184,6 @@ class PayoutMoneySafetyTest extends TestCase
         $this->assertSame('APPROVED', $approved->status);
     }
 
-    public function test_payAgent_one_shot_requires_self_approve(): void
-    {
-        $agent = $this->payoutAgent(1);
-        $this->sellAndPay($agent, premium: 20000, rate: 0.10);
-
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessageMatches('/อนุมัติรอบที่ตัวเองสร้าง/');
-        $this->service->payAgent((int) $this->tenant->id, $agent->id, now()->toDateString(), 'REF', $this->admin->id);
-    }
-
     // ── 1E: pre-receipt gate (carrier must have remitted) ─────────────────
 
     public function test_policy_not_received_from_carrier_is_not_payable_when_gate_on(): void

@@ -1124,38 +1124,6 @@ class CommissionPayoutService
     }
 
     /**
-     * Pay a single agent in one action: snapshot that agent's eligible items
-     * into a fresh single-agent batch, approve it, and mark it paid — all
-     * atomically. The batch stays as the audit + double-pay record behind the
-     * scenes. Returns the paid batch.
-     */
-    public function payAgent(
-        int $tenantId,
-        int $agentId,
-        string $paymentDate,
-        ?string $reference,
-        ?int $userId,
-        ?string $from = null,
-        ?string $to = null,
-        ?string $note = null,
-        bool $allowSelfApprove = false,
-        string $kind = self::KIND_DIRECT,
-    ): CommissionPayoutBatch {
-        // One user does create→approve→pay in one shot, so this path INHERENTLY
-        // self-approves — it requires the payouts.self_approve capability.
-        if (! $allowSelfApprove) {
-            throw new RuntimeException('จ่ายทันที (สร้าง+อนุมัติ+จ่ายในคนเดียว) ต้องมีสิทธิ์ "อนุมัติรอบที่ตัวเองสร้าง" — ไม่งั้นให้สร้างรอบแล้วให้คนอื่นอนุมัติ');
-        }
-
-        return DB::transaction(function () use ($tenantId, $agentId, $paymentDate, $reference, $userId, $from, $to, $note, $kind): CommissionPayoutBatch {
-            $batch = $this->createBatch($tenantId, $from, $to, $userId, $note, $agentId, null, null, $kind);
-            $batch = $this->approveBatch($batch, $userId, allowSelfApprove: true);
-
-            return $this->markPaid($batch, $paymentDate, $reference, $userId);
-        });
-    }
-
-    /**
      * Snapshot the eligible items into a new DRAFT batch.
      *
      * The batch spans many agents (the monthly run pays 30–50 at once). Pass

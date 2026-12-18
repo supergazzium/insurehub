@@ -219,13 +219,11 @@ class CommissionPayoutV2Test extends TestCase
 
         Sanctum::actingAs($this->roleUser('sales_support'));
         $this->getJson('/api/v1/commission-payout-batches/by-agent')->assertForbidden();
-        $this->postJson("/api/v1/commission-payout-batches/by-agent/{$seller->id}/pay", ['paymentDate' => '2026-10-05'])->assertForbidden();
 
         Sanctum::actingAs($this->roleUser('finance'));
         $this->getJson('/api/v1/commission-payout-batches/by-agent')->assertOk()->assertJsonPath('agents.0.netAmount', 1940);
         $this->getJson("/api/v1/commission-payout-batches/by-agent/{$seller->id}")->assertOk()
             ->assertJsonPath('meta.canPay', true)->assertJsonPath('meta.canOverride', false);
-        $this->postJson("/api/v1/commission-payout-batches/by-agent/{$seller->id}/pay", ['paymentDate' => '2026-10-05'])->assertOk();
         $this->postJson("/api/v1/policies/{$this->makePolicy()->id}/payout-override", ['reason' => 'x'])->assertForbidden();
     }
 

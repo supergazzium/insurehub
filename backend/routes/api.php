@@ -169,7 +169,6 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     // routes so "by-agent" is not captured as a batch id.
     Route::get('commission-payout-batches/by-agent', [CommissionPayoutController::class, 'byAgent']);
     Route::get('commission-payout-batches/by-agent/{agent}', [CommissionPayoutController::class, 'agentDetail'])->whereNumber('agent');
-    Route::post('commission-payout-batches/by-agent/{agent}/pay', [CommissionPayoutController::class, 'payAgent'])->whereNumber('agent');
     // History / management reads — MUST precede the {batch} routes so these
     // static paths are not captured as a batch id.
     Route::get('commission-payout-batches/history', [CommissionPayoutController::class, 'history']);
