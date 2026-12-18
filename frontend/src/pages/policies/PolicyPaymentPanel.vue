@@ -9,6 +9,7 @@ import {
 import { ApiError } from '../../api/client'
 import { fmtDate, fmtDateTime } from '../../util/dateFormat'
 import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
+import DateInput from '../../components/DateInput.vue'
 import PolicyPaymentModal, { type ExpectedPremium } from './PolicyPaymentModal.vue'
 import InstallmentPlanDialog from './InstallmentPlanDialog.vue'
 import { lastPaymentChannel, rememberPaymentChannel } from '../../utils/lastPaymentChannel'
@@ -680,8 +681,8 @@ async function submitSettle(): Promise<void> {
         </p>
         <div class="mt-3 grid grid-cols-2 gap-3">
           <label class="block text-xs font-medium text-slate-700">วันที่ {{ settleIsRefund ? 'คืนเงิน' : 'รับเงิน' }} <span class="text-rose-500">*</span>
-            <input v-model="settleForm.date" type="date" data-testid="settle-date"
-              class="mt-1 w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+            <DateInput v-model="settleForm.date" data-testid="settle-date"
+              :input-class="'mt-1 w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400'" />
           </label>
           <label class="block text-xs font-medium text-slate-700">ช่องทาง
             <select v-model="settleForm.method" class="mt-1 w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm">
@@ -734,8 +735,8 @@ async function submitSettle(): Promise<void> {
           <div class="grid grid-cols-2 gap-3">
             <div>
               <label class="mb-1 block text-xs text-slate-500">วันที่ชำระ</label>
-              <input v-model="quickPay.date" type="date"
-                class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none" />
+              <DateInput v-model="quickPay.date"
+                :input-class="'w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none'" />
             </div>
             <div>
               <label class="mb-1 block text-xs text-slate-500">ช่องทาง</label>
