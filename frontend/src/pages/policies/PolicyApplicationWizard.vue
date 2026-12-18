@@ -3269,6 +3269,31 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
           <i :class="['pi text-[10px]', showAllVectorYears ? 'pi-chevron-up' : 'pi-chevron-down']" />
           {{ showAllVectorYears ? 'ย่อ — แสดงเฉพาะปีปัจจุบัน' : 'แสดงค่าคอมทุกปี (6 ปี)' }}
         </button>
+
+        <!-- OV (Override) — extra carrier → hub income (company revenue, not paid
+             out). A single flat override even on life (vector) products; the
+             per-year grid above omits it, so without this the OV field vanished
+             on life policies ("OV หาย"). -->
+        <div class="mt-3 rounded-lg border border-slate-200 p-3 max-w-md">
+          <p class="text-xs font-medium text-slate-600 mb-2">ค่าคอม OV (Override)</p>
+          <p class="text-[10px] text-slate-400 -mt-1.5 mb-2">ค่าคอมส่วนเพิ่มที่บริษัทประกันจ่ายให้ InsureHub (รายได้บริษัท ไม่จ่ายออก)</p>
+          <div class="grid grid-cols-2 gap-2">
+            <FormField :label="t('policyCreate.commissionRatePct')">
+              <div class="relative">
+                <input
+                  :value="form.commCarrierToHubOvRate !== null ? +(form.commCarrierToHubOvRate * 100).toFixed(3) : null"
+                  @input="onCommRatePct('commCarrierToHubOvRate', ($event.target as HTMLInputElement).value)"
+                  type="number" min="0" max="100" step="0.01"
+                  class="w-full border border-slate-200 rounded-lg pl-3 pr-7 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
+                <span class="absolute right-2.5 top-1.5 text-xs text-slate-400">%</span>
+              </div>
+            </FormField>
+            <FormField :label="t('policyCreate.commissionAmount')">
+              <MoneyInput v-model="form.commCarrierToHubOvAmount" @update:model-value="touched.commCarrierToHubOvAmount = true"
+                :input-class="'w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400'" />
+            </FormField>
+          </div>
+        </div>
       </div>
 
       <!-- Flat products: single rate + amount per direction. -->
