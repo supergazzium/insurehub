@@ -176,7 +176,6 @@ const routes: RouteRecordRaw[] = [
       // History MUST precede :id so "history" is not captured as a batch id.
       { path: 'commissions/payouts/history', name: 'commission-payout-history', component: () => import('../pages/commissions/PayoutHistory.vue'), meta: { moduleKey: 'commission-payout-history' } },
       { path: 'commissions/payouts/:id', name: 'commission-payout-detail', component: () => import('../pages/commissions/CommissionPayoutDetail.vue'), meta: { moduleKey: 'commission-payout' } },
-      { path: 'commissions/payouts/agent/:agentId', name: 'agent-payout-detail', component: () => import('../pages/commissions/AgentPayoutDetail.vue'), meta: { moduleKey: 'commission-payout' } },
       { path: 'commissions/receipts', name: 'commission-receipts', component: () => import('../pages/commissions/CommissionReceipts.vue'), meta: { moduleKey: 'commission-receipt' } },
       { path: 'accounting/wht', name: 'wht-report', component: () => import('../pages/accounting/WhtReport.vue'), meta: { moduleKey: 'wht-report' } },
       { path: 'settings/import-failures', name: 'settings-import-failures', component: ImportFailures, meta: { moduleKey: 'import-failures' } },

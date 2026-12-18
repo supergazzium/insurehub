@@ -105,43 +105,6 @@ class CommissionPayoutController extends Controller
         return response()->json($result);
     }
 
-    /**
-     * POST /commission-payout-batches/by-agent/{agent}/pay
-     * Pay one agent — snapshots their eligible items into a fresh single-agent
-     * batch, approves, and marks paid, atomically. Returns the paid batch.
-     */
-    public function payAgent(Request $request, int $agent): JsonResponse
-    {
-        Gate::authorize('payouts.mark_paid');
-        $data = $request->validate([
-            'paymentDate' => ['required', 'date'],
-            'reference' => ['nullable', 'string', 'max:128'],
-            'fromDate' => ['nullable', 'date'],
-            'toDate' => ['nullable', 'date', 'after_or_equal:fromDate'],
-            'note' => ['nullable', 'string', 'max:255'],
-            'kind' => ['nullable', 'in:direct,referral'],
-        ]);
-
-        try {
-            $batch = $this->service->payAgent(
-                $this->tenantId($request),
-                $agent,
-                $data['paymentDate'],
-                $data['reference'] ?? null,
-                $request->user()?->id,
-                $data['fromDate'] ?? null,
-                $data['toDate'] ?? null,
-                $data['note'] ?? null,
-                (bool) $request->user()?->can('payouts.self_approve'),
-                $data['kind'] ?? 'direct',
-            );
-        } catch (RuntimeException $e) {
-            return response()->json(['message' => $e->getMessage()], 422);
-        }
-
-        return response()->json(['data' => $this->batchRow($batch)]);
-    }
-
     /** GET /commission-payout-batches */
     public function index(Request $request): JsonResponse
     {

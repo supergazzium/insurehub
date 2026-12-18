@@ -145,13 +145,6 @@ export function fetchAgentOutstandingDetail(agentId: string, fromDate?: string, 
     `commission-payout-batches/by-agent/${agentId}${buildQuery({ fromDate, toDate, kind })}`,
   )
 }
-/** Pay one agent — creates a single-agent batch, approves, marks paid. */
-export function payAgent(
-  agentId: string,
-  payload: { paymentDate: string; reference?: string; fromDate?: string; toDate?: string; note?: string; kind?: PayoutKind },
-) {
-  return api.post<{ data: BatchRow }>(`commission-payout-batches/by-agent/${agentId}/pay`, payload)
-}
 export function fetchPayoutBatches(status?: BatchStatus | 'all') {
   return api.get<{ data: BatchRow[] }>(`commission-payout-batches${buildQuery({ status })}`)
 }
