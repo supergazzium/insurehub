@@ -484,3 +484,15 @@ export interface PolicyEventRow {
 export function fetchPolicyEvents(policyId: string) {
   return api.get<{ data: PolicyEventRow[] }>(`policies/${policyId}/events`)
 }
+
+/** POST /policies/{id}/events — record a lifecycle transition. The backend
+ *  validates the (from → to) transition against its matrix, writes a
+ *  policy_events history row, and applies the status change atomically (so a
+ *  failed save leaves the status untouched). Returns the refreshed policy, or
+ *  a pending-change envelope when 2-tier verify is on. */
+export function postPolicyEvent(policyId: string, type: string, payload: Record<string, unknown> = {}) {
+  return api.post<{ data: Policy; meta?: { pendingChange?: unknown } }>(
+    `policies/${policyId}/events`,
+    { type, ...(Object.keys(payload).length ? { payload } : {}) },
+  )
+}
