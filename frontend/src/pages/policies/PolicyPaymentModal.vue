@@ -7,6 +7,7 @@ import {
 } from '../../api/policies'
 import { ApiError } from '../../api/client'
 import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
+import DateInput from '../../components/DateInput.vue'
 import { autoSplitAmount, inferFormula as inferFormulaShared, type PremiumParts, type TaxFormula } from '../../utils/premiumBreakdown'
 import { calcInstallment, INSTALLMENT_MODES, type InstallmentMode, type InstallmentResult } from '../../utils/installmentCalc'
 
@@ -644,8 +645,8 @@ async function submitPayments(): Promise<void> {
               </div>
               <div>
                 <label class="block text-[10px] text-slate-400 mb-0.5">วันที่ชำระ</label>
-                <input v-model="rows[0].date" type="date" :max="today"
-                  class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
+                <DateInput v-model="rows[0].date" :max="today"
+                  :input-class="'w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400'" />
               </div>
               <div>
                 <label class="block text-[10px] text-slate-400 mb-0.5">ช่องทาง</label>

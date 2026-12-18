@@ -9,6 +9,7 @@ import { ApiError } from '../../api/client'
 import { fmtDate } from '../../util/dateFormat'
 import PolicyPaymentModal from './PolicyPaymentModal.vue'
 import PolicyPeriodBadge from '../../components/PolicyPeriodBadge.vue'
+import DateInput from '../../components/DateInput.vue'
 import { useAuthStore } from '../../stores/auth'
 import { createPolicyPayments } from '../../api/policies'
 import { paymentMethodLabel } from '../../utils/paymentTypes'
@@ -345,8 +346,8 @@ onMounted(load)
           <div class="grid grid-cols-2 gap-3">
             <div>
               <label class="mb-1 block text-xs text-slate-500">วันที่ชำระ</label>
-              <input v-model="quickPay.date" type="date"
-                class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none" />
+              <DateInput v-model="quickPay.date"
+                :input-class="'w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none'" />
             </div>
             <div>
               <label class="mb-1 block text-xs text-slate-500">ช่องทาง</label>
