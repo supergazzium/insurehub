@@ -1686,18 +1686,6 @@ onBeforeUnmount(() => { hubChannel?.close(); hubChannel = null })
 let autosaveTimer: number | undefined
 const autosaving = ref(false)
 
-function scheduleAutosave(): void {
-  if (!form.customerId) return  // wait until step-1 has minimum content
-  // Skip while hydrateFromDraft is populating the form — otherwise the
-  // first PATCH re-writes the same values we just loaded, and worse,
-  // the settling cascade watchers (insureType → carriers → productId
-  // clearing) can wipe risk data mid-load.
-  if (hydrating.value) return
-  if (verifyLocked.value || holdForVerify.value) return
-  window.clearTimeout(autosaveTimer)
-  autosaveTimer = window.setTimeout(() => { void doAutosave() }, 800)
-}
-
 async function doAutosave(): Promise<void> {
   if (autosaving.value) return
   autosaving.value = true
@@ -1818,9 +1806,14 @@ function reportSaveError(e: unknown): void {
   error.value = e instanceof Error ? e.message : String(e)
 }
 
-// Deep-watch the form to trigger autosave. Vue's reactive tracks nested
-// changes so this fires on any input.
-watch(form, scheduleAutosave, { deep: true })
+// EXPLICIT-SAVE ONLY — no autosave on field edits. The operator asked for a
+// deliberate "บันทึก" step so a stray keystroke or date-pick can never write
+// to the policy unintentionally (e.g. วันที่อนุมัติ/ได้รับ autosaving before
+// the clerk meant to commit). Saving happens only through the bottom action
+// bar (saveDraftNow / saveAsQuotation / savePolicyNow) and the flows that must
+// persist first (ensureDraftForPayment, saveAsQuotation's draft bootstrap),
+// all of which call doAutosave()/updatePolicy() themselves. The deep-form
+// watcher and the per-field autosave triggers are intentionally removed.
 
 // ── Payload builders ─────────────────────────────────────────────────────
 
@@ -2091,10 +2084,10 @@ async function saveAsQuotation(): Promise<void> {
  *       loadProductsForCarrier so the cascade dropdowns render the
  *       selected values (a <select> can't display an orphan value).
  *
- *  Race condition: the autosave watcher fires on every form mutation.
- *  We suppress it during hydration by holding a `hydrating` flag and
- *  short-circuiting scheduleAutosave() when it's set. (`hydrating` itself
- *  is declared near the top — the premium-mode watchers read it at setup.)
+ *  `hydrating` flag: held true while this runs so the cascade watchers
+ *  (insureType → carriers → productId) and other field watchers don't act on
+ *  half-loaded state. (`hydrating` is declared near the top — the premium-mode
+ *  watchers read it at setup.)
  */
 
 /** @param renewMode when true, prefill a NEW renewal draft from this policy:
@@ -2829,7 +2822,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
             :placeholder="t('policyCreate.agentPlaceholder')"
             icon-class="pi-briefcase"
             :initial-label="agentPicked ? (`${agentPicked.firstName} ${agentPicked.lastName}`.trim() || agentPicked.agentCode) : ''"
-            @picked="(r) => { agentPicked = r as AgentListRow | null; scheduleAutosave() }"
+            @picked="(r) => { agentPicked = r as AgentListRow | null }"
           />
         </FormField>
 
