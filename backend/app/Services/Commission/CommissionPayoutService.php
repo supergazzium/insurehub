@@ -131,7 +131,18 @@ class CommissionPayoutService
 
         return $q
             ->whereIn('p.status', self::VISIBLE_STATUSES)
-            // Not already marked paid on the agent leg.
+            // Not already paid on the agent leg. TWO signals mean "paid":
+            //   1. agent_rebate_status = 'paid' — set by THIS system's payout.
+            //   2. agent_receive_date IS NOT NULL — the LEGACY system already
+            //      paid the agent (migrated Rebate_Rec_Date_AG). The migrated
+            //      book carries NUMERIC legacy statuses ('1','3','5','11',…),
+            //      none of which equals 'paid', so without the receive-date
+            //      guard the entire historical book (~4,865 policies, all
+            //      policy-sourced with no ledger) resurfaced as payable and
+            //      "สร้างรอบจ่ายทั้งหมด" would re-pay commission the old system
+            //      already settled. A policy is payable only when the agent has
+            //      NOT yet received it.
+            ->whereNull('r.agent_receive_date')
             ->where(function ($w): void {
                 $w->whereNull('r.agent_rebate_status')
                     ->orWhere('r.agent_rebate_status', '')
