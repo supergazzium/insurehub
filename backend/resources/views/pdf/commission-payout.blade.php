@@ -104,8 +104,9 @@
         <th rowspan="2" style="width:3%">ลำดับ</th>
         <th rowspan="2" style="width:8%">เลขที่<br/>ใบสมัคร</th>
         <th rowspan="2" style="width:6%">วันที่<br/>แจ้งงาน</th>
-        <th rowspan="2" style="width:13%">ชื่อผู้เอาประกัน</th>
-        <th rowspan="2" style="width:14%">สัญญาเพิ่มเติม</th>
+        <th rowspan="2" style="width:11%">ชื่อผู้เอาประกัน</th>
+        <th rowspan="2" style="width:11%">ชื่อสินค้า</th>
+        <th rowspan="2" style="width:12%">สัญญาเพิ่มเติม</th>
         <th colspan="2">เบี้ยประกัน</th>
         <th colspan="2">ค่าคอม</th>
         <th colspan="2">ยอดหัก (B)</th>
@@ -131,6 +132,7 @@
         <td class="c">{{ $r['applicationNo'] ?: '—' }}</td>
         <td class="c">{{ $r['policyDate'] ?: '—' }}</td>
         <td>{{ $r['customerName'] ?: '—' }}</td>
+        <td>{{ $r['productName'] ?: '—' }}</td>
         <td>{{ $r['riderName'] ?: '—' }}</td>
         <td class="num">{{ $money($r['netPremium']) }}</td>
         <td class="num">{{ $money($r['totalPremium']) }}</td>

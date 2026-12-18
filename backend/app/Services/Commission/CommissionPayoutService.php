@@ -639,16 +639,32 @@ class CommissionPayoutService
      * @param  array{main: float, rider: float, base: float, source: string}  $amt
      * @return array<string, mixed>
      */
-    private function snapshotColumns(object $row, array $amt): array
+    private function snapshotColumns(object $row, array $amt, string $lineType = 'base'): array
     {
         $itemCommission = $amt['main'] + $amt['rider'];
-        // เบี้ยประกัน — net = main premium leg; total = full premium paid (fallbacks).
-        $net = (float) ($row->main_premium ?? 0);
-        $total = (float) ($row->total_premium_paid ?? $row->annual_premium ?? $row->main_premium ?? 0);
-        // policies has no stored agent-commission rate column; derive the main
-        // rate from commission ÷ net premium (fraction). Rider rate comes from
-        // the policy_riders subquery.
-        $mainRate = ($net > 0 && $amt['main'] > 0) ? round($amt['main'] / $net, 4) : null;
+        // The PDF shows the เบี้ย and % the commission was computed ON. For a
+        // ledger-sourced line (endorsement / override / referral) that base is
+        // the ledger's own base_premium (e.g. an endorsement DELTA of 12,000),
+        // NOT the full policy main_premium (120,000) — and its rate is the
+        // ledger's rate_applied, not commission ÷ policy premium. Using the
+        // policy premium here printed the whole-policy เบี้ย on every สลักหลัง
+        // row and back-solved a wrong % (so an A4 PDF summed 480,000 for a
+        // 120,000 policy). Only the policy-sourced base (direct) line uses
+        // main_premium.
+        $isLedgerLine = $lineType !== 'base';
+        if ($isLedgerLine) {
+            $net = (float) ($row->ledger_base_premium ?? 0);
+            $total = $net;
+            $mainRate = $row->ledger_rate_applied !== null ? (float) $row->ledger_rate_applied : null;
+        } else {
+            // เบี้ยประกัน — net = main premium leg; total = full premium paid (fallbacks).
+            $net = (float) ($row->main_premium ?? 0);
+            $total = (float) ($row->total_premium_paid ?? $row->annual_premium ?? $row->main_premium ?? 0);
+            // policies has no stored agent-commission rate column; derive the main
+            // rate from commission ÷ net premium (fraction). Rider rate comes from
+            // the policy_riders subquery.
+            $mainRate = ($net > 0 && $amt['main'] > 0) ? round($amt['main'] / $net, 4) : null;
+        }
 
         return [
             'snapshot_net_premium' => round($net, 2),
@@ -1226,7 +1242,7 @@ class CommissionPayoutService
                     $this->snapshotColumns($line['raw'], [
                         'main' => $amount,
                         'rider' => (float) ($line['riderCommission'] ?? 0),
-                    ]),
+                    ], $line['lineType'] ?? 'base'),
                     [
                         'batch_id' => $batch->id,
                         'tenant_id' => $tenantId,
@@ -1243,7 +1259,12 @@ class CommissionPayoutService
                         'payee_kind' => $payeeAgent?->kind ?? 'individual',
                         'payee_tax_id' => $payeeIsCorp ? $payeeAgent?->tax_id : $payeeAgent?->id_card,
                         'vat_amount' => $itemVat,
-                        'snapshot_base_premium' => round((float) ($line['raw']->main_premium ?? 0), 2),
+                        // Bug: the base the commission was computed on — the
+                        // ledger's own base for a สลักหลัง/override/referral line
+                        // (the delta), the policy premium for a direct line.
+                        // `baseUsed` already resolves this per line (ledger_base
+                        // for ledger lines, main_premium for direct).
+                        'snapshot_base_premium' => round((float) ($line['baseUsed'] ?? $line['raw']->main_premium ?? 0), 2),
                         'snapshot_agent_commission' => $amount,
                         'snapshot_rider_commission' => round((float) ($line['riderCommission'] ?? 0), 2),
                         'snapshot_wht_rate' => self::WHT_RATE,
@@ -2482,7 +2503,7 @@ class CommissionPayoutService
             : ['override', 'referral', 'endorsement'];
 
         $items = $batch->items()
-            ->with(['policy:id,policy_no,application_no,created_at,customer_id', 'policy.customer:id,first_name,last_name', 'agent:id,agent_code,first_name,last_name,vat_type,has_vat,vat_mode'])
+            ->with(['policy:id,policy_no,application_no,created_at,customer_id,product_id', 'policy.customer:id,first_name,last_name', 'policy.product:id,name', 'agent:id,agent_code,first_name,last_name,vat_type,has_vat,vat_mode'])
             ->where('item_status', '!=', CommissionPayoutBatchItem::ITEM_EXCLUDED)
             ->when($agentId !== null, fn ($q) => $q->where('agent_id', $agentId))
             ->when($agentId === null && $agentCode !== null, fn ($q) => $q->where('agent_code', $agentCode))
@@ -2552,6 +2573,7 @@ class CommissionPayoutService
                 'policyNo' => $it->policy?->policy_no,
                 'policyDate' => $it->policy?->created_at?->format('d/m/Y'),
                 'customerName' => $custName,
+                'productName' => $it->policy?->product?->name,
                 'riderName' => $it->snapshot_rider_name,
                 'netPremium' => (float) $it->snapshot_net_premium,
                 'totalPremium' => (float) $it->snapshot_total_premium,
