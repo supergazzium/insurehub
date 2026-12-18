@@ -85,6 +85,12 @@ class PolicyRequest extends FormRequest
             'commOverride.hubToAgent' => ['sometimes', 'nullable', 'array'],
             'commOverride.carrierToHub' => ['sometimes', 'nullable', 'array'],
             'commOverride.*.*' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:1'],
+            // OV reconciliation fields persisted onto policy_rebates (actual OV
+            // paid, its status and date — edited from the policy page's OV box).
+            'rebateOv' => ['sometimes', 'nullable', 'array'],
+            'rebateOv.actualOv' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'rebateOv.ovStatus' => ['sometimes', 'nullable', 'string', 'max:32'],
+            'rebateOv.ovDate' => ['sometimes', 'nullable', 'date'],
             // Dates.
             'quoteDate' => ['sometimes', 'nullable', 'date'],
             'appDate' => ['sometimes', 'nullable', 'date'],

@@ -992,6 +992,30 @@ class PolicyController extends ApiController
                 ]);
             }
         }
+        // OV reconciliation fields live on policy_rebates (one row per policy),
+        // but the operator edits them from the policy page's OV box. Upsert only
+        // the keys the request actually sent so an edit to one field never nulls
+        // the others. comm_carrier_to_hub_ov_* (the calculated OV rate+amount)
+        // live on `policies` and are handled by toModel()/fill() already.
+        if (array_key_exists('rebateOv', $data) && is_array($data['rebateOv'])) {
+            $ov = $data['rebateOv'];
+            $updates = [];
+            if (array_key_exists('actualOv', $ov)) {
+                $updates['actual_ov'] = $ov['actualOv'];
+            }
+            if (array_key_exists('ovStatus', $ov)) {
+                $updates['ov_status'] = $ov['ovStatus'] !== '' ? $ov['ovStatus'] : null;
+            }
+            if (array_key_exists('ovDate', $ov)) {
+                $updates['ov_date'] = $ov['ovDate'] ?: null;
+            }
+            if ($updates !== []) {
+                $policy->rebate()->updateOrCreate(
+                    ['policy_id' => $policy->id],
+                    array_merge($updates, ['tenant_id' => $policy->tenant_id]),
+                );
+            }
+        }
     }
 
     private function authorizeTenant(Request $request, Policy $policy): void

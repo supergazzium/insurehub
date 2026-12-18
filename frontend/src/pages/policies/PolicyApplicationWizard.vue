@@ -166,6 +166,15 @@ const policyStatuses = ref<PolicyStatusRow[]>([])
 const statusOptions = computed(() =>
   policyStatuses.value.filter((s): s is PolicyStatusRow & { code: string } => !!s.code),
 )
+
+// OV (rebate) status codes migrated from the legacy lu_agent_rebate_status
+// lookup: 1 = จ่ายแล้ว, 2 = ไม่ต้องทำจ่ายค่าคอม, 3 = Internal.
+const OV_STATUS_OPTIONS = [
+  { value: '', label: '— ไม่ระบุ —' },
+  { value: '1', label: 'จ่ายแล้ว' },
+  { value: '2', label: 'ไม่ต้องทำจ่ายค่าคอม' },
+  { value: '3', label: 'Internal' },
+]
 async function loadPolicyStatuses(): Promise<void> {
   if (policyStatuses.value.length) return
   try { policyStatuses.value = (await fetchPolicyStatuses()).data } catch { /* silent */ }
@@ -486,8 +495,14 @@ const form = reactive({
   commCarrierToHubRate: null as number | null,
   commCarrierToHubAmount: null as number | null,
   // OV (Override) — extra carrier→hub income (company revenue, not paid out).
+  // Rate + amount are the CALCULATED OV (what we should get). The three fields
+  // below are the reconciliation copy from policy_rebates: the OV actually paid,
+  // its status, and its date — editable, so staff can reconcile paid vs calc.
   commCarrierToHubOvRate: null as number | null,
   commCarrierToHubOvAmount: null as number | null,
+  ovActual: null as number | null,
+  ovStatus: '' as string,
+  ovDate: '' as string,
   commHubToAgentRate: null as number | null,
   commHubToAgentAmount: null as number | null,
   // C-22: full per-year override vector (life). band form:
@@ -1990,6 +2005,12 @@ function buildDraftPayload(): Record<string, unknown> {
     commHubToAgentRate: form.commHubToAgentRate,
     commHubToAgentAmount: form.commHubToAgentAmount,
     commOverride: form.commOverride,
+    // OV reconciliation (persisted onto policy_rebates by the controller).
+    rebateOv: {
+      actualOv: form.ovActual,
+      ovStatus: form.ovStatus || null,
+      ovDate: form.ovDate || null,
+    },
     notes: form.notes || null,
     internalNote: form.internalNote || null,
     // การรับกรมธรรม์ (received from carrier) — when the "done" box is off we
@@ -2408,6 +2429,12 @@ async function hydrateFromDraft(id: string, renewMode = false, preset?: Record<s
         })
       }
     }
+
+    // OV reconciliation fields from policy_rebates (actual OV paid, status, date).
+    const reb = p.rebate as { actualOv?: number | null; ovStatus?: string | null; ovDate?: string | null } | null | undefined
+    form.ovActual = reb?.actualOv ?? null
+    form.ovStatus = reb?.ovStatus ?? ''
+    form.ovDate = reb?.ovDate ?? ''
 
     // C-22: hydrate the per-year override vector; mark touched so create-mode
     // seeding won't overwrite it.
@@ -3443,6 +3470,24 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
                 :input-class="'w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400'" />
             </FormField>
           </div>
+          <!-- Reconciliation: OV actually paid vs the calculated amount above,
+               with the migrated status + date. All editable (persist onto
+               policy_rebates). -->
+          <div class="mt-2 border-t border-slate-100 pt-2 grid grid-cols-2 gap-2">
+            <FormField label="OV จ่ายจริง">
+              <MoneyInput v-model="form.ovActual"
+                :input-class="'w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400'" />
+            </FormField>
+            <FormField label="สถานะ OV">
+              <select v-model="form.ovStatus"
+                class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:border-brand-400">
+                <option v-for="o in OV_STATUS_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
+              </select>
+            </FormField>
+            <FormField label="วันที่ OV">
+              <DateInput v-model="form.ovDate" />
+            </FormField>
+          </div>
         </div>
       </div>
 
@@ -3487,6 +3532,24 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
             <FormField :label="t('policyCreate.commissionAmount')">
               <MoneyInput v-model="form.commCarrierToHubOvAmount" @update:model-value="touched.commCarrierToHubOvAmount = true"
                 :input-class="'w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400'" />
+            </FormField>
+          </div>
+          <!-- Reconciliation: OV actually paid vs the calculated amount above,
+               with the migrated status + date. All editable (persist onto
+               policy_rebates). -->
+          <div class="mt-2 border-t border-slate-100 pt-2 grid grid-cols-2 gap-2">
+            <FormField label="OV จ่ายจริง">
+              <MoneyInput v-model="form.ovActual"
+                :input-class="'w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400'" />
+            </FormField>
+            <FormField label="สถานะ OV">
+              <select v-model="form.ovStatus"
+                class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:border-brand-400">
+                <option v-for="o in OV_STATUS_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
+              </select>
+            </FormField>
+            <FormField label="วันที่ OV">
+              <DateInput v-model="form.ovDate" />
             </FormField>
           </div>
         </div>
