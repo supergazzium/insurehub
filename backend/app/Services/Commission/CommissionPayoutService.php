@@ -28,16 +28,19 @@ use RuntimeException;
  */
 class CommissionPayoutService
 {
-    /** Statuses that count a policy as "approved" for payout eligibility. */
-    private const APPROVED_STATUSES = ['active', 'issued'];
+    /** Statuses that count a policy as "approved" for payout eligibility.
+     *  'approved' = underwriting-approved (อนุมัติแล้ว), payable like issued/active. */
+    private const APPROVED_STATUSES = ['active', 'issued', 'approved'];
 
     // Bug 8a — statuses VISIBLE on the payout page. Approved ones can be
-    // payable; pre-approval ones (quotation/submitted) are shown only as
-    // "waiting — รออนุมัติ" so their commission isn't invisible, but they can
-    // never become payable until approved.
-    private const PRE_APPROVAL_STATUSES = ['quotation', 'submitted'];
+    // payable; pre-approval ones (draft/quotation/submitted) are shown only as
+    // "waiting — รออนุมัติกรมธรรม์" so their commission isn't invisible, but
+    // they can never become payable until approved. 'draft' MUST be here: a
+    // draft with a recorded payment accrues commission ledgers, and if it were
+    // omitted the whole case vanished from the page (not even in "รอเงื่อนไข").
+    private const PRE_APPROVAL_STATUSES = ['draft', 'quotation', 'submitted'];
 
-    private const VISIBLE_STATUSES = ['active', 'issued', 'quotation', 'submitted'];
+    private const VISIBLE_STATUSES = ['active', 'issued', 'approved', 'draft', 'quotation', 'submitted'];
 
     /** Value written to policy_rebates.agent_rebate_status when a batch is paid. */
     public const PAID_STATUS = 'paid';
@@ -291,7 +294,7 @@ class CommissionPayoutService
                 // on the payout line instead of always showing the full annual.
                 'commission_ledgers.base_premium as ledger_base_premium',
                 'commission_ledgers.rate_applied as ledger_rate_applied',
-                'p.policy_no', 'p.application_no', 'p.created_at as policy_created_at',
+                'p.policy_no', 'p.application_no', 'p.created_at as policy_created_at', 'p.status as policy_status',
                 'p.main_premium', 'p.annual_premium', 'p.total_premium_paid', 'p.discount_amount', 'p.credit_card_fee',
                 'a.agent_code', 'a.has_vat', 'a.vat_mode', 'a.vat_type', 'a.kind as agent_kind',
                 DB::raw("CONCAT_WS(' ', a.first_name, a.last_name) as agent_name"),
@@ -320,8 +323,15 @@ class CommissionPayoutService
             $gate = $gates[(int) $r->policy_id] ?? null;
             $hasOverride = ($gate['override'] ?? null) !== null;
             $gateReasons = $hasOverride ? [] : ($gate['gates'] ?? []);
+            // A pre-approval policy (draft / quotation / submitted) is never
+            // payable even on the ledger (upline) path — mirror collectPolicyLines
+            // so an upline's override/referral on an unapproved sale is shown as
+            // "waiting — รออนุมัติกรมธรรม์", not paid out early. An explicit
+            // payout override still bypasses (it clears gateReasons above).
+            $pendingApproval = ! $hasOverride
+                && in_array($r->policy_status ?? '', self::PRE_APPROVAL_STATUSES, true);
             // Hard gates (freelook / insurer) block the WHOLE line regardless of ratio.
-            $hardBlocked = $gateReasons !== [];
+            $hardBlocked = $gateReasons !== [] || $pendingApproval;
 
             [$num, $den] = $gate['ratio'] ?? [1, 1];
             $ratioLabel = $gate['ratioLabel'] ?? null;
@@ -388,7 +398,11 @@ class CommissionPayoutService
             if (! $hardBlocked && ($payableNow > 0 || $isOwnNegEndo)) {
                 $ready[] = $line;
             } else {
+                $pendingReason = $pendingApproval
+                    ? [['code' => 'pending_approval', 'label' => 'รออนุมัติกรมธรรม์ (ยังไม่ออกเล่ม)']]
+                    : [];
                 $line['reasons'] = array_merge(
+                    $pendingReason,
                     $gateReasons,
                     (! $hasOverride && ($gate['customerReason'] ?? null)) ? [$gate['customerReason']] : [],
                 );
