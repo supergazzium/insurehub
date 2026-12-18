@@ -70,8 +70,8 @@ import { fetchCarrierList, type CarrierListRow } from '../../api/carriers'
 import { fetchPolicyStatuses, type PolicyStatusRow } from '../../api/portal'
 import {
   createDraftPolicy, updateDraftPolicy, updatePolicy,
-  promotePolicyToQuotation, requestPolicyDelete,
-  fetchRenewalDraft,
+  promotePolicyToQuotation, promotePolicyToSubmitted, requestPolicyDelete,
+  fetchRenewalDraft, postPolicyEvent,
   type PolicyListRow, type RenewalBlockedError, type RenewalDraftMeta,
 } from '../../api/policies'
 import type { Policy, PolicyChainLink } from '../../stores/policies'
@@ -170,6 +170,123 @@ async function loadPolicyStatuses(): Promise<void> {
   if (policyStatuses.value.length) return
   try { policyStatuses.value = (await fetchPolicyStatuses()).data } catch { /* silent */ }
 }
+
+// ── Status self-save ──────────────────────────────────────────────────────
+// The status dropdown saves ON ITS OWN (unlike every other field, which waits
+// for the explicit บันทึก). It routes through POST /policies/{id}/events so the
+// backend validates the (from → to) transition, writes a policy_events history
+// row, and applies the change atomically — a failed save never moves the status.
+
+/** Which lifecycle verb takes `from` → `to`. Mirrors PolicyEventController's
+ *  TRANSITIONS matrix; returns null when no single-step verb exists (the
+ *  backend would reject it anyway — we surface a clear message instead). */
+function statusVerbFor(from: string, to: string): string | null {
+  const map: Record<string, Record<string, string>> = {
+    draft: { quotation: 'quotationMinted', submitted: 'submittedFromDraft', cancelled: 'cancelled' },
+    quotation: { submitted: 'convertedToApplication', cancelled: 'cancelled' },
+    submitted: { approved: 'underwritingApproved', rejected: 'underwritingRejected', cancelled: 'cancelled' },
+    approved: { issued: 'issued', cancelled: 'cancelled' },
+    issued: { active: 'activated', cancelled: 'cancelled' },
+    active: { expired: 'expired', lapsed: 'lapsed', cancelled: 'cancelled' },
+  }
+  return map[from]?.[to] ?? null
+}
+
+// Statuses for which commission becomes PAYABLE (mirrors the payout engine's
+// APPROVED_STATUSES). Crossing this boundary in EITHER direction (makes
+// commission payable, or takes a now-payable commission back) demands a confirm.
+const COMMISSION_PAYABLE_STATUSES = ['approved', 'issued', 'active']
+function isCommissionPayable(status: string): boolean {
+  return COMMISSION_PAYABLE_STATUSES.includes(status)
+}
+
+const statusChangeConfirm = ref<{ from: PolicyStatus; to: PolicyStatus; verb: string; direction: 'grant' | 'revoke' } | null>(null)
+const statusChanging = ref(false)
+
+/** Entry point from the dropdown. Validates, confirms if commission payability
+ *  changes, then performs the transition (or surfaces why it can't). The
+ *  dropdown is bound to displayStatus, so on any early return / failure the
+ *  <select> simply re-renders back to the current status — no manual revert. */
+async function changeStatusTo(target: string): Promise<void> {
+  statusEditOpen.value = false
+  const from = displayStatus.value
+  if (!draftId.value || target === from) return
+
+  // (1) Same checks as a normal save — closes bug 9: an empty draft can't be
+  // promoted to quotation/submitted (or anything else) through the status menu.
+  if (saveBlockedReason.value) {
+    error.value = saveBlockedReason.value
+    return
+  }
+
+  const verb = statusVerbFor(from, target)
+  if (verb === null) {
+    error.value = t('policyCreate.statusChange.notAllowed', { from: t(`policies.status.${from}`), to: t(`policies.status.${target}`) })
+    return
+  }
+
+  // (2) Confirm before any change that makes commission payable or takes it back.
+  const crosses = isCommissionPayable(target) !== isCommissionPayable(from)
+  if (crosses) {
+    statusChangeConfirm.value = {
+      from, to: target as PolicyStatus, verb,
+      direction: isCommissionPayable(target) ? 'grant' : 'revoke',
+    }
+    return
+  }
+
+  await performStatusChange(target as PolicyStatus, verb)
+}
+
+/** Fires the transition. History + atomicity + the status write are the
+ *  backend's job; here we just dispatch to the right endpoint, reflect the
+ *  result, or report the error.
+ *
+ *  quotation / submitted go through their dedicated promote endpoints — these
+ *  mint quote_no / application_no AND run the authoritative bug-9 validation
+ *  (product + writing agent + premium) server-side, which the generic /events
+ *  verb does not. Every other target routes through POST /events. */
+async function performStatusChange(to: PolicyStatus, verb: string): Promise<void> {
+  if (!draftId.value || statusChanging.value) return
+  statusChanging.value = true
+  error.value = null
+  try {
+    let res: { data: Policy; meta?: { pendingChange?: unknown } }
+    if (to === 'quotation') {
+      res = (await promotePolicyToQuotation(draftId.value)) as typeof res
+    } else if (to === 'submitted') {
+      res = (await promotePolicyToSubmitted(draftId.value)) as typeof res
+    } else {
+      res = await postPolicyEvent(draftId.value, verb)
+    }
+    if (takePending(res)) {
+      // 2-tier verify is on: the change is queued, status stays put until approved.
+      flash.value = t('policyCreate.statusChange.pending')
+      return
+    }
+    // Success — reflect the server's new status (both the loaded + pending copy).
+    const saved = (res.data?.status as string | undefined) ?? to
+    loadedStatus.value = saved
+    form.status = saved
+    applyServerState(res.data)
+    flash.value = t('policyCreate.statusChange.saved', { to: t(`policies.status.${saved}`) })
+    window.setTimeout(() => { flash.value = null }, 2500)
+  } catch (e) {
+    // (4) Save failed — the backend never moved the status (atomic), and the
+    // dropdown is bound to displayStatus (still the old value), so nothing to
+    // revert. Surface why (server bug-9 validation, invalid transition, …).
+    reportSaveError(e)
+  } finally {
+    statusChanging.value = false
+  }
+}
+
+function confirmStatusChange(): void {
+  const c = statusChangeConfirm.value
+  statusChangeConfirm.value = null
+  if (c) void performStatusChange(c.to, c.verb)
+}
+function cancelStatusChange(): void { statusChangeConfirm.value = null }
 // Earliest effective_date across the customer's policies (from the resource).
 // Anchors the "years with InsureHub" tenure metric.
 const customerFirstPolicyDate = ref<string | null>(null)
@@ -1795,12 +1912,15 @@ async function submitDeleteRequest(): Promise<void> {
 
 function reportSaveError(e: unknown): void {
   if (e instanceof ApiError) {
-    const body = (e.body ?? {}) as Partial<RenewalBlockedError> & { message?: string }
+    const body = (e.body ?? {}) as Partial<RenewalBlockedError> & { message?: string; errors?: Record<string, string[]> }
     if (e.status === 422 && body.code && ['already_renewed', 'source_not_renewable', 'source_not_found', 'self_renewal', 'renewal_cycle'].includes(body.code)) {
       renewalBlocked.value = body as RenewalBlockedError
       return
     }
-    error.value = body.message ?? e.message
+    // Surface the first field-level validation message (e.g. the server-side
+    // bug-9 guards: "กรุณาเลือกสินค้า…") rather than the generic envelope text.
+    const firstFieldError = body.errors ? Object.values(body.errors)[0]?.[0] : undefined
+    error.value = firstFieldError ?? body.message ?? e.message
     return
   }
   error.value = e instanceof Error ? e.message : String(e)
@@ -2513,13 +2633,17 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
                 class="absolute left-0 top-full mt-1 z-50 w-56 rounded-lg border border-slate-200 bg-white p-2 shadow-lg"
                 data-testid="status-edit-popover">
                 <div class="text-[11px] font-medium text-slate-500 mb-1 px-1">{{ t('policyCreate.statusLabel') }}</div>
-                <!-- Bind to displayStatus (never blank) and write the chosen
-                     code back to form.status, which is what the save payload
-                     sends. A fresh draft has form.status === '' — displayStatus
-                     keeps the dropdown on the real current status regardless. -->
+                <!-- Bind to displayStatus (never blank). Status SELF-SAVES on
+                     change via changeStatusTo() — it validates (same checks as a
+                     normal save), confirms when commission payability changes,
+                     records history, and rolls the status back if the save
+                     fails. Because the <select> is bound to displayStatus, any
+                     block / cancel / failure simply re-renders to the current
+                     status — no manual revert needed. -->
                 <select :value="displayStatus" data-testid="status-select"
-                  class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:border-brand-400"
-                  @change="form.status = ($event.target as HTMLSelectElement).value; statusEditOpen = false">
+                  :disabled="statusChanging"
+                  class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:border-brand-400 disabled:opacity-60"
+                  @change="changeStatusTo(($event.target as HTMLSelectElement).value)">
                   <option v-for="s in statusOptions" :key="s.code" :value="s.code">{{ s.nameTh }}</option>
                 </select>
                 <p class="text-[10px] text-slate-400 mt-1 px-1">{{ t('policyCreate.statusHint') }}</p>
@@ -2683,6 +2807,34 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
           <button type="button" class="px-3 py-1.5 rounded-lg text-sm text-slate-600 hover:bg-slate-100" @click="showDeleteDraft = false">ยกเลิก</button>
           <button type="button" data-testid="delete-draft-confirm" :disabled="saving"
             class="px-3 py-1.5 rounded-lg text-sm bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50" @click="confirmDeleteDraft">ลบฉบับร่าง</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Status change that affects commission payability — confirm before it
+         commits (grant = commission becomes payable; revoke = a now-payable
+         commission is taken back). -->
+    <div v-if="statusChangeConfirm" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" data-testid="status-confirm-dialog" @click.self="cancelStatusChange">
+      <div class="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
+        <h3 class="text-base font-semibold text-slate-900">
+          {{ statusChangeConfirm.direction === 'grant' ? t('policyCreate.statusChange.grantTitle') : t('policyCreate.statusChange.revokeTitle') }}
+        </h3>
+        <p class="mt-2 text-sm text-slate-600">
+          {{ t('policyCreate.statusChange.confirmBody', {
+            from: t(`policies.status.${statusChangeConfirm.from}`),
+            to: t(`policies.status.${statusChangeConfirm.to}`),
+          }) }}
+        </p>
+        <p class="mt-1 text-xs" :class="statusChangeConfirm.direction === 'grant' ? 'text-emerald-600' : 'text-amber-600'">
+          <i class="pi pi-info-circle mr-1" />
+          {{ statusChangeConfirm.direction === 'grant' ? t('policyCreate.statusChange.grantNote') : t('policyCreate.statusChange.revokeNote') }}
+        </p>
+        <div class="mt-4 flex justify-end gap-2">
+          <button type="button" class="px-3 py-1.5 rounded-lg text-sm text-slate-600 hover:bg-slate-100" @click="cancelStatusChange">{{ t('common.cancel') }}</button>
+          <button type="button" data-testid="status-confirm-ok" :disabled="statusChanging"
+            class="px-3 py-1.5 rounded-lg text-sm text-white disabled:opacity-50"
+            :class="statusChangeConfirm.direction === 'grant' ? 'bg-brand-600 hover:bg-brand-700' : 'bg-amber-600 hover:bg-amber-700'"
+            @click="confirmStatusChange">{{ t('policyCreate.statusChange.confirmBtn') }}</button>
         </div>
       </div>
     </div>
