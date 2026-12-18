@@ -1760,6 +1760,7 @@ export default {
       renew: 'ต่ออายุ',
       savingDraft: 'กำลังบันทึกอัตโนมัติ…',
       draftSaved: 'บันทึกฉบับร่างเรียบร้อย',
+      saved: 'บันทึกเรียบร้อยแล้ว',
     },
     // C-14 duration chips (per-kind labels supplied by durationPresets.ts)
     duration: {

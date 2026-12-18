@@ -590,6 +590,7 @@ export default {
       renew: 'Renew',
       savingDraft: 'Auto-saving…',
       draftSaved: 'Draft saved',
+      saved: 'Saved successfully',
     },
     duration: {
       expiryHint: 'Auto-computed from effective date + duration',

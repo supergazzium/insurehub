@@ -2121,7 +2121,12 @@ async function savePolicyNow(): Promise<void> {
       window.setTimeout(() => { flash.value = null }, 3000)
       return
     }
-    await router.push({ name: 'policies' })
+    // Stay on the detail page and acknowledge — don't bounce back to the list.
+    // Re-lock the form (back to view mode) and show a success toast.
+    applyServerState(res.data)
+    endEditPolicy()
+    flash.value = t('policyCreate.action.saved')
+    window.setTimeout(() => { flash.value = null }, 2500)
   } catch (e) {
     error.value = e instanceof ApiError ? (e.body as { message?: string })?.message ?? e.message : (e instanceof Error ? e.message : 'Save failed.')
   } finally {
