@@ -370,7 +370,7 @@ onMounted(load)
         <table class="min-w-full divide-y divide-slate-200 text-sm">
           <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
             <tr>
-              <th class="px-4 py-3">รอบ</th>
+              <th class="px-4 py-3">ชื่อรอบ / ช่วงวันที่</th>
               <th class="px-4 py-3">สถานะ</th>
               <th class="px-4 py-3 text-right">ตัวแทน</th>
               <th class="px-4 py-3 text-right">รายการ</th>
@@ -382,7 +382,12 @@ onMounted(load)
           <tbody class="divide-y divide-slate-100">
             <tr v-if="batches.length === 0"><td colspan="7" class="px-4 py-8 text-center text-slate-400">ยังไม่มีรอบจ่าย</td></tr>
             <tr v-for="b in batches" :key="b.id" class="cursor-pointer hover:bg-slate-50" @click="openBatch(b)">
-              <td class="px-4 py-3 text-slate-700">{{ fmtDate(b.fromDate) }} – {{ fmtDate(b.toDate) }}</td>
+              <td class="px-4 py-3">
+                <div v-if="b.periodLabel" class="font-medium text-slate-800">{{ b.periodLabel }}</div>
+                <div :class="b.periodLabel ? 'text-xs text-slate-400' : 'text-slate-700'">
+                  {{ fmtDate(b.fromDate) }} – {{ fmtDate(b.toDate) }}
+                </div>
+              </td>
               <td class="px-4 py-3">
                 <span :class="['rounded-full px-2 py-0.5 text-xs font-medium', STATUS_BADGE[b.status]]">{{ STATUS_LABEL[b.status] }}</span>
               </td>
