@@ -56,9 +56,11 @@
 </head>
 @php
   $money = fn ($n) => number_format((float) $n, 2);
-  // Show a dash for zeros, matching the reference sheet.
-  $moneyDash = fn ($n) => ((float) $n) == 0.0 ? '-' : number_format((float) $n, 2);
-  $pct = fn ($n) => $n === null ? '' : rtrim(rtrim(number_format((float) $n, 2), '0'), '.') . '%';
+  // One empty-value placeholder EVERYWHERE — the em dash "—". (Previously this
+  // used a plain red "-" in some columns and "—" in others.)
+  $DASH = '—';
+  $moneyDash = fn ($n) => ((float) $n) == 0.0 ? $DASH : number_format((float) $n, 2);
+  $pct = fn ($n) => $n === null ? $DASH : rtrim(rtrim(number_format((float) $n, 2), '0'), '.') . '%';
   // VAT column shows for corporate agents only: '3' = VAT Include, '2' = VAT Exclude.
   $showVat = in_array($vatType, ['2', '3'], true);
   $vatLabel = $vatType === '3' ? 'Vat Include' : ($vatType === '2' ? 'VAT Exclude' : '');
@@ -67,6 +69,13 @@
   $doc = $doc ?? null;
   // หัวเอกสารตามชนิด: ขายเอง (direct) / ค่าแนะนำ-ตำแหน่ง (referral) / รวม (null)
   $docTitle = ['direct' => 'ค่าคอมมิชชั่นขายเอง', 'referral' => 'ค่าแนะนำ / ค่าตำแหน่ง'][$doc] ?? 'ค่านายหน้า / ค่าแนะนำ';
+  // Display the period with a 4-digit (Gregorian) year so it matches the row
+  // dates (d/m/Y → 2026), instead of a 2-digit "ธันวาคม 26" next to "19/12/2026".
+  $periodDisplay = (function ($label) {
+      $label = (string) ($label ?? '');
+      // Expand a trailing 2-digit year ("… 26") → 4-digit, Gregorian 20xx.
+      return preg_replace_callback('/\b(\d{2})\s*$/', fn ($m) => '20'.$m[1], $label);
+  })($batch['periodLabel'] ?? null);
 @endphp
 <body>
   <!-- Header -->
@@ -76,7 +85,7 @@
     </div>
     <div class="head-c">
       <div class="company">บริษัท อินชัวร์ฮับ จำกัด</div>
-      <div class="subtitle">{{ $docTitle }} ประจำเดือน : {{ $batch['periodLabel'] ?: ($batch['from'] . ' – ' . $batch['to']) }}@if ($showVat) <b style="color:#b91c1c;">· {{ $vatLabel }}</b>@endif</div>
+      <div class="subtitle">{{ $docTitle }} ประจำเดือน : {{ $periodDisplay ?: ($batch['from'] . ' – ' . $batch['to']) }}@if ($showVat) <b style="color:#b91c1c;">· {{ $vatLabel }}</b>@endif</div>
     </div>
     <div class="head-r">
       <div class="qr">@if (!empty($qrData))<img src="{{ $qrData }}" alt="LINE QR" />@endif</div>
@@ -94,7 +103,7 @@
 
   <div class="greeting">
     ขอขอบคุณท่านนายหน้าที่ให้ความร่วมมือด้วยดีเสมอมาและหวังเป็นอย่างยิ่งว่าจะได้รับการตอบรับจากท่านเป็นอย่างดีในโอกาสต่อไป
-    ทั้งนี้ทางบริษัทขอนำส่งสรุปค่าตอบแทนประจำเดือน {{ $batch['periodLabel'] ?: '' }} ดังนี้
+    ทั้งนี้ทางบริษัทขอนำส่งสรุปค่าตอบแทนประจำเดือน {{ $periodDisplay ?: '' }} ดังนี้
   </div>
 
   <!-- Main table -->
@@ -108,7 +117,7 @@
         <th rowspan="2" style="width:11%">ชื่อสินค้า</th>
         <th rowspan="2" style="width:12%">สัญญาเพิ่มเติม</th>
         <th colspan="2">เบี้ยประกัน</th>
-        <th colspan="2">ค่าคอม</th>
+        <th colspan="2">ค่าคอม (A)</th>
         <th colspan="2">ยอดหัก (B)</th>
         <th rowspan="2" style="width:8%">ค่านายหน้า<br/>สุทธิ (A)<br/>- ยอดหัก<br/>(A)-(B){!! $commANote !!}</th>
         @if ($showVat)<th rowspan="2" style="width:5%">VAT</th>@endif
@@ -136,10 +145,10 @@
         <td>{{ $r['riderName'] ?: '—' }}</td>
         <td class="num">{{ $money($r['netPremium']) }}</td>
         <td class="num">{{ $money($r['totalPremium']) }}</td>
-        <td class="c">{{ $pct($r['mainRatePct']) ?: '—' }}</td>
-        <td class="c">{{ $pct($r['riderRatePct']) ?: '—' }}</td>
-        <td class="num red">{{ $moneyDash($r['payoffDiscount']) }}</td>
-        <td class="num red">{{ $moneyDash($r['cardFee']) }}</td>
+        <td class="c">@if ($r['mainRatePct'] === null && (float) $r['mainCommission'] == 0){{ $DASH }}@else{{ $pct($r['mainRatePct']) }}<br/><span style="font-size:7px;color:#444;">{{ $money($r['mainCommission']) }}</span>@endif</td>
+        <td class="c">@if ($r['riderRatePct'] === null && (float) $r['riderCommission'] == 0){{ $DASH }}@else{{ $pct($r['riderRatePct']) }}<br/><span style="font-size:7px;color:#444;">{{ $money($r['riderCommission']) }}</span>@endif</td>
+        <td class="num">{{ $moneyDash($r['payoffDiscount']) }}</td>
+        <td class="num">{{ $moneyDash($r['cardFee']) }}</td>
         <td class="num">{{ $money($r['commissionA']) }}</td>
         @if ($showVat)<td class="num">{{ $money($r['vat'] ?? 0) }}</td>@endif
         <td class="num">{{ $money($r['wht']) }}</td>
@@ -156,8 +165,8 @@
         <td colspan="6" class="c">รวม</td>
         <td class="num">{{ $money($columnTotals['netPremium']) }}</td>
         <td class="num">{{ $money($columnTotals['totalPremium']) }}</td>
-        <td></td>
-        <td></td>
+        <td class="num">{{ $moneyDash($columnTotals['mainCommission']) }}</td>
+        <td class="num">{{ $moneyDash($columnTotals['riderCommission']) }}</td>
         <td class="num">{{ $moneyDash($columnTotals['payoffDiscount']) }}</td>
         <td class="num">{{ $moneyDash($columnTotals['cardFee']) }}</td>
         <td class="num">{{ $money($columnTotals['commissionA']) }}</td>
@@ -178,12 +187,12 @@
         <td class="tax">{{ $moneyDash($summary['whtFromCommissionTax']) }}</td>
       </tr>
       <tr>
-        <td class="lbl">ยอด หัก ณ ที่จ่ายจากโบนัส (3%)</td>
+        <td class="lbl">ยอดหัก ณ ที่จ่ายจากโบนัส (3%)</td>
         <td class="base">{{ $moneyDash($summary['whtFromBonus']) }}</td>
         <td class="tax">{{ $moneyDash($summary['whtFromBonusTax']) }}</td>
       </tr>
       <tr>
-        <td class="lbl">ยอด หัก ณ ที่จ่ายจากการจ่ายขาด/ส่วนลด (3%)</td>
+        <td class="lbl">ยอดหัก ณ ที่จ่ายจากการจ่ายขาด/ส่วนลด (3%)</td>
         <td class="base">{{ $moneyDash($summary['whtFromPayoff']) }}</td>
         <td class="tax">{{ $moneyDash($summary['whtFromPayoffTax']) }}</td>
       </tr>
@@ -198,7 +207,7 @@
         <td class="tax">{{ $moneyDash($summary['whtTaxTotal']) }}</td>
       </tr>
       <tr>
-        <td class="lbl">หักอื่นๆ (+) / บวกเงินค่าส่งเสริมการขาย (-) (Non-tax Related)</td>
+        <td class="lbl">บวกโบนัส (+) / หักอื่นๆ (−) (Non-tax Related)</td>
         <td class="base"></td>
         <td class="tax">{{ $money($summary['nonTaxAdjust']) }}</td>
       </tr>

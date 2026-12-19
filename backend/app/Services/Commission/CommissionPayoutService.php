@@ -2637,6 +2637,10 @@ class CommissionPayoutService
                 'totalPremium' => (float) $it->snapshot_total_premium,
                 'mainRatePct' => $it->snapshot_main_rate !== null ? round((float) $it->snapshot_main_rate * 100, 2) : null,
                 'riderRatePct' => $it->snapshot_rider_rate !== null ? round((float) $it->snapshot_rider_rate * 100, 2) : null,
+                // The commission AMOUNTS (A) behind the %s — so the PDF can show
+                // "(A)" concretely instead of leaving it undefined (a rate only).
+                'mainCommission' => round($main, 2),
+                'riderCommission' => round($rider, 2),
                 'payoffDiscount' => $payoff,
                 'cardFee' => $card,
                 'commissionA' => $commA,
@@ -2709,6 +2713,8 @@ class CommissionPayoutService
             'columnTotals' => [
                 'netPremium' => round($sumNet, 2),
                 'totalPremium' => round($sumTotal, 2),
+                'mainCommission' => round($sumMain, 2),
+                'riderCommission' => round($sumRider, 2),
                 'payoffDiscount' => round($sumPayoff, 2),
                 'cardFee' => round($sumCard, 2),
                 'commissionA' => round($sumCommA, 2),
