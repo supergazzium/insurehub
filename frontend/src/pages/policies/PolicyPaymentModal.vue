@@ -104,11 +104,6 @@ type PayMode = 'full' | 'less_commission' | 'with_discount' | 'split' | 'install
 
 const payee = ref<Payee>('insurehub')
 const payMode = ref<PayMode>('full')
-// Quick-win #2: the tax-formula picker and the A/B/C installment calculator are
-// auto-inferred (inferFormula / the schedule) and are plan-design controls a
-// clerk shouldn't touch while writing down a payment. Hide them behind an
-// "advanced" toggle, collapsed by default. The auto-inferred values still apply.
-const showAdvanced = ref(false)
 const adjustment = ref<number | null>(null)
 const amountTouched = ref(false)
 
@@ -511,14 +506,10 @@ async function submitPayments(): Promise<void> {
           </p>
         </div>
 
-        <!-- Only the recording-mode variants (หักคอม / ส่วนลด) stay behind the toggle. -->
-        <button type="button" class="text-[11px] text-slate-400 hover:text-slate-600 inline-flex items-center gap-1"
-          @click="showAdvanced = !showAdvanced">
-          <i :class="showAdvanced ? 'pi pi-chevron-down' : 'pi pi-chevron-right'" class="text-[9px]" />
-          แบบกำหนดเอง (หักคอมมิสชั่น / มีส่วนลด) — ปกติไม่ต้องแตะ
-        </button>
-
-        <div v-if="showAdvanced">
+        <!-- รูปแบบการชำระ shows by default (ops request): the clerk picks the mode
+             directly, no show/hide toggle. "จ่ายเต็ม" is the usual choice; the
+             หักคอม / ส่วนลด variants sit right alongside it. -->
+        <div>
           <div class="text-xs uppercase tracking-wider text-slate-400 mb-2">2. รูปแบบการชำระ</div>
           <div class="flex flex-wrap gap-2">
             <button v-for="m in PAY_MODES" :key="m.value" type="button" @click="payMode = m.value"
@@ -580,7 +571,7 @@ async function submitPayments(): Promise<void> {
         </div>
 
 
-        <div v-if="isInstallment && showAdvanced" class="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3">
+        <div v-if="isInstallment" class="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3">
           <div class="mb-2 text-[11px] font-medium text-indigo-800">คำนวณงวดผ่อน (ตามสูตร Insurehub)</div>
           <p v-if="scheduleApplied" class="text-[11px] text-amber-700">
             <i class="pi pi-lock mr-1" />มีการรับชำระแล้ว แผนผ่อนและจำนวนเงินต่องวดจึงล็อกตามตารางงวดของกรมธรรม์
@@ -646,7 +637,7 @@ async function submitPayments(): Promise<void> {
               <div>
                 <label class="block text-[10px] text-slate-400 mb-0.5">วันที่ชำระ</label>
                 <DateInput v-model="rows[0].date" :max="today"
-                  :input-class="'w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400'" />
+                  :input-class="'w-full border border-slate-200 rounded-md pl-9 pr-2 py-1 text-sm focus:outline-none focus:border-brand-400'" />
               </div>
               <div>
                 <label class="block text-[10px] text-slate-400 mb-0.5">ช่องทาง</label>
@@ -764,8 +755,8 @@ async function submitPayments(): Promise<void> {
                 </div>
                 <div>
                   <label class="block text-[10px] text-slate-400 mb-0.5">วันที่ชำระ</label>
-                  <input v-model="row.date" type="date" :max="today"
-                    class="w-full border border-slate-200 rounded-md px-2 py-1 text-sm focus:outline-none focus:border-brand-400" />
+                  <DateInput v-model="row.date" :max="today"
+                    :input-class="'w-full border border-slate-200 rounded-md pl-9 pr-2 py-1 text-sm focus:outline-none focus:border-brand-400'" />
                 </div>
                 <div>
                   <label class="block text-[10px] text-slate-400 mb-0.5">ช่องทาง</label>
