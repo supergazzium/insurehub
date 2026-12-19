@@ -1227,7 +1227,7 @@ class CommissionPayoutService
         $periodLabel ??= self::defaultPeriodLabel($to);
         $referenceCode = $this->nextReferenceCode($tenantId, $to);
 
-        return DB::transaction(function () use ($tenantId, $from, $to, $userId, $note, $lines, $periodLabel, $referenceCode): CommissionPayoutBatch {
+        return DB::transaction(function () use ($tenantId, $from, $to, $userId, $note, $lines, $periodLabel, $referenceCode, $kind): CommissionPayoutBatch {
             $batch = CommissionPayoutBatch::create([
                 'tenant_id' => $tenantId,
                 'reference_code' => $referenceCode,
@@ -1340,8 +1340,17 @@ class CommissionPayoutService
                 $gross = round($a['gross_commission'], 2);
                 $wht = round($a['wht_amount'], 2);
                 $vat = round($a['vat_amount'], 2);
-                $net = round($gross - $wht, 2);                      // net_transfer excludes VAT (money-safety 1A)
-                $vatExpectedNet = round($gross + $vat - $wht, 2);
+                // Commission the agent already kept at source (จ่ายหักคอม) / pending
+                // clawbacks come off the net transfer AFTER the WHT (which is on the
+                // gross). Without this the row showed gross − wht and ignored the
+                // deduction, so a "kept their net at source" case showed a positive
+                // transfer instead of 0.
+                $deduction = round((float) array_sum(array_column(
+                    $this->pendingDeductions($tenantId, (int) $a['agent_id'], $kind),
+                    'amount',
+                )), 2);
+                $net = round($gross - $wht - $deduction, 2);        // net_transfer excludes VAT (money-safety 1A)
+                $vatExpectedNet = round($gross + $vat - $wht - $deduction, 2);
                 $ag = $bank[$a['agent_id']] ?? null;
                 $bankNo = $ag?->bank_account_no;
                 $needsInfo = $bankNo === null || trim((string) $bankNo) === '';
@@ -1352,7 +1361,7 @@ class CommissionPayoutService
                     'bank_account_no' => $bankNo, 'bank_account_name' => $ag?->bank_account_name,
                     'needs_info' => $needsInfo, 'needs_info_reason' => $needsInfo ? 'ไม่มีเลขบัญชีธนาคาร' : null,
                     'item_count' => $a['item_count'],
-                    'gross_commission' => $gross, 'deduct_amount' => 0, 'wht_amount' => $wht,
+                    'gross_commission' => $gross, 'deduct_amount' => $deduction, 'wht_amount' => $wht,
                     'vat_amount' => $vat, 'net_transfer' => $net, 'vat_expected_net' => $vatExpectedNet,
                 ]);
             }
