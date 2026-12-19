@@ -3364,7 +3364,8 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       <!-- C-22: full per-year vector grid (life products). Rows = years,
            columns = carrier→hub % and hub→agent %. Defaults from the matching
            sum-assured band; every cell editable per policy. -->
-      <div v-if="isVectorScheme" class="overflow-x-auto">
+      <div v-if="isVectorScheme" class="flex flex-col gap-4 lg:flex-row lg:items-start">
+        <div class="overflow-x-auto">
         <table class="text-sm border-collapse">
           <thead>
             <tr class="text-left text-xs text-slate-500">
@@ -3423,12 +3424,13 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
           <i :class="['pi text-[10px]', showAllVectorYears ? 'pi-chevron-up' : 'pi-chevron-down']" />
           {{ showAllVectorYears ? 'ย่อ — แสดงเฉพาะปีปัจจุบัน' : 'แสดงค่าคอมทุกปี (6 ปี)' }}
         </button>
+        </div>
 
         <!-- OV (Override) — extra carrier → hub income (company revenue, not paid
              out). A single flat override even on life (vector) products; the
-             per-year grid above omits it, so without this the OV field vanished
-             on life policies ("OV หาย"). -->
-        <div class="mt-3 rounded-lg border border-slate-200 p-3 max-w-md">
+             per-year grid omits it. Sits to the RIGHT of the per-year commission
+             table on wide screens, stacking below it on narrow ones. -->
+        <div class="rounded-lg border border-slate-200 p-3 w-full lg:w-80 lg:shrink-0">
           <p class="text-xs font-medium text-slate-600 mb-2">ค่าคอม OV (Override)</p>
           <p class="text-[10px] text-slate-400 -mt-1.5 mb-2">ค่าคอมส่วนเพิ่มที่บริษัทประกันจ่ายให้ InsureHub (รายได้บริษัท ไม่จ่ายออก)</p>
           <div class="grid grid-cols-2 gap-2">
