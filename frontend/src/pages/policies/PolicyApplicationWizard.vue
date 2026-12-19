@@ -2928,14 +2928,14 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
         </FormField>
 
         <!-- Identity 2×2 grid:
-               left column  = ลูกค้า (top) · บันทึกภายใน (below, same width as ลูกค้า)
-               right column = เลขที่กรมธรรม์ (top) · ตัวแทน (below, same width as เลขที่กรมธรรม์)
+               left column  = ลูกค้า (top) · ตัวแทน (below, same width as ลูกค้า)
+               right column = เลขที่กรมธรรม์ (top) · บันทึกภายใน (below, same width as เลขที่กรมธรรม์)
              The internal note (operator-only memo policy.internal_note) sits under
-             the customer and auto-scales as it gets long. `md:col-span-2` makes
+             เลขที่กรมธรรม์ and auto-scales as it gets long. `md:col-span-2` makes
              this block span the full width of the outer section grid (otherwise it
              would be squeezed into one half-width column). Stacks on narrow screens. -->
         <div class="md:col-span-2 grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
-          <!-- Left column: customer (top) then internal note (below) -->
+          <!-- Left column: customer (top) then agent (below) -->
           <div class="flex flex-col gap-4">
             <FormField :label="t('policyCreate.customer')" required>
               <!-- Quick link to create a customer when search comes up empty.
@@ -2976,28 +2976,6 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
               />
             </FormField>
 
-            <!-- บันทึกภายใน — same width as ลูกค้า; tall, auto-growing textarea -->
-            <FormField label="บันทึกภายใน" class="flex flex-col">
-              <template #label-extra>
-                <i class="pi pi-lock text-[10px] text-amber-600" title="เฉพาะภายใน ไม่แสดงให้ลูกค้า" />
-              </template>
-              <textarea v-model="form.internalNote" v-autosize rows="4" maxlength="255"
-                placeholder="บันทึกภายใน (ไม่แสดงให้ลูกค้า) — พิมพ์ได้ยาว ช่องจะขยายอัตโนมัติ"
-                class="w-full min-h-[7.5rem] border border-amber-200 bg-amber-50/40 rounded-lg px-3 py-2 text-sm leading-relaxed focus:outline-none focus:border-amber-400" />
-              <p class="mt-1 text-right text-[11px] text-slate-400">{{ (form.internalNote || '').length }}/255</p>
-            </FormField>
-          </div>
-
-          <!-- Right column: เลขที่กรมธรรม์ (top) then ตัวแทน (below, same width) -->
-          <div class="flex flex-col gap-4">
-            <!-- เลขที่กรมธรรม์ (policy_no) — issued by the carrier later once the
-                 payment is made and the policy is approved. Editable. -->
-            <FormField :label="t('policyCreate.policyNo')" :hint="t('policyCreate.policyNoHint')">
-              <input v-model.trim="form.policyNo" type="text" maxlength="64"
-                :placeholder="t('policyCreate.policyNoPlaceholder')"
-                class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-brand-400" />
-            </FormField>
-
             <FormField :label="t('policyCreate.agent')" required>
               <EntityPicker
                 v-model="form.writingAgentId"
@@ -3009,6 +2987,28 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
                 :initial-label="agentPicked ? (`${agentPicked.firstName} ${agentPicked.lastName}`.trim() || agentPicked.agentCode) : ''"
                 @picked="(r) => { agentPicked = r as AgentListRow | null }"
               />
+            </FormField>
+          </div>
+
+          <!-- Right column: เลขที่กรมธรรม์ (top) then บันทึกภายใน (below, same width) -->
+          <div class="flex flex-col gap-4">
+            <!-- เลขที่กรมธรรม์ (policy_no) — issued by the carrier later once the
+                 payment is made and the policy is approved. Editable. -->
+            <FormField :label="t('policyCreate.policyNo')" :hint="t('policyCreate.policyNoHint')">
+              <input v-model.trim="form.policyNo" type="text" maxlength="64"
+                :placeholder="t('policyCreate.policyNoPlaceholder')"
+                class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-brand-400" />
+            </FormField>
+
+            <!-- บันทึกภายใน — same width as เลขที่กรมธรรม์; tall, auto-growing textarea -->
+            <FormField label="บันทึกภายใน" class="flex flex-col">
+              <template #label-extra>
+                <i class="pi pi-lock text-[10px] text-amber-600" title="เฉพาะภายใน ไม่แสดงให้ลูกค้า" />
+              </template>
+              <textarea v-model="form.internalNote" v-autosize rows="4" maxlength="255"
+                placeholder="บันทึกภายใน (ไม่แสดงให้ลูกค้า) — พิมพ์ได้ยาว ช่องจะขยายอัตโนมัติ"
+                class="w-full min-h-[7.5rem] border border-amber-200 bg-amber-50/40 rounded-lg px-3 py-2 text-sm leading-relaxed focus:outline-none focus:border-amber-400" />
+              <p class="mt-1 text-right text-[11px] text-slate-400">{{ (form.internalNote || '').length }}/255</p>
             </FormField>
           </div>
         </div>
