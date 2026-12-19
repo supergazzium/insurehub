@@ -150,7 +150,10 @@
     </tbody>
     <tfoot>
       <tr>
-        <td colspan="5" class="c">รวม</td>
+        <!-- colspan=6: the data rows have SIX leading text columns (ลำดับ,
+             ใบสมัคร, วันที่, ผู้เอาประกัน, สินค้า, สัญญาเพิ่มเติม) before เบี้ยสุทธิ.
+             colspan=5 shifted every total one column left of its data column. -->
+        <td colspan="6" class="c">รวม</td>
         <td class="num">{{ $money($columnTotals['netPremium']) }}</td>
         <td class="num">{{ $money($columnTotals['totalPremium']) }}</td>
         <td></td>
