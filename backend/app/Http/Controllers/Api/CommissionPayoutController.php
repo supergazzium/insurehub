@@ -215,10 +215,20 @@ class CommissionPayoutController extends Controller
                     'items' => [],
                 ];
             }
-            if (in_array($item->line_type, ['base', 'endorsement'], true)) {
+            // An endorsement (สลักหลัง) rides with the agent's OWN sale, so it
+            // belongs on the direct (ขายเอง) doc when it's the seller's own
+            // endorsement (source == beneficiary) and on the referral (แนะนำ) doc
+            // only when it's an upline's endorsement (source != beneficiary).
+            // Classifying it into BOTH showed a bogus "PDF แนะนำ" button on a
+            // pure-direct batch (own base + own endorsement, no referral lines).
+            $ownEndorsement = $item->source_agent_id === null
+                || (int) $item->source_agent_id === (int) $item->agent_id;
+            if ($item->line_type === 'base'
+                || ($item->line_type === 'endorsement' && $ownEndorsement)) {
                 $byAgent[$key]['hasDirect'] = true;
             }
-            if (in_array($item->line_type, ['override', 'referral', 'endorsement'], true)) {
+            if (in_array($item->line_type, ['override', 'referral'], true)
+                || ($item->line_type === 'endorsement' && ! $ownEndorsement)) {
                 $byAgent[$key]['hasReferral'] = true;
             }
             $byAgent[$key]['itemCount']++;
