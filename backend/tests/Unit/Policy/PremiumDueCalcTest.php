@@ -45,6 +45,28 @@ class PremiumDueCalcTest extends TestCase
         $this->assertSame(10500.0, PremiumDue::due(9000, 0, 10000, $this->empty(), 500));
     }
 
+    /**
+     * Policy 21903 regression: main_premium (8000) ALREADY includes the stamp
+     * (net 7446.64 + vat 523.36 + อากร 30 = 8000) and total_premium_paid is the
+     * same 8000 gross. due() must NOT re-add the อากร on top — it was returning
+     * 8030 (max(8000+30, 8000)), which made the payment field overcharge by 30.
+     */
+    public function test_due_does_not_readd_stamp_when_total_already_gross(): void
+    {
+        // main 8000 (stamp-inclusive), total 8000, อากร 30, no endorsement.
+        $this->assertSame(8000.0, PremiumDue::due(8000, 0, 8000, $this->empty(), 0, 30));
+    }
+
+    /**
+     * Policy 21886 shape: main_premium (120000) EXCLUDES the stamp and
+     * total_premium_paid (120480) is the gross incl. อากร 480. due() uses the
+     * authoritative total — still 120480, no regression from the old max() form.
+     */
+    public function test_due_uses_total_gross_when_stamp_is_outside_main(): void
+    {
+        $this->assertSame(120480.0, PremiumDue::due(120000, 0, 120480, $this->empty(), 0, 480));
+    }
+
     public function test_endorsement_counts_even_when_total_premium_paid_is_zero(): void
     {
         // The bug: main 3515, total 0, endorse 4133.

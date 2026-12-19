@@ -65,21 +65,35 @@ final class PremiumDue
             return round(max($scheduleSum, $main + $compulsory + $dutyStamp) + $endorsementTotal, 2);
         }
 
-        // Bug 3 — duty stamp (อากรแสตมป์) is part of the bill (premium + stamp),
-        // so `due` must include it. total_premium_paid usually already includes
-        // it; adding it to $base covers the case where total_premium_paid is
-        // 0/unset, where paying premium+stamp was wrongly rejected as overpayment.
-        $base = $main + $compulsory + $dutyStamp;
-        // Gross = the policy's own total premium plus any premium-change
-        // endorsements. When total_premium_paid is missing (0) — e.g. a policy
-        // saved without running a สูตร, or a legacy row — fall back to $base as
-        // the pre-endorsement gross so the endorsement additional premium is
-        // STILL counted. The old `> 0 ? ... : 0.0` dropped endorsements entirely
-        // whenever total_premium_paid was 0, understating `due` and wrongly
-        // flagging such policies as overpaid.
-        $gross = ($totalPremiumPaid > 0 ? $totalPremiumPaid : $base) + $endorsementTotal;
+        // total_premium_paid, when present, is the AUTHORITATIVE gross of the
+        // bill — it is net + VAT + อากรแสตมป์ as saved by the wizard (and by the
+        // legacy import). It must be used as-is; the อากร is already baked in.
+        //
+        // Bug (policy 21903): the old code built `$base = main + compulsory +
+        // dutyStamp` and returned `max($base, $gross)`. But main_premium's
+        // stamp-inclusion is NOT consistent across policies — some store
+        // main_premium = net (stamp excluded, e.g. 21886: main 120000, stamp
+        // 480, total 120480) and some store main_premium = gross (stamp already
+        // included, e.g. 21903: main 8000 = net 7446.64 + vat 523.36 + stamp 30,
+        // total 8000). Adding dutyStamp to main on the latter double-counted the
+        // stamp, so due came out 8030 instead of 8000. Since total_premium_paid
+        // is already the correct gross in BOTH cases, prefer it directly and do
+        // NOT re-add the stamp on top of it. This mirrors the SQL form
+        // dueNonInstallmentSql (GREATEST(main+compulsory, total_premium_paid) +
+        // endorsement) — note the SQL floor is main+compulsory WITHOUT stamp, so
+        // keep the PHP floor stamp-free too for parity.
+        if ($totalPremiumPaid > 0) {
+            return round(max($main + $compulsory, $totalPremiumPaid) + $endorsementTotal, 2);
+        }
 
-        return round(max($base, $gross), 2);
+        // Fallback — total_premium_paid is 0/unset (a policy saved without a
+        // สูตร, or a bare legacy row). Build the gross from the premium parts and
+        // include the อากร (Bug 3: paying premium + stamp was wrongly rejected as
+        // overpayment). Endorsements still fold in (the old `> 0 ? ... : 0.0`
+        // dropped them whenever total_premium_paid was 0, understating `due`).
+        $base = $main + $compulsory + $dutyStamp;
+
+        return round($base + $endorsementTotal, 2);
     }
 
     public static function paid(float $paymentsSum, int $paymentCount, bool $legacy, float $due): float
