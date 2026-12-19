@@ -305,8 +305,11 @@ class CommissionPayoutService
                 // on the payout line instead of always showing the full annual.
                 'commission_ledgers.base_premium as ledger_base_premium',
                 'commission_ledgers.rate_applied as ledger_rate_applied',
+                // For an endorsement line, the สลักหลัง payment's gross (net +
+                // อากร of the delta) so the PDF can show เบี้ยทั้งหมด > เบี้ยสุทธิ.
+                'pp.amount as endorsement_gross',
                 'p.policy_no', 'p.application_no', 'p.created_at as policy_created_at', 'p.status as policy_status',
-                'p.main_premium', 'p.annual_premium', 'p.total_premium_paid', 'p.discount_amount', 'p.credit_card_fee',
+                'p.net_premium', 'p.main_premium', 'p.annual_premium', 'p.total_premium_paid', 'p.discount_amount', 'p.credit_card_fee',
                 'a.agent_code', 'a.has_vat', 'a.vat_mode', 'a.vat_type', 'a.kind as agent_kind',
                 DB::raw("CONCAT_WS(' ', a.first_name, a.last_name) as agent_name"),
             ])
@@ -652,16 +655,34 @@ class CommissionPayoutService
         // 120,000 policy). Only the policy-sourced base (direct) line uses
         // main_premium.
         $isLedgerLine = $lineType !== 'base';
+        $note = null;
         if ($isLedgerLine) {
+            // เบี้ยสุทธิ = the ledger's own base (the net delta/premium the rate
+            // applied to). เบี้ยทั้งหมด = the gross — for a สลักหลัง it's the
+            // endorsement payment's gross (net + อากร of the delta), so เบี้ยสุทธิ
+            // < เบี้ยทั้งหมด on the row; falls back to net when no gross is linked.
             $net = (float) ($row->ledger_base_premium ?? 0);
-            $total = $net;
+            $gross = $row->endorsement_gross !== null ? (float) $row->endorsement_gross : $net;
+            // Keep the sign consistent with net (a ลดเบี้ย clawback has net < 0 and
+            // a −gross); never let a fallback flip net > total for a negative row.
+            $total = abs($gross) >= abs($net) ? $gross : $net;
             $mainRate = $row->ledger_rate_applied !== null ? (float) $row->ledger_rate_applied : null;
+            // Tag สลักหลัง rows so they can be told apart from the base row of the
+            // SAME policy_no (ops request — same number made the rows hard to split).
+            if ($lineType === 'endorsement') {
+                $note = 'ค่าเบี้ยสลักหลัง';
+            }
         } else {
-            // เบี้ยประกัน — net = main premium leg; total = full premium paid (fallbacks).
-            $net = (float) ($row->main_premium ?? 0);
-            $total = (float) ($row->total_premium_paid ?? $row->annual_premium ?? $row->main_premium ?? 0);
+            // เบี้ยประกัน — net = the TRUE net premium (commission base), total =
+            // the gross bill (net + VAT + อากร). Using main_premium as "net" was
+            // wrong whenever main_premium already baked in VAT/อากร (e.g. net
+            // 7446.64 + vat 523.36 + อากร 30 = main 8000): it printed 8000 as the
+            // net and back-solved an 11.17% rate instead of the real 12%.
+            $net = (float) ($row->net_premium ?? $row->main_premium ?? 0);
+            $total = (float) ($row->total_premium_paid ?? $row->main_premium ?? $row->annual_premium ?? 0);
             // policies has no stored agent-commission rate column; derive the main
-            // rate from commission ÷ net premium (fraction). Rider rate comes from
+            // rate from commission ÷ NET premium (fraction) so it matches the
+            // business rate (e.g. 893.60 / 7446.64 = 12%). Rider rate comes from
             // the policy_riders subquery.
             $mainRate = ($net > 0 && $amt['main'] > 0) ? round($amt['main'] / $net, 4) : null;
         }
@@ -677,7 +698,7 @@ class CommissionPayoutService
             'snapshot_wht_amount' => round($itemCommission * self::WHT_RATE, 2),
             'snapshot_customer_name' => $row->customer_name ? trim((string) $row->customer_name) : null,
             'snapshot_rider_name' => $row->rider_names ? trim((string) $row->rider_names) : null,
-            'snapshot_note' => null,
+            'snapshot_note' => $note,
         ];
     }
 
@@ -686,7 +707,7 @@ class CommissionPayoutService
         $rows = $this->eligibleQuery($tenantId, $from, $to, $agentId)
             ->when($agentIds !== null && $agentIds !== [], fn ($q) => $q->whereIn('p.writing_agent_id', $agentIds))
             ->select([
-                'p.id as policy_id', 'p.policy_no', 'p.application_no', 'p.main_premium', 'p.status as policy_status',
+                'p.id as policy_id', 'p.policy_no', 'p.application_no', 'p.net_premium', 'p.main_premium', 'p.status as policy_status',
                 'p.annual_premium', 'p.total_premium_paid',
                 'p.discount_amount', 'p.credit_card_fee',
                 'p.created_at as policy_created_at',
