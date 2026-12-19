@@ -2609,6 +2609,20 @@ class CommissionPayoutService
             ->when($agentIdResolved === null, fn ($q) => $q->where('agent_code', $first->agent_code))
             ->first();
 
+        // Commission the agent already kept at source (จ่ายหักคอม) / pending
+        // clawbacks — shown PER ROW in the จ่ายขาด/ส่วนลด/ผ่อน (B) column so the
+        // statement explains why the ยอดจ่ายสุทธิ is ~0 (it was already taken when
+        // the premium was collected). Allocated across the base/own rows in
+        // proportion to each row's commission; the WHT stays on the GROSS
+        // commission (not on gross − deduction), so payable = gross − wht −
+        // deduction reconciles to the agent-row net_transfer. Only on the direct
+        // doc — the kept-at-source deduction is an own-sales concept.
+        $keptAtSource = $doc === 'direct' ? round((float) ($agentRow?->deduct_amount ?? 0), 2) : 0.0;
+        $deductBaseTotal = $keptAtSource > 0
+            ? (float) $items->sum(fn ($it) => max(0.0, (float) $it->snapshot_agent_commission + (float) $it->snapshot_rider_commission))
+            : 0.0;
+        $keptRemaining = $keptAtSource;
+
         // ── Line rows (mirror the printed columns) ──────────────────────────
         $rows = [];
         $sumNet = 0.0;
@@ -2626,24 +2640,40 @@ class CommissionPayoutService
             $i++;
             $main = (float) $it->snapshot_agent_commission;
             $rider = (float) $it->snapshot_rider_commission;
+            $gross = $main + $rider;                       // (A) — the WHT base
             $payoff = (float) $it->snapshot_payoff_discount;
             $card = (float) $it->snapshot_card_fee;
-            $commA = round($main + $rider - $payoff - $card, 2);
-            // VAT + หัก ณ ที่จ่าย + ยอดจ่ายสุทธิ — 3 แบบตามประเภทตัวแทน (vatType):
-            //   '1' non-VAT      : VAT=0,            wht = C × 3%,         payable = C − wht
-            //   '3' VAT Include  : VAT = C − C/1.07, wht = (C/1.07) × 3%,  payable = C − VAT − wht
-            //   '2' VAT Exclude  : VAT = C × 7%,     wht = C × 3%,         payable = C + VAT − wht
-            $vat = self::vatFor($commA, $vatType);
+
+            // Allocate this agent's kept-at-source deduction across the rows in
+            // proportion to each row's commission (last row gets the rounding
+            // remainder so the column total is exact), and fold it into the
+            // จ่ายขาด/ส่วนลด/ผ่อน (B) column.
+            $keptHere = 0.0;
+            if ($keptAtSource > 0 && $gross > 0 && $deductBaseTotal > 0) {
+                $keptHere = $i === $items->count()
+                    ? round($keptRemaining, 2)
+                    : round($keptAtSource * ($gross / $deductBaseTotal), 2);
+                $keptRemaining = round($keptRemaining - $keptHere, 2);
+                $payoff = round($payoff + $keptHere, 2);
+            }
+
+            $commA = round($gross - $payoff - $card, 2);   // (A) − (B)
+            // VAT + หัก ณ ที่จ่าย + ยอดจ่ายสุทธิ — 3 แบบตามประเภทตัวแทน (vatType).
+            // WHT is 3% of the GROSS commission (A) — NOT of (A)−(B): the deduction
+            // (kept at source) was already taxed when it was taken, so the ยอดหัก
+            // column lowers the payable, not the WHT base. payable = commA − wht
+            // then reconciles to the agent-row net_transfer (0 when fully kept).
+            $vat = self::vatFor($gross, $vatType);
             if ($vatType === '3') {
-                // VAT Include: WHT is 3% of the VAT-exclusive base; VAT is carved out.
-                $wht = round(round($commA / (1 + self::VAT_RATE), 2) * self::WHT_RATE, 2);
+                // VAT Include: WHT is 3% of the VAT-exclusive gross; VAT carved out.
+                $wht = round(round($gross / (1 + self::VAT_RATE), 2) * self::WHT_RATE, 2);
                 $payable = round($commA - $vat - $wht, 2);
             } elseif ($vatType === '2') {
-                // VAT Exclude: VAT added on top.
-                $wht = round($commA * self::WHT_RATE, 2);
+                // VAT Exclude: VAT added on top of the gross.
+                $wht = round($gross * self::WHT_RATE, 2);
                 $payable = round($commA + $vat - $wht, 2);
             } else {
-                $wht = round($commA * self::WHT_RATE, 2);
+                $wht = round($gross * self::WHT_RATE, 2);
                 $payable = round($commA - $wht, 2);
             }
 
@@ -2697,14 +2727,19 @@ class CommissionPayoutService
             ->sum('amount');
 
         // ── Summary block (mirrors the printed WHT recap) ───────────────────
-        // WHT is 3% of the taxable base. For VAT-include agents the base is the
-        // ex-VAT amount (commA / 1.07), so the WHT total already summed per-row
-        // ($sumWht) is the source of truth; derive the base shown back from it.
+        // WHT is 3% of the GROSS commission (the WHT base), NOT of (A)−(B): the
+        // kept-at-source deduction folded into the (B) column lowers the payable,
+        // never the WHT base. $sumWht is the per-row WHT on the gross (source of
+        // truth); show its gross base back. The kept-at-source amount is excluded
+        // from the "จ่ายขาด/ส่วนลด" WHT line (it is not a discount, and its
+        // commission was already taxed under "จากค่าคอม").
+        $grossComm = round($sumMain + $sumRider, 2);
+        $realPayoff = round($sumPayoff - $keptAtSource, 2);  // genuine discounts only
         $whtFromCommissionTax = round($sumWht, 2);
-        $whtFromCommission = $vatType === '3' ? round($sumCommA / 1.07, 2) : round($sumCommA, 2);
+        $whtFromCommission = $vatType === '3' ? round($grossComm / 1.07, 2) : $grossComm;
         $whtFromBonus = round($bonus, 2);
         $whtFromBonusTax = round($whtFromBonus * self::WHT_RATE, 2);
-        $whtFromPayoff = round($sumPayoff, 2);
+        $whtFromPayoff = $realPayoff;
         $whtFromPayoffTax = round($whtFromPayoff * self::WHT_RATE, 2);
 
         $whtBaseTotal = round($whtFromCommission + $whtFromBonus + $whtFromPayoff, 2);
