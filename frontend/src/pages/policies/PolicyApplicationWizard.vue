@@ -2931,8 +2931,10 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
                left column  = ลูกค้า (top) · บันทึกภายใน (below, same width as ลูกค้า)
                right column = เลขที่กรมธรรม์ (top) · ตัวแทน (below, same width as เลขที่กรมธรรม์)
              The internal note (operator-only memo policy.internal_note) sits under
-             the customer and auto-scales as it gets long. Stacks on narrow screens. -->
-        <div class="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
+             the customer and auto-scales as it gets long. `md:col-span-2` makes
+             this block span the full width of the outer section grid (otherwise it
+             would be squeezed into one half-width column). Stacks on narrow screens. -->
+        <div class="md:col-span-2 grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
           <!-- Left column: customer (top) then internal note (below) -->
           <div class="flex flex-col gap-4">
             <FormField :label="t('policyCreate.customer')" required>
