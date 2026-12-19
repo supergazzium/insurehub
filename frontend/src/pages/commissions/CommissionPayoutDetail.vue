@@ -451,6 +451,7 @@ onMounted(load)
               <th class="px-4 py-3 text-right">รายการ</th>
               <th class="px-4 py-3 text-right">ค่าคอม</th>
               <th class="px-4 py-3 text-right">หัก 3%</th>
+              <th class="px-4 py-3 text-right">หักคอมที่เก็บ</th>
               <th class="px-4 py-3 text-right">ยอดโอน</th>
               <th class="px-4 py-3 text-center">สถานะ</th>
               <th class="px-4 py-3"></th>
@@ -474,6 +475,7 @@ onMounted(load)
                 <td class="px-4 py-3 text-right text-slate-600">{{ a.itemCount }}</td>
                 <td class="px-4 py-3 text-right text-slate-700">฿{{ money(a.commission) }}</td>
                 <td class="px-4 py-3 text-right text-slate-500">{{ (a.whtAmount ?? 0) > 0 ? '-฿' + money(a.whtAmount ?? 0) : '—' }}</td>
+                <td class="px-4 py-3 text-right text-slate-500">{{ (a.deduct ?? 0) > 0 ? '-฿' + money(a.deduct ?? 0) : '—' }}</td>
                 <td class="px-4 py-3 text-right font-semibold text-slate-900">฿{{ money(a.netTransfer ?? a.net) }}</td>
                 <td class="px-4 py-3 text-center">
                   <span v-if="a.reversed" class="rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-700">ย้อนกลับ</span>
@@ -496,7 +498,7 @@ onMounted(load)
                 </td>
               </tr>
               <tr v-if="expanded.has(rowKey(a))" class="bg-slate-50/50">
-                <td colspan="8" class="px-6 py-2">
+                <td colspan="9" class="px-6 py-2">
                   <table class="min-w-full text-xs">
                     <thead class="text-left text-slate-400">
                       <tr><th class="py-1 pr-4">เลขกรมธรรม์</th><th class="py-1 pr-4">ใบคำขอ</th><th class="py-1 pr-4">ประเภทประกัน</th><th class="py-1 pr-4 text-right">ยอด</th><th class="py-1 pr-4">ที่มา</th><th class="py-1"></th></tr>
@@ -529,7 +531,7 @@ onMounted(load)
               </tr>
             </template>
             <tr class="bg-slate-50 font-medium">
-              <td class="px-4 py-3" colspan="5">รวมยอดโอนสุทธิ</td>
+              <td class="px-4 py-3" colspan="6">รวมยอดโอนสุทธิ</td>
               <td class="px-4 py-3 text-right text-slate-900">฿{{ money(netTotal) }}</td>
               <td colspan="2"></td>
             </tr>

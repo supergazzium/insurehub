@@ -107,10 +107,19 @@ const payMode = ref<PayMode>('full')
 const adjustment = ref<number | null>(null)
 const amountTouched = ref(false)
 
+// 3% หัก ณ ที่จ่าย (WHT) — mirrors CommissionPayoutService::WHT_RATE.
+const WHT_RATE = 0.03
+
 const hasAdjustment = computed(() => payMode.value === 'less_commission' || payMode.value === 'with_discount')
 const adjustmentValue = computed<number>(() => (hasAdjustment.value ? round2(Math.max(0, Number(adjustment.value) || 0)) : 0))
 const commissionExtra = computed<number>(() => (payMode.value === 'less_commission' ? adjustmentValue.value : 0))
+// The agent's GROSS commission on this policy (comm_hub_to_agent_amount).
 const commissionCap = computed<number>(() => Number(props.expected.commissionAmount) || 0)
+// What the agent may actually KEEP when deducting commission at source = gross
+// net of the 3% WHT the company still has to remit. Keeping the full gross would
+// over-pay the agent by the WHT and leave nothing to withhold (user report:
+// "simply missing 3%").
+const commissionCapNet = computed<number>(() => round2(commissionCap.value * (1 - WHT_RATE)))
 
 const blockedReason = computed<string | null>(() => (summary.value && !summary.value.payable ? summary.value.blockedReason : null))
 const noPermission = computed<boolean>(() => !!summary.value && !summary.value.canRecord)
@@ -321,7 +330,7 @@ watch(payMode, (mode) => {
   }
   if (mode === 'split') payee.value = 'carrier'
   else if (mode === 'installment') payee.value = 'insurehub'
-  if (mode === 'less_commission') adjustment.value = commissionCap.value > 0 ? commissionCap.value : null
+  if (mode === 'less_commission') adjustment.value = commissionCapNet.value > 0 ? commissionCapNet.value : null
   else if (mode === 'with_discount') adjustment.value = Number(props.expected.discountAmount) > 0 ? Number(props.expected.discountAmount) : null
   else adjustment.value = null
   amountTouched.value = false
@@ -400,8 +409,8 @@ function validateRows(): string | null {
   if (entered.some((r) => !(Number(r.amount) > 0))) return 'ยอดเงินต้องมากกว่า 0'
   if (entered.some((r) => !r.date)) return 'กรุณาระบุวันที่ชำระของแต่ละงวด'
   if (entered.some((r) => r.date > today)) return 'วันที่ชำระต้องไม่เป็นวันในอนาคต'
-  if (payMode.value === 'less_commission' && commissionCap.value > 0 && adjustmentValue.value - commissionCap.value > 0.005) {
-    return `ค่าคอมที่หักต้องไม่เกินค่าคอมของตัวแทนในกรมธรรม์นี้ (฿${fmt(commissionCap.value)})`
+  if (payMode.value === 'less_commission' && commissionCapNet.value > 0 && adjustmentValue.value - commissionCapNet.value > 0.005) {
+    return `ค่าคอมที่หักต้องไม่เกินค่าคอมสุทธิหลังหัก ณ ที่จ่าย 3% (฿${fmt(commissionCapNet.value)})`
   }
   return null
 }
@@ -563,7 +572,10 @@ async function submitPayments(): Promise<void> {
             <p class="sm:col-span-2 text-[11px] text-violet-800 leading-relaxed">
               <template v-if="payMode === 'less_commission'">
                 ยอดที่หักนี้นับเป็นเบี้ยที่ชำระแล้ว ลูกค้าไม่ค้าง และระบบจะหักออกจากรอบจ่ายค่าคอมของตัวแทนอัตโนมัติ ไม่จ่ายซ้ำ
-                <span v-if="commissionCap > 0">(ไม่เกิน ฿{{ fmt(commissionCap) }})</span>
+                <span v-if="commissionCap > 0" class="block mt-0.5">
+                  ค่าคอมเต็ม ฿{{ fmt(commissionCap) }} − หัก ณ ที่จ่าย 3% ฿{{ fmt(commissionCap - commissionCapNet) }}
+                  = <b>หักได้สูงสุด ฿{{ fmt(commissionCapNet) }}</b>
+                </span>
               </template>
               <template v-else>ส่วนลดนับเป็นยอดที่ปิดเบี้ยแล้ว ลูกค้าจะไม่ค้างชำระส่วนนี้ — กรอกเฉพาะเงินที่ได้รับจริงในช่องด้านล่าง</template>
             </p>

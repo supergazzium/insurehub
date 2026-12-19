@@ -49,37 +49,48 @@ class CommissionPayoutService
     public const WHT_RATE = 0.03;
 
     /**
-     * Full payee money breakdown for one beneficiary — the exact golden-CSV rule
-     * (tests/fixtures/payout-golden.csv). `$gross` is the sum of the agent's
-     * commission lines; `$deduction` is any clawback/correction applied BEFORE
-     * tax. Returns all persisted payee amounts.
+     * Full payee money breakdown for one beneficiary. `$gross` is the sum of the
+     * agent's commission lines (the FULL entitlement). `$deduction` is commission
+     * the agent already kept at source (จ่ายหักคอม) or a clawback/correction.
      *
-     *   taxable = include: gross/1.07 · else: gross − deduction
+     * WHT (3%) is computed on the GROSS commission — NOT on (gross − deduction).
+     * When the agent keeps their commission at source, the company must still
+     * remit the 3% WHT on the whole commission, so the agent may only keep the
+     * NET (gross × 97%). The deduction is therefore subtracted AFTER tax, from
+     * the net transfer:
+     *
+     *   taxable = include: gross/1.07 · else: gross
      *   vat     = include: gross − taxable · exclude: taxable × 7% · none: 0
      *   total   = include: gross · exclude: taxable + vat · none: taxable
-     *   wht     = taxable × wht_rate
-     *   net     = total − wht
+     *   wht     = taxable × wht_rate            (on the gross — bug fix)
+     *   net     = total − wht − deduction       (deduction removed after tax)
+     *
+     * Net can legitimately be 0 (or negative on a clawback) when the agent kept
+     * their whole net entitlement at source — that is the correct reconciliation,
+     * not an error.
      *
      * @return array{taxable: float, vat: float, total: float, wht: float, net: float}
      */
     public static function payeeAmounts(float $gross, float $deduction, string $vatType, float $whtRate = self::WHT_RATE): array
     {
-        $afterDeduct = round($gross - $deduction, 2);
+        $gross = round($gross, 2);
         if ($vatType === '3') {              // VAT Include — VAT carved out of gross
-            $taxable = round($afterDeduct / 1.07, 2);
-            $vat = round($afterDeduct - $taxable, 2);
-            $total = $afterDeduct;
+            $taxable = round($gross / 1.07, 2);
+            $vat = round($gross - $taxable, 2);
+            $total = $gross;
         } elseif ($vatType === '2') {        // VAT Exclude — VAT added on top
-            $taxable = $afterDeduct;
-            $vat = round($afterDeduct * 0.07, 2);
-            $total = round($afterDeduct + $vat, 2);
+            $taxable = $gross;
+            $vat = round($gross * 0.07, 2);
+            $total = round($gross + $vat, 2);
         } else {                             // non-VAT
-            $taxable = $afterDeduct;
+            $taxable = $gross;
             $vat = 0.0;
-            $total = $afterDeduct;
+            $total = $gross;
         }
         $wht = round($taxable * $whtRate, 2);
-        $net = round($total - $wht, 2);
+        // Deduction (commission kept at source / clawback) comes off AFTER tax —
+        // the WHT above is on the full gross, so the kept portion is still taxed.
+        $net = round($total - $wht - round($deduction, 2), 2);
 
         return ['taxable' => $taxable, 'vat' => $vat, 'total' => $total, 'wht' => $wht, 'net' => $net];
     }
@@ -961,7 +972,11 @@ class CommissionPayoutService
         foreach ($byAgent as $key => $a) {
             $deductions = $this->pendingDeductions($tenantId, (int) $key, $kind);
             $deduction = (float) array_sum(array_column($deductions, 'amount'));
-            $m = self::payeeAmounts(round(max(0, $a['amount'] - $deduction), 2), 0.0, $a['vatType']);
+            // WHT is on the GROSS commission; the kept-at-source deduction comes
+            // off the net transfer AFTER tax (payeeAmounts handles this). Pass
+            // (gross, deduction) — NOT (gross − deduction, 0), which skipped WHT
+            // on the deducted portion.
+            $m = self::payeeAmounts(round($a['amount'], 2), $deduction, $a['vatType']);
             $byAgent[$key]['pendingDeduction'] = round($deduction, 2);
             $byAgent[$key]['netAmount'] = $m['net'];
             $byAgent[$key]['whtAmount'] = $m['wht'];
@@ -1147,7 +1162,9 @@ class CommissionPayoutService
     {
         $deduction = (float) array_sum(array_column($deductions, 'amount'));
         $vatType = (string) ($agent['vatType'] ?? '1');
-        $m = self::payeeAmounts(round(max(0, $total - $deduction), 2), 0.0, $vatType);
+        // WHT on the gross; deduction (kept-at-source / clawback) removed after
+        // tax — pass (gross, deduction), not (gross − deduction, 0).
+        $m = self::payeeAmounts(round($total, 2), $deduction, $vatType);
 
         return [
             'itemCount' => count($items),
