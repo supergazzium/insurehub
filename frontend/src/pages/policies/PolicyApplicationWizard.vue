@@ -71,7 +71,7 @@ import { fetchPolicyStatuses, type PolicyStatusRow } from '../../api/portal'
 import {
   createDraftPolicy, updateDraftPolicy, updatePolicy,
   promotePolicyToQuotation, promotePolicyToSubmitted, requestPolicyDelete,
-  fetchRenewalDraft, postPolicyEvent,
+  fetchRenewalDraft, postPolicyEvent, overridePolicyStatus,
   type PolicyListRow, type RenewalBlockedError, type RenewalDraftMeta,
 } from '../../api/policies'
 import type { Policy, PolicyChainLink } from '../../stores/policies'
@@ -201,7 +201,7 @@ function isCommissionPayable(status: string): boolean {
   return COMMISSION_PAYABLE_STATUSES.includes(status)
 }
 
-const statusChangeConfirm = ref<{ from: PolicyStatus; to: PolicyStatus; verb: string; direction: 'grant' | 'revoke' } | null>(null)
+const statusChangeConfirm = ref<{ from: PolicyStatus; to: PolicyStatus; verb: string | null; direction: 'grant' | 'revoke' } | null>(null)
 const statusChanging = ref(false)
 
 /** Entry point from the dropdown. Validates, confirms if commission payability
@@ -220,11 +220,11 @@ async function changeStatusTo(target: string): Promise<void> {
     return
   }
 
+  // Any → any (ops request): a single-step verb is used when one exists (keeps
+  // quote_no / application_no minting + server bug-9 validation); otherwise the
+  // change routes through the admin status-override endpoint. `verb === null`
+  // downstream means "override".
   const verb = statusVerbFor(from, target)
-  if (verb === null) {
-    error.value = t('policyCreate.statusChange.notAllowed', { from: t(`policies.status.${from}`), to: t(`policies.status.${target}`) })
-    return
-  }
 
   // (2) Confirm before any change that makes commission payable or takes it back.
   const crosses = isCommissionPayable(target) !== isCommissionPayable(from)
@@ -245,20 +245,24 @@ async function changeStatusTo(target: string): Promise<void> {
  *
  *  quotation / submitted go through their dedicated promote endpoints — these
  *  mint quote_no / application_no AND run the authoritative bug-9 validation
- *  (product + writing agent + premium) server-side, which the generic /events
- *  verb does not. Every other target routes through POST /events. */
-async function performStatusChange(to: PolicyStatus, verb: string): Promise<void> {
+ *  (product + writing agent + premium) server-side. A target with a single-step
+ *  verb routes through POST /events. Any other (non-adjacent / backward) target
+ *  has verb === null and routes through POST /policies/{id}/status (admin
+ *  override) so the operator can switch to any status manually. */
+async function performStatusChange(to: PolicyStatus, verb: string | null): Promise<void> {
   if (!draftId.value || statusChanging.value) return
   statusChanging.value = true
   error.value = null
   try {
     let res: { data: Policy; meta?: { pendingChange?: unknown } }
-    if (to === 'quotation') {
+    if (to === 'quotation' && verb !== null) {
       res = (await promotePolicyToQuotation(draftId.value)) as typeof res
-    } else if (to === 'submitted') {
+    } else if (to === 'submitted' && verb !== null) {
       res = (await promotePolicyToSubmitted(draftId.value)) as typeof res
-    } else {
+    } else if (verb !== null) {
       res = await postPolicyEvent(draftId.value, verb)
+    } else {
+      res = await overridePolicyStatus(draftId.value, to)
     }
     if (takePending(res)) {
       // 2-tier verify is on: the change is queued, status stays put until approved.
@@ -288,6 +292,22 @@ function confirmStatusChange(): void {
   if (c) void performStatusChange(c.to, c.verb)
 }
 function cancelStatusChange(): void { statusChangeConfirm.value = null }
+
+// Ticking "อนุมัติแล้ว" (fulfilment checkbox) auto-moves the policy to the
+// `approved` status (ops request). Only fires on tick-ON, and only when the
+// policy isn't already at/past approval — so re-ticking or a policy already
+// issued/active is left alone. Routes through the same status-change path, so
+// the commission-payable confirm still applies and history is recorded.
+// Unticking does NOT auto-revert the status (that would be surprising and could
+// strip a now-issued policy); the operator uses the status dropdown for that.
+const POST_APPROVAL_STATUSES = ['approved', 'issued', 'active', 'expired']
+async function onApprovedToggle(): Promise<void> {
+  if (!form.approved) return
+  if (!draftId.value) return
+  const from = displayStatus.value
+  if (POST_APPROVAL_STATUSES.includes(from)) return
+  await changeStatusTo('approved')
+}
 // Earliest effective_date across the customer's policies (from the resource).
 // Anchors the "years with InsureHub" tenure metric.
 const customerFirstPolicyDate = ref<string | null>(null)
@@ -3599,7 +3619,7 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div class="rounded-lg border border-slate-200 p-4">
           <label class="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" v-model="form.approved"
+            <input type="checkbox" v-model="form.approved" @change="onApprovedToggle"
               class="rounded border-slate-300 text-brand-600 focus:ring-brand-400" />
             <span class="font-medium text-sm text-slate-800">{{ t('policyCreate.fulfilment.approvedDone') }}</span>
           </label>

@@ -496,3 +496,15 @@ export function postPolicyEvent(policyId: string, type: string, payload: Record<
     { type, ...(Object.keys(payload).length ? { payload } : {}) },
   )
 }
+
+/**
+ * Admin status override — set the policy to ANY status directly, bypassing the
+ * single-step transition matrix. Records a detailsUpdated audit event with the
+ * from/to override in its payload.
+ */
+export function overridePolicyStatus(policyId: string, status: string, note?: string) {
+  return api.post<{ data: Policy; meta?: { pendingChange?: unknown } }>(
+    `policies/${policyId}/status`,
+    { status, ...(note ? { note } : {}) },
+  )
+}

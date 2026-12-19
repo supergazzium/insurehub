@@ -404,4 +404,62 @@ class PolicyEventController extends ApiController
             abort(404);
         }
     }
+
+    /**
+     * Admin status override — set the policy to ANY status directly, bypassing
+     * the single-step transition matrix (ops request: "switch from any status
+     * to any status manually"). Unlike store()'s verb path, this does not walk
+     * the state machine; it writes the target status and records a
+     * `detailsUpdated` audit event carrying the from/to in the payload so the
+     * override is traceable in policy history. Verification locks still apply.
+     *
+     * The Policy model's saving hook stamps approved_date when status becomes
+     * `approved` with no date set, so the fulfilment checkbox and this override
+     * stay consistent.
+     */
+    public function overrideStatus(Request $request, Policy $policy): \Illuminate\Http\JsonResponse
+    {
+        $this->authorizeTenant($request, $policy);
+
+        // Only the ~10 real machine codes are settable (the follow-up
+        // sub-statuses carry code=null and are not a policy status).
+        $settable = array_values(array_unique(array_filter(array_map(
+            static fn (array $spec): ?string => $spec['to'],
+            self::TRANSITIONS,
+        ))));
+
+        $data = $request->validate([
+            'status' => ['required', 'string', 'in:'.implode(',', $settable)],
+            'note' => ['sometimes', 'nullable', 'string', 'max:255'],
+        ]);
+
+        PolicyVerification::assertNotLocked($policy);
+
+        $from = (string) $policy->status;
+        $to = $data['status'];
+
+        if ($from === $to) {
+            $policy->load(['riders', 'beneficiaries', 'events', 'payments', 'documents', 'product.productType']);
+
+            return (new PolicyResource($policy))->response();
+        }
+
+        DB::transaction(function () use ($policy, $from, $to, $data, $request): void {
+            $policy->update(['status' => $to]);
+            PolicyEvent::create([
+                'policy_id' => $policy->id,
+                'type' => 'detailsUpdated',
+                'occurred_at' => now(),
+                'by_user_id' => $request->user()?->id,
+                'payload' => [
+                    'statusOverride' => ['from' => $from, 'to' => $to],
+                    'note' => $data['note'] ?? null,
+                ],
+            ]);
+        });
+
+        $policy->refresh()->load(['riders', 'beneficiaries', 'events', 'payments', 'documents', 'product.productType']);
+
+        return (new PolicyResource($policy))->response();
+    }
 }
