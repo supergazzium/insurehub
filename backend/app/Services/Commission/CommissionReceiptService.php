@@ -463,6 +463,23 @@ class CommissionReceiptService
         if ($rec->isAdjustment() && $rec->adjustment_kind === CommissionReceivable::KIND_CANCELLATION && $amount < 0) {
             $this->markCarrierDeducted($rec, $userId);
         }
+
+        // An OV receivable being received IS the carrier paying the override.
+        // Mirror the settled figure back onto the policy's rebate OV ledger
+        // (actual_ov = what was actually received; ov_date = when; ov_status =
+        // '1' จ่ายแล้ว), so the policy's OV paid/received state is driven by the
+        // receipts reconciliation — the policy page no longer edits these by
+        // hand. Only touches the OV type; MAIN/ADJ receivables are unaffected.
+        if ($rec->commission_type === CommissionReceivable::TYPE_OV && $rec->policy_id !== null) {
+            \App\Models\PolicyRebate::query()
+                ->where('policy_id', $rec->policy_id)
+                ->update([
+                    'actual_ov' => round($amount, 2),
+                    'ov_date' => $date,
+                    'ov_status' => '1', // จ่ายแล้ว
+                    'updated_at' => now(),
+                ]);
+        }
     }
 
     private function markCarrierDeducted(CommissionReceivable $rec, ?int $userId): void
