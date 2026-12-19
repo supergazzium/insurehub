@@ -2520,27 +2520,52 @@ class CommissionPayoutService
         // PDF from the bulk ZIP (buildAgentPdfData → null → skipped). Per-agent
         // inference gives the seller a direct doc and the upline a referral doc.
         if ($doc === null) {
-            $hasBase = $batch->items()
-                ->where('line_type', 'base')
-                ->when($agentId !== null, fn ($q) => $q->where('agent_id', $agentId))
-                ->when($agentId === null && $agentCode !== null, fn ($q) => $q->where('agent_code', $agentCode))
+            // "direct" when the agent has an own-sale line in this batch: a base
+            // line, OR no upline (override/referral/upline-endorsement) line at
+            // all — which keeps an own-endorsement-only สลักหลัง on the direct doc
+            // instead of falling through to an (empty) referral doc.
+            $scoped = fn ($q) => $q
+                ->when($agentId !== null, fn ($qq) => $qq->where('agent_id', $agentId))
+                ->when($agentId === null && $agentCode !== null, fn ($qq) => $qq->where('agent_code', $agentCode));
+            $hasBase = $scoped($batch->items())->clone()->where('line_type', 'base')->exists();
+            $hasUpline = $scoped($batch->items())->clone()
+                ->where(function ($q): void {
+                    $q->whereIn('line_type', ['override', 'referral'])
+                        ->orWhere(fn ($w) => $w->where('line_type', 'endorsement')
+                            ->whereNotNull('source_agent_id')
+                            ->whereColumn('source_agent_id', '!=', 'agent_id'));
+                })
                 ->exists();
-            $doc = $hasBase ? 'direct' : 'referral';
+            $doc = ($hasBase || ! $hasUpline) ? 'direct' : 'referral';
         }
 
-        // Line types per document. endorsement (สลักหลัง ±) rides along with
-        // whichever document the agent's own sale sits in — included in both so
-        // a referral PDF never silently drops an endorsement line.
-        $lineTypes = $doc === 'direct'
-            ? ['base', 'endorsement']
-            : ['override', 'referral', 'endorsement'];
+        // Line types per document. endorsement (สลักหลัง ±) is NOT blanket-shared
+        // across both docs — it rides with the agent's OWN sale: an own
+        // endorsement (source == beneficiary) belongs on the direct (ขายเอง) doc,
+        // an upline's endorsement (source != beneficiary) on the referral (แนะนำ)
+        // doc. Sharing it into both put an own สลักหลัง onto the referral PDF of a
+        // pure-direct batch. base/override/referral are unambiguous.
+        $baseTypes = $doc === 'direct' ? ['base'] : ['override', 'referral'];
 
         $items = $batch->items()
             ->with(['policy:id,policy_no,application_no,created_at,customer_id,product_id', 'policy.customer:id,first_name,last_name', 'policy.product:id,name', 'agent:id,agent_code,first_name,last_name,vat_type,has_vat,vat_mode'])
             ->where('item_status', '!=', CommissionPayoutBatchItem::ITEM_EXCLUDED)
             ->when($agentId !== null, fn ($q) => $q->where('agent_id', $agentId))
             ->when($agentId === null && $agentCode !== null, fn ($q) => $q->where('agent_code', $agentCode))
-            ->whereIn('line_type', $lineTypes)
+            ->where(function ($q) use ($baseTypes, $doc): void {
+                $q->whereIn('line_type', $baseTypes)
+                    ->orWhere(function ($qq) use ($doc): void {
+                        // endorsement → own on 'direct', upline on 'referral'.
+                        $qq->where('line_type', 'endorsement');
+                        if ($doc === 'direct') {
+                            $qq->where(fn ($w) => $w->whereNull('source_agent_id')
+                                ->orWhereColumn('source_agent_id', 'agent_id'));
+                        } else {
+                            $qq->whereNotNull('source_agent_id')
+                                ->whereColumn('source_agent_id', '!=', 'agent_id');
+                        }
+                    });
+            })
             ->orderBy('id')
             ->get();
 
