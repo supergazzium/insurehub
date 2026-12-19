@@ -2974,18 +2974,32 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
           />
         </FormField>
 
-        <FormField :label="t('policyCreate.agent')" required>
-          <EntityPicker
-            v-model="form.writingAgentId"
-            :fetch="searchAgents"
-            :render-label="(r: AgentListRow) => `${r.firstName} ${r.lastName}`.trim() || r.agentCode"
-            :render-primary="(r: AgentListRow) => r.agentCode"
-            :placeholder="t('policyCreate.agentPlaceholder')"
-            icon-class="pi-briefcase"
-            :initial-label="agentPicked ? (`${agentPicked.firstName} ${agentPicked.lastName}`.trim() || agentPicked.agentCode) : ''"
-            @picked="(r) => { agentPicked = r as AgentListRow | null }"
-          />
-        </FormField>
+        <!-- ตัวแทนที่ทำสัญญา + บันทึกภายใน side by side: the internal note is an
+             operator-only memo (policy.internal_note), surfaced here next to the
+             agent so it is seen at a glance on the identity grid. -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <FormField :label="t('policyCreate.agent')" required>
+            <EntityPicker
+              v-model="form.writingAgentId"
+              :fetch="searchAgents"
+              :render-label="(r: AgentListRow) => `${r.firstName} ${r.lastName}`.trim() || r.agentCode"
+              :render-primary="(r: AgentListRow) => r.agentCode"
+              :placeholder="t('policyCreate.agentPlaceholder')"
+              icon-class="pi-briefcase"
+              :initial-label="agentPicked ? (`${agentPicked.firstName} ${agentPicked.lastName}`.trim() || agentPicked.agentCode) : ''"
+              @picked="(r) => { agentPicked = r as AgentListRow | null }"
+            />
+          </FormField>
+
+          <FormField label="บันทึกภายใน">
+            <template #label-extra>
+              <i class="pi pi-lock text-[10px] text-amber-600" title="เฉพาะภายใน ไม่แสดงให้ลูกค้า" />
+            </template>
+            <textarea v-model="form.internalNote" v-autosize rows="1" maxlength="255"
+              placeholder="บันทึกภายใน (ไม่แสดงให้ลูกค้า)"
+              class="w-full border border-amber-200 bg-amber-50/40 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-amber-400" />
+          </FormField>
+        </div>
 
         <!-- #39b — the สถานะกรมธรรม์ editor moved OUT of this data-entry section
              up to the header badge (click the badge to edit). Status is a
@@ -3707,16 +3721,6 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       <FormField :label="t('policyCreate.notes')">
         <textarea v-model="form.notes" v-autosize rows="3"
           class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
-      </FormField>
-      <!-- บันทึกภายใน (policy.internal_note) — internal-only, migrated from
-           Application.Internal_Note. Distinct from the customer-facing notes. -->
-      <FormField label="บันทึกภายใน" class="mt-3">
-        <template #label-extra>
-          <i class="pi pi-lock text-[10px] text-amber-600" title="เฉพาะภายใน ไม่แสดงให้ลูกค้า" />
-        </template>
-        <textarea v-model="form.internalNote" v-autosize rows="2" maxlength="255"
-          placeholder="บันทึกภายใน (ไม่แสดงให้ลูกค้า)"
-          class="w-full border border-amber-200 bg-amber-50/40 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-amber-400" />
       </FormField>
     </section>
     </fieldset>
