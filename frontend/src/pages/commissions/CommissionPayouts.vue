@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import DateInput from '../../components/DateInput.vue'
 import { useRouter } from 'vue-router'
 import {
@@ -35,6 +35,27 @@ function switchKind(k: PayoutKind): void {
 const fromDate = ref('')
 const toDate = ref('')
 const search = ref('')
+
+// ── Batch name (period label) ───────────────────────────────────────────
+// Default = the Thai month of the range's END date + 2-digit (Gregorian) year
+// (e.g. toDate 2026-08-… → "สิงหาคม 26"); blank toDate falls back to today.
+// Pre-fills the editable input; the operator can overwrite before creating.
+// Must mirror CommissionPayoutService::defaultPeriodLabel on the backend.
+const THAI_MONTHS_FULL = [
+  'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
+  'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม',
+] as const
+function defaultBatchName(isoTo: string): string {
+  const src = isoTo || new Date().toISOString().slice(0, 10)
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(src.slice(0, 10))
+  if (!m) return ''
+  return `${THAI_MONTHS_FULL[Number(m[2]) - 1]} ${m[1].slice(2)}`
+}
+const batchName = ref('')
+const batchNameEdited = ref(false)
+// Keep the name on the default as the end date changes — until the operator
+// types their own, at which point we stop overwriting it.
+watch(toDate, () => { if (!batchNameEdited.value) batchName.value = defaultBatchName(toDate.value) }, { immediate: true })
 
 const money = (n: number) =>
   n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -112,6 +133,7 @@ async function createBatch(mode: 'selected' | 'all'): Promise<void> {
       toDate: toDate.value || undefined,
       agentIds,
       kind: kind.value,
+      periodLabel: batchName.value.trim() || undefined,
     })
     router.push({ name: 'commission-payout-detail', params: { id: res.data.id } })
   } catch (e: unknown) {
@@ -208,6 +230,15 @@ onMounted(load)
         >
           <i class="pi pi-filter mr-1" /> กรอง
         </button>
+        <div>
+          <label class="mb-1 block text-xs text-slate-500">ชื่อรอบจ่าย</label>
+          <input
+            v-model="batchName" type="text" maxlength="64"
+            :placeholder="defaultBatchName(toDate)"
+            @input="batchNameEdited = true"
+            class="w-44 rounded-lg border border-slate-200 px-3 py-2 text-sm"
+          />
+        </div>
         <button
           v-if="fromDate || toDate"
           type="button"

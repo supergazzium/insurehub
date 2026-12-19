@@ -1186,17 +1186,7 @@ class CommissionPayoutService
             $from ??= $dates->first() ?: $today;
             $to ??= $dates->last() ?: $today;
         }
-        if ($periodLabel === null) {
-            // Name the round by the WORKING MONTH, not the picked date range.
-            // Anchor to the end (to) month — the same month the PO-YYMM-NN
-            // reference code uses — so a range that happens to span two months
-            // still reads as a single month's round (e.g. "รอบเดือน ธันวาคม 2568").
-            // translatedFormat localizes the month name only, not the era, so
-            // add 543 for the Buddhist year (พ.ศ.). The app locale is 'en', so
-            // pin this instance to 'th' to get the Thai month name.
-            $toM = CarbonImmutable::parse($to, 'Asia/Bangkok')->locale('th');
-            $periodLabel = 'รอบเดือน '.$toM->translatedFormat('F').' '.($toM->year + 543);
-        }
+        $periodLabel ??= self::defaultPeriodLabel($to);
         $referenceCode = $this->nextReferenceCode($tenantId, $to);
 
         return DB::transaction(function () use ($tenantId, $from, $to, $userId, $note, $lines, $periodLabel, $referenceCode): CommissionPayoutBatch {
@@ -1984,6 +1974,28 @@ class CommissionPayoutService
             'approved_at' => null,
         ]);
         $this->audit($batch->tenant_id, $userId, 'commission_payout.unapprove', "batch:{$batch->id}", []);
+
+        return $batch->fresh();
+    }
+
+    /**
+     * Default batch name: the Thai month of the range's END date + the 2-digit
+     * (Gregorian) year — e.g. 2026-08-xx → "สิงหาคม 26". Anchored to the end
+     * month so a range spanning two months still reads as one month's round.
+     * translatedFormat localizes the month name only; the locale is pinned to
+     * 'th' because the app locale is 'en'.
+     */
+    public static function defaultPeriodLabel(string $to): string
+    {
+        $toM = CarbonImmutable::parse($to, 'Asia/Bangkok')->locale('th');
+
+        return $toM->translatedFormat('F').' '.$toM->format('y');
+    }
+
+    /** Rename a batch's period label (the operator-editable round name). */
+    public function updatePeriodLabel(CommissionPayoutBatch $batch, string $label): CommissionPayoutBatch
+    {
+        $batch->update(['period_label' => $label]);
 
         return $batch->fresh();
     }

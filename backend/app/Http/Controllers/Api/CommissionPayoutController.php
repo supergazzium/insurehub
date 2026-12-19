@@ -329,6 +329,18 @@ class CommissionPayoutController extends Controller
         return response()->json(['data' => $this->batchRow($batch)], 201);
     }
 
+    /** PATCH /commission-payout-batches/{batch} — rename the round (period label). */
+    public function rename(Request $request, CommissionPayoutBatch $batch): JsonResponse
+    {
+        $this->authorizeTenant($request, $batch);
+        $data = $request->validate([
+            'periodLabel' => ['required', 'string', 'max:64'],
+        ]);
+        $batch = $this->service->updatePeriodLabel($batch, trim($data['periodLabel']));
+
+        return response()->json(['data' => $this->batchRow($batch)]);
+    }
+
     /** POST /commission-payout-batches/{batch}/adjustments */
     public function addAdjustment(Request $request, CommissionPayoutBatch $batch): JsonResponse
     {

@@ -178,6 +178,7 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     Route::get('commission-payout-batches', [CommissionPayoutController::class, 'index']);
     Route::post('commission-payout-batches', [CommissionPayoutController::class, 'store']);
     Route::get('commission-payout-batches/{batch}', [CommissionPayoutController::class, 'show']);
+    Route::patch('commission-payout-batches/{batch}', [CommissionPayoutController::class, 'rename']);
     Route::get('commission-payout-batches/{batch}/audit-log', [CommissionPayoutController::class, 'auditLog']);
     Route::post('commission-payout-batches/{batch}/adjustments', [CommissionPayoutController::class, 'addAdjustment']);
     Route::post('commission-payout-batches/{batch}/mark-paid', [CommissionPayoutController::class, 'markPaid']);

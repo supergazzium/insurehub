@@ -5,7 +5,7 @@ import {
   fetchPayoutBatch, addPayoutAdjustment, markPayoutBatchPaid, cancelPayoutBatch,
   approvePayoutBatch, unapprovePayoutBatch, markAgentPaid,
   reversePayoutBatch, reversePayoutAgent, reissuePayoutBatch, setItemExcluded, setAgentExcluded,
-  downloadAgentPdf, generatePayoutPdfs, exportCsvUrl,
+  downloadAgentPdf, generatePayoutPdfs, exportCsvUrl, renamePayoutBatch,
   type BatchDetail, type BatchStatus, type BatchAgentRow, type AdjustmentType, type BatchItemRow,
 } from '../../api/commissionPayouts'
 import { ApiError } from '../../api/client'
@@ -19,6 +19,29 @@ const id = String(route.params.id)
 const batch = ref<BatchDetail | null>(null)
 const loading = ref(true)
 const error = ref<string | null>(null)
+
+// ── Rename the round (period label) ─────────────────────────────────────
+const editingName = ref(false)
+const nameDraft = ref('')
+const nameSaving = ref(false)
+function startRenameBatch(): void {
+  nameDraft.value = batch.value?.periodLabel ?? ''
+  editingName.value = true
+}
+async function saveRenameBatch(): Promise<void> {
+  const label = nameDraft.value.trim()
+  if (!label || nameSaving.value) { editingName.value = false; return }
+  nameSaving.value = true
+  try {
+    const res = await renamePayoutBatch(id, label)
+    if (batch.value) batch.value.periodLabel = res.data.periodLabel
+    editingName.value = false
+  } catch (e: unknown) {
+    error.value = e instanceof ApiError ? e.message : 'เปลี่ยนชื่อรอบไม่สำเร็จ'
+  } finally {
+    nameSaving.value = false
+  }
+}
 
 const money = (n: number) => n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
@@ -314,9 +337,22 @@ onMounted(load)
     <template v-else-if="batch">
       <header class="mb-5 flex items-start justify-between">
         <div>
-          <h1 class="text-xl font-semibold text-slate-800">
-            รอบจ่ายค่าคอม<span v-if="batch.periodLabel"> · {{ batch.periodLabel }}</span>
-            <span class="ml-2 text-sm font-normal text-slate-400">{{ fmtDate(batch.fromDate) }} – {{ fmtDate(batch.toDate) }}</span>
+          <h1 class="flex items-center gap-2 text-xl font-semibold text-slate-800">
+            <template v-if="editingName">
+              <span>รอบจ่ายค่าคอม ·</span>
+              <input v-model="nameDraft" type="text" maxlength="64" data-testid="batch-name-input"
+                class="rounded-lg border border-brand-300 px-2 py-0.5 text-lg focus:outline-none focus:border-brand-500"
+                @keyup.enter="saveRenameBatch" @keyup.esc="editingName = false" />
+              <button type="button" :disabled="nameSaving" class="text-sm text-brand-600 hover:text-brand-800" @click="saveRenameBatch">บันทึก</button>
+              <button type="button" class="text-sm text-slate-400 hover:text-slate-600" @click="editingName = false">ยกเลิก</button>
+            </template>
+            <template v-else>
+              <span>รอบจ่ายค่าคอม<span v-if="batch.periodLabel"> · {{ batch.periodLabel }}</span></span>
+              <button type="button" data-testid="batch-rename" class="text-slate-400 hover:text-brand-600" title="แก้ชื่อรอบ" @click="startRenameBatch">
+                <i class="pi pi-pencil text-sm" />
+              </button>
+            </template>
+            <span class="text-sm font-normal text-slate-400">{{ fmtDate(batch.fromDate) }} – {{ fmtDate(batch.toDate) }}</span>
           </h1>
           <div class="mt-1 flex items-center gap-3 text-sm text-slate-500">
             <span :class="['rounded-full px-2 py-0.5 text-xs font-medium', STATUS_BADGE[batch.status]]">{{ STATUS_LABEL[batch.status] }}</span>

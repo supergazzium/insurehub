@@ -229,6 +229,10 @@ export function createPayoutBatch(payload: {
 export function fetchPayoutBatch(id: string) {
   return api.get<{ data: BatchDetail }>(`commission-payout-batches/${id}`)
 }
+/** Rename a batch's round label (period_label). */
+export function renamePayoutBatch(id: string, periodLabel: string) {
+  return api.patch<{ data: BatchRow }>(`commission-payout-batches/${id}`, { periodLabel })
+}
 export function addPayoutAdjustment(
   id: string,
   payload: { agentId?: string | null; agentCode?: string | null; amount: number; reason: string; type?: AdjustmentType },
