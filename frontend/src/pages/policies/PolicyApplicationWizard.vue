@@ -2935,57 +2935,78 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
             class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-brand-400" />
         </FormField>
 
-        <FormField :label="t('policyCreate.customer')" required>
-          <!-- Quick link to create a customer when search comes up empty.
-               Opens the full-page form in a new tab; the created customer is
-               broadcast back here (customer:created) and auto-selected. -->
-          <template #label-extra>
-            <a :href="router.resolve({ name: 'customer-new' }).href" target="_blank" rel="noopener"
-              class="ml-2 inline-flex items-center gap-1 text-xs text-brand-600 hover:text-brand-700 hover:underline">
-              <i class="pi pi-plus text-[10px]" /> สร้างลูกค้าใหม่
-            </a>
-          </template>
-          <EntityPicker
-            v-model="form.customerId"
-            :fetch="searchCustomers"
-            :render-label="(r: CustomerListRow) => `${r.firstName} ${r.lastName}`.trim() || r.juristicName || r.customerCode"
-            :render-primary="(r: CustomerListRow) => r.customerCode"
-            :placeholder="t('policyCreate.customerPlaceholder')"
-            icon-class="pi-user"
-            :initial-label="customerPicked ? (`${customerPicked.firstName} ${customerPicked.lastName}`.trim() || customerPicked.juristicName || customerPicked.customerCode) : ''"
-            :new-label="t('customers.ui.newCustomer')"
-            @picked="(r) => { customerPicked = r as CustomerListRow | null; defaultAgentFromCustomer(r as CustomerListRow | null) }"
-            @new-click="openCustomerCreate"
-          />
-          <div class="mt-1 flex items-center gap-3 text-[11px]">
-            <button type="button" class="text-brand-600 hover:underline" data-testid="wizard-new-customer" @click="openCustomerCreate('')">
-              <i class="pi pi-user-plus text-[10px]" /> {{ t('customers.ui.newCustomer') }}
-            </button>
-            <a :href="fullCustomerCreateHref" target="_blank" rel="noopener" class="text-slate-400 hover:text-slate-600 hover:underline">
-              {{ t('customers.ui.openFullCreate') }} <i class="pi pi-external-link text-[9px]" />
-            </a>
-          </div>
-          <CustomerCreateModal
-            :open="showCustomerCreate"
-            :initial="customerCreateInitial"
-            @close="showCustomerCreate = false"
-            @created="onCustomerCreated"
-            @open-existing="onCustomerOpenExisting"
-          />
-        </FormField>
+        <!-- ผู้เอาประกัน + ตัวแทน (ซ้าย) · บันทึกภายใน (ขวา): the internal note is
+             an operator-only memo (policy.internal_note). It sits in the right
+             column beside the customer name and spans down past the agent, so
+             there is room to grow — the textarea auto-scales as the note gets
+             long. Stacks under the pair on narrow screens. -->
+        <div class="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
+          <!-- Left column: customer (top) then agent (below) -->
+          <div class="flex flex-col gap-4">
+            <FormField :label="t('policyCreate.customer')" required>
+              <!-- Quick link to create a customer when search comes up empty.
+                   Opens the full-page form in a new tab; the created customer is
+                   broadcast back here (customer:created) and auto-selected. -->
+              <template #label-extra>
+                <a :href="router.resolve({ name: 'customer-new' }).href" target="_blank" rel="noopener"
+                  class="ml-2 inline-flex items-center gap-1 text-xs text-brand-600 hover:text-brand-700 hover:underline">
+                  <i class="pi pi-plus text-[10px]" /> สร้างลูกค้าใหม่
+                </a>
+              </template>
+              <EntityPicker
+                v-model="form.customerId"
+                :fetch="searchCustomers"
+                :render-label="(r: CustomerListRow) => `${r.firstName} ${r.lastName}`.trim() || r.juristicName || r.customerCode"
+                :render-primary="(r: CustomerListRow) => r.customerCode"
+                :placeholder="t('policyCreate.customerPlaceholder')"
+                icon-class="pi-user"
+                :initial-label="customerPicked ? (`${customerPicked.firstName} ${customerPicked.lastName}`.trim() || customerPicked.juristicName || customerPicked.customerCode) : ''"
+                :new-label="t('customers.ui.newCustomer')"
+                @picked="(r) => { customerPicked = r as CustomerListRow | null; defaultAgentFromCustomer(r as CustomerListRow | null) }"
+                @new-click="openCustomerCreate"
+              />
+              <div class="mt-1 flex items-center gap-3 text-[11px]">
+                <button type="button" class="text-brand-600 hover:underline" data-testid="wizard-new-customer" @click="openCustomerCreate('')">
+                  <i class="pi pi-user-plus text-[10px]" /> {{ t('customers.ui.newCustomer') }}
+                </button>
+                <a :href="fullCustomerCreateHref" target="_blank" rel="noopener" class="text-slate-400 hover:text-slate-600 hover:underline">
+                  {{ t('customers.ui.openFullCreate') }} <i class="pi pi-external-link text-[9px]" />
+                </a>
+              </div>
+              <CustomerCreateModal
+                :open="showCustomerCreate"
+                :initial="customerCreateInitial"
+                @close="showCustomerCreate = false"
+                @created="onCustomerCreated"
+                @open-existing="onCustomerOpenExisting"
+              />
+            </FormField>
 
-        <FormField :label="t('policyCreate.agent')" required>
-          <EntityPicker
-            v-model="form.writingAgentId"
-            :fetch="searchAgents"
-            :render-label="(r: AgentListRow) => `${r.firstName} ${r.lastName}`.trim() || r.agentCode"
-            :render-primary="(r: AgentListRow) => r.agentCode"
-            :placeholder="t('policyCreate.agentPlaceholder')"
-            icon-class="pi-briefcase"
-            :initial-label="agentPicked ? (`${agentPicked.firstName} ${agentPicked.lastName}`.trim() || agentPicked.agentCode) : ''"
-            @picked="(r) => { agentPicked = r as AgentListRow | null }"
-          />
-        </FormField>
+            <FormField :label="t('policyCreate.agent')" required>
+              <EntityPicker
+                v-model="form.writingAgentId"
+                :fetch="searchAgents"
+                :render-label="(r: AgentListRow) => `${r.firstName} ${r.lastName}`.trim() || r.agentCode"
+                :render-primary="(r: AgentListRow) => r.agentCode"
+                :placeholder="t('policyCreate.agentPlaceholder')"
+                icon-class="pi-briefcase"
+                :initial-label="agentPicked ? (`${agentPicked.firstName} ${agentPicked.lastName}`.trim() || agentPicked.agentCode) : ''"
+                @picked="(r) => { agentPicked = r as AgentListRow | null }"
+              />
+            </FormField>
+          </div>
+
+          <!-- Right column: internal note — tall, auto-growing textarea -->
+          <FormField label="บันทึกภายใน" class="flex flex-col">
+            <template #label-extra>
+              <i class="pi pi-lock text-[10px] text-amber-600" title="เฉพาะภายใน ไม่แสดงให้ลูกค้า" />
+            </template>
+            <textarea v-model="form.internalNote" v-autosize rows="4" maxlength="255"
+              placeholder="บันทึกภายใน (ไม่แสดงให้ลูกค้า) — พิมพ์ได้ยาว ช่องจะขยายอัตโนมัติ"
+              class="w-full min-h-[7.5rem] border border-amber-200 bg-amber-50/40 rounded-lg px-3 py-2 text-sm leading-relaxed focus:outline-none focus:border-amber-400" />
+            <p class="mt-1 text-right text-[11px] text-slate-400">{{ (form.internalNote || '').length }}/255</p>
+          </FormField>
+        </div>
 
         <!-- #39b — the สถานะกรมธรรม์ editor moved OUT of this data-entry section
              up to the header badge (click the badge to edit). Status is a
@@ -3707,16 +3728,6 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       <FormField :label="t('policyCreate.notes')">
         <textarea v-model="form.notes" v-autosize rows="3"
           class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
-      </FormField>
-      <!-- บันทึกภายใน (policy.internal_note) — internal-only, migrated from
-           Application.Internal_Note. Distinct from the customer-facing notes. -->
-      <FormField label="บันทึกภายใน" class="mt-3">
-        <template #label-extra>
-          <i class="pi pi-lock text-[10px] text-amber-600" title="เฉพาะภายใน ไม่แสดงให้ลูกค้า" />
-        </template>
-        <textarea v-model="form.internalNote" v-autosize rows="2" maxlength="255"
-          placeholder="บันทึกภายใน (ไม่แสดงให้ลูกค้า)"
-          class="w-full border border-amber-200 bg-amber-50/40 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-amber-400" />
       </FormField>
     </section>
     </fieldset>
