@@ -234,9 +234,10 @@ class PayoutMoneySafetyTest extends TestCase
         $batch = $this->service->createBatch((int) $this->tenant->id, '2026-03-01', '2026-03-31', $this->admin->id);
 
         $this->assertSame('PO-2603-01', $batch->reference_code);
-        // Single-month span → a single month label (no range dash). The label
-        // uses the Buddhist year (พ.ศ. = ค.ศ. + 543), so March 2026 → 2569.
-        $this->assertStringContainsString('2569', $batch->period_label);
+        // Single-month span → a single month label (no range dash). Default name
+        // is the Thai month of the `to` date + 2-digit Gregorian year, so
+        // March 2026 → "มีนาคม 26".
+        $this->assertSame('มีนาคม 26', $batch->period_label);
         $this->assertStringNotContainsString('–', $batch->period_label);
 
         // Second batch in the same month increments.
@@ -254,9 +255,9 @@ class PayoutMoneySafetyTest extends TestCase
 
         // A range that spans months is NOT labelled as a range — the round is
         // named by its WORKING MONTH, anchored to the `to` month (the same month
-        // the PO-YYMM-NN reference uses). So Dec 2026 → "รอบเดือน ธันวาคม 2569"
-        // (Buddhist year), no dash, no start-year.
-        $this->assertStringContainsString('2569', $batch->period_label);
+        // the PO-YYMM-NN reference uses). So Dec 2026 → "ธันวาคม 26" (Thai month +
+        // 2-digit Gregorian year), no dash, no start-year.
+        $this->assertSame('ธันวาคม 26', $batch->period_label);
         $this->assertStringNotContainsString('–', $batch->period_label);
         $this->assertStringNotContainsString('2024', $batch->period_label);
     }
