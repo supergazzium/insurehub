@@ -257,12 +257,19 @@ class CommissionPayoutController extends Controller
         }
         $agents = [];
         foreach ($byAgent as $key => $a) {
-            $deduct = $adjByAgent[$key] ?? 0;
-            $a['commission'] = round($a['commission'], 2);
-            $a['deduct'] = round($deduct, 2);
-            $a['net'] = round($a['commission'] - $deduct, 2);
             // Merge in the per-agent payment-tracking row (bank, paid state, ref).
             $pr = $payByAgent->get($key);
+            // Deduction shown in the "หักคอมที่เก็บ" column = the FROZEN agent-row
+            // deduct_amount (kept-at-source + สลักหลังลดเบี้ย clawbacks + manual
+            // deductions), the same total the net_transfer and the statement PDF
+            // use. The manual-adjustment-only sum ($adjByAgent) missed the
+            // referral endorsement clawbacks, so the column read 0 while the PDF
+            // showed the deduction. Fall back to $adjByAgent for a legacy row that
+            // predates the frozen column.
+            $deduct = $pr !== null ? round((float) $pr->deduct_amount, 2) : round((float) ($adjByAgent[$key] ?? 0), 2);
+            $a['commission'] = round($a['commission'], 2);
+            $a['deduct'] = $deduct;
+            $a['net'] = round($a['commission'] - $deduct, 2);
             $a['bankAccountNo'] = $pr?->bank_account_no;
             $a['bankAccountName'] = $pr?->bank_account_name;
             $a['whtAmount'] = $pr ? round((float) $pr->wht_amount, 2) : 0.0;
