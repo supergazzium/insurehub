@@ -2612,25 +2612,27 @@ class CommissionPayoutService
         // ยอดหัก (B) — every reason money is taken OFF this agent's payout, each
         // shown with its own Thai label so the statement reads as a clear list of
         // WHY the ยอดจ่ายสุทธิ is low/0. Two per-item kinds (ส่วนลด/จ่ายขาด +
-        // ค่าธรรมเนียมบัตร) plus the TYPED agent-level deductions that were consumed
-        // into this batch (จ่ายหักคอม / สลักหลังลดเบี้ย / เรียกคืน / ค่าผ่อน / หักพิเศษ).
-        // The agent-level ones are allocated across the base/own rows in
-        // proportion to commission. WHT stays on the GROSS commission (never on
-        // gross − deduction), so payable = gross − wht − deductions reconciles to
-        // the agent-row net_transfer. Agent-level deductions apply to the direct
-        // (own-sales) doc only.
+        // ค่าธรรมเนียมบัตร) plus the TYPED agent-level deductions:
+        //   • direct doc  — kept-at-source / clawback, materialized into the batch
+        //     ADJUSTMENTS at creation (pendingDeductions is empty once consumed).
+        //   • referral doc — the upline's สลักหลังลดเบี้ย clawbacks, which live as
+        //     unconsumed pendingDeductions (never materialized into adjustments).
+        // Reading both sources is safe: a given (agent, kind) only ever has one of
+        // them, so they don't overlap. (Reading the ledgers AND the adjustments on
+        // the direct doc WOULD double-count — createBatch materializes the ledger
+        // into an adjustment — which is why we use adjustments there, not ledgers.)
+        // Each type is allocated across the rows in proportion to commission; WHT
+        // stays on the GROSS, so payable = gross − wht − deductions reconciles to
+        // the agent-row net_transfer.
         $typedDeducts = [];
-        if ($doc === 'direct' && $agentIdResolved !== null) {
-            // Typed deductions are read from the batch's ADJUSTMENTS only — the
-            // single source of truth. createBatch materializes every consumed
-            // deduction ledger (COMMISSION_PAID_AT_SOURCE / INSTALLMENT_AGENT_COST
-            // / negative endorsement) INTO a CommissionPayoutAdjustment, so reading
-            // BOTH the ledgers and the adjustments double-counts (bug: a 5,417.49
-            // หักคอม showed as 10,834.98). materializePayees / the agent-row net
-            // use these same adjustment rows.
+        if ($agentIdResolved !== null) {
             foreach ($batch->adjustments()->whereIn('type', CommissionPayoutAdjustment::DEDUCTION_TYPES)
                 ->where('agent_id', $agentIdResolved)->get(['type', 'amount']) as $adj) {
                 $typedDeducts[$adj->type] = ($typedDeducts[$adj->type] ?? 0) + abs((float) $adj->amount);
+            }
+            $kind = $doc === 'referral' ? self::KIND_REFERRAL : self::KIND_DIRECT;
+            foreach ($this->pendingDeductions((int) $batch->tenant_id, (int) $agentIdResolved, $kind) as $pd) {
+                $typedDeducts[$pd['type']] = ($typedDeducts[$pd['type']] ?? 0) + abs((float) $pd['amount']);
             }
         }
         $typedDeductTotal = round((float) array_sum($typedDeducts), 2);
