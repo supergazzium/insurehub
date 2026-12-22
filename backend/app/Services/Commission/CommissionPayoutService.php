@@ -2621,18 +2621,13 @@ class CommissionPayoutService
         // (own-sales) doc only.
         $typedDeducts = [];
         if ($doc === 'direct' && $agentIdResolved !== null) {
-            // Typed deductions frozen into this batch: consumed deduction ledgers
-            // (COMMISSION_PAID_AT_SOURCE / INSTALLMENT_AGENT_COST / negative
-            // endorsement) + manual adjustment deductions.
-            $ledgerDeducts = CommissionLedger::query()
-                ->where('payout_batch_id', $batch->id)
-                ->where('beneficiary_agent_id', $agentIdResolved)
-                ->whereIn('payout_type', CommissionLedger::DEDUCTION_TYPES)
-                ->get(['payout_type', 'amount']);
-            foreach ($ledgerDeducts as $ld) {
-                $t = CommissionPayoutAdjustment::LEDGER_TYPES[$ld->payout_type] ?? CommissionPayoutAdjustment::TYPE_SPECIAL_DEDUCT;
-                $typedDeducts[$t] = ($typedDeducts[$t] ?? 0) + abs((float) $ld->amount);
-            }
+            // Typed deductions are read from the batch's ADJUSTMENTS only — the
+            // single source of truth. createBatch materializes every consumed
+            // deduction ledger (COMMISSION_PAID_AT_SOURCE / INSTALLMENT_AGENT_COST
+            // / negative endorsement) INTO a CommissionPayoutAdjustment, so reading
+            // BOTH the ledgers and the adjustments double-counts (bug: a 5,417.49
+            // หักคอม showed as 10,834.98). materializePayees / the agent-row net
+            // use these same adjustment rows.
             foreach ($batch->adjustments()->whereIn('type', CommissionPayoutAdjustment::DEDUCTION_TYPES)
                 ->where('agent_id', $agentIdResolved)->get(['type', 'amount']) as $adj) {
                 $typedDeducts[$adj->type] = ($typedDeducts[$adj->type] ?? 0) + abs((float) $adj->amount);
