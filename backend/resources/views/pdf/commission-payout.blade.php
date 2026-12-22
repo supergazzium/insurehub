@@ -118,7 +118,7 @@
         <th rowspan="2" style="width:12%">สัญญาเพิ่มเติม</th>
         <th colspan="2">เบี้ยประกัน</th>
         <th colspan="2">ค่าคอม (A)</th>
-        <th colspan="2">ยอดหัก (B)</th>
+        <th rowspan="2" style="width:14%">ยอดหัก (B)<br/><span style="font-weight:400;font-size:7px;">(ส่วนลด/หักคอม/สลักหลัง/ผ่อน ฯลฯ)</span></th>
         <th rowspan="2" style="width:8%">ค่านายหน้า<br/>สุทธิ (A)<br/>- ยอดหัก<br/>(A)-(B){!! $commANote !!}</th>
         @if ($showVat)<th rowspan="2" style="width:5%">VAT</th>@endif
         <th rowspan="2" style="width:6%">หัก ณ ที่จ่าย<br/>3%</th>
@@ -130,8 +130,6 @@
         <th style="width:6%">เบี้ย<br/>ทั้งหมด</th>
         <th style="width:5%">สัญญา<br/>หลัก</th>
         <th style="width:5%">สัญญา<br/>เพิ่มเติม</th>
-        <th style="width:5%">จ่ายขาด/<br/>ส่วนลด/ผ่อน</th>
-        <th style="width:5%">ค่าธรรมเนียม<br/>บัตรเครดิต</th>
       </tr>
     </thead>
     <tbody>
@@ -147,8 +145,20 @@
         <td class="num">{{ $money($r['totalPremium']) }}</td>
         <td class="c">@if ($r['mainRatePct'] === null && (float) $r['mainCommission'] == 0){{ $DASH }}@else{{ $pct($r['mainRatePct']) }}<br/><span style="font-size:7px;color:#444;">{{ $money($r['mainCommission']) }}</span>@endif</td>
         <td class="c">@if ($r['riderRatePct'] === null && (float) $r['riderCommission'] == 0){{ $DASH }}@else{{ $pct($r['riderRatePct']) }}<br/><span style="font-size:7px;color:#444;">{{ $money($r['riderCommission']) }}</span>@endif</td>
-        <td class="num">{{ $moneyDash($r['payoffDiscount']) }}</td>
-        <td class="num">{{ $moneyDash($r['cardFee']) }}</td>
+        <td class="num">
+          @if ((float) $r['deductTotal'] == 0)
+            {{ $DASH }}
+          @else
+            {{ $money($r['deductTotal']) }}
+            @if (!empty($r['deductions']))
+              <div style="font-size:6.5px;color:#555;font-weight:400;text-align:left;margin-top:1px;">
+                @foreach ($r['deductions'] as $d)
+                  <div>• {{ $d['label'] }} {{ $money($d['amount']) }}</div>
+                @endforeach
+              </div>
+            @endif
+          @endif
+        </td>
         <td class="num">{{ $money($r['commissionA']) }}</td>
         @if ($showVat)<td class="num">{{ $money($r['vat'] ?? 0) }}</td>@endif
         <td class="num">{{ $money($r['wht']) }}</td>
@@ -167,8 +177,7 @@
         <td class="num">{{ $money($columnTotals['totalPremium']) }}</td>
         <td class="num">{{ $moneyDash($columnTotals['mainCommission']) }}</td>
         <td class="num">{{ $moneyDash($columnTotals['riderCommission']) }}</td>
-        <td class="num">{{ $moneyDash($columnTotals['payoffDiscount']) }}</td>
-        <td class="num">{{ $moneyDash($columnTotals['cardFee']) }}</td>
+        <td class="num">{{ $moneyDash($columnTotals['deductTotal']) }}</td>
         <td class="num">{{ $money($columnTotals['commissionA']) }}</td>
         @if ($showVat)<td class="num">{{ $money($columnTotals['vat'] ?? 0) }}</td>@endif
         <td class="num">{{ $money($columnTotals['wht']) }}</td>
