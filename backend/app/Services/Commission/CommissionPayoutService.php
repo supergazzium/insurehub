@@ -2609,19 +2609,41 @@ class CommissionPayoutService
             ->when($agentIdResolved === null, fn ($q) => $q->where('agent_code', $first->agent_code))
             ->first();
 
-        // Commission the agent already kept at source (จ่ายหักคอม) / pending
-        // clawbacks — shown PER ROW in the จ่ายขาด/ส่วนลด/ผ่อน (B) column so the
-        // statement explains why the ยอดจ่ายสุทธิ is ~0 (it was already taken when
-        // the premium was collected). Allocated across the base/own rows in
-        // proportion to each row's commission; the WHT stays on the GROSS
-        // commission (not on gross − deduction), so payable = gross − wht −
-        // deduction reconciles to the agent-row net_transfer. Only on the direct
-        // doc — the kept-at-source deduction is an own-sales concept.
-        $keptAtSource = $doc === 'direct' ? round((float) ($agentRow?->deduct_amount ?? 0), 2) : 0.0;
-        $deductBaseTotal = $keptAtSource > 0
+        // ยอดหัก (B) — every reason money is taken OFF this agent's payout, each
+        // shown with its own Thai label so the statement reads as a clear list of
+        // WHY the ยอดจ่ายสุทธิ is low/0. Two per-item kinds (ส่วนลด/จ่ายขาด +
+        // ค่าธรรมเนียมบัตร) plus the TYPED agent-level deductions that were consumed
+        // into this batch (จ่ายหักคอม / สลักหลังลดเบี้ย / เรียกคืน / ค่าผ่อน / หักพิเศษ).
+        // The agent-level ones are allocated across the base/own rows in
+        // proportion to commission. WHT stays on the GROSS commission (never on
+        // gross − deduction), so payable = gross − wht − deductions reconciles to
+        // the agent-row net_transfer. Agent-level deductions apply to the direct
+        // (own-sales) doc only.
+        $typedDeducts = [];
+        if ($doc === 'direct' && $agentIdResolved !== null) {
+            // Typed deductions frozen into this batch: consumed deduction ledgers
+            // (COMMISSION_PAID_AT_SOURCE / INSTALLMENT_AGENT_COST / negative
+            // endorsement) + manual adjustment deductions.
+            $ledgerDeducts = CommissionLedger::query()
+                ->where('payout_batch_id', $batch->id)
+                ->where('beneficiary_agent_id', $agentIdResolved)
+                ->whereIn('payout_type', CommissionLedger::DEDUCTION_TYPES)
+                ->get(['payout_type', 'amount']);
+            foreach ($ledgerDeducts as $ld) {
+                $t = CommissionPayoutAdjustment::LEDGER_TYPES[$ld->payout_type] ?? CommissionPayoutAdjustment::TYPE_SPECIAL_DEDUCT;
+                $typedDeducts[$t] = ($typedDeducts[$t] ?? 0) + abs((float) $ld->amount);
+            }
+            foreach ($batch->adjustments()->whereIn('type', CommissionPayoutAdjustment::DEDUCTION_TYPES)
+                ->where('agent_id', $agentIdResolved)->get(['type', 'amount']) as $adj) {
+                $typedDeducts[$adj->type] = ($typedDeducts[$adj->type] ?? 0) + abs((float) $adj->amount);
+            }
+        }
+        $typedDeductTotal = round((float) array_sum($typedDeducts), 2);
+        $deductBaseTotal = $typedDeductTotal > 0
             ? (float) $items->sum(fn ($it) => max(0.0, (float) $it->snapshot_agent_commission + (float) $it->snapshot_rider_commission))
             : 0.0;
-        $keptRemaining = $keptAtSource;
+        // Remaining-to-allocate, per type, so the last row takes the rounding tail.
+        $typedRemaining = $typedDeducts;
 
         // ── Line rows (mirror the printed columns) ──────────────────────────
         $rows = [];
@@ -2631,7 +2653,8 @@ class CommissionPayoutService
         $sumRider = 0.0;
         $sumPayoff = 0.0;
         $sumCard = 0.0;
-        $sumCommA = 0.0;    // ค่านายหน้าสุทธิ (A) = main + rider − (payoff + card)
+        $sumDeduct = 0.0;   // ยอดหัก (B) total across all reasons
+        $sumCommA = 0.0;    // ค่านายหน้าสุทธิ (A) = main + rider − (B)
         $sumWht = 0.0;
         $sumPayable = 0.0;  // ยอดจ่ายสุทธิ
         $sumVat = 0.0;      // VAT column (corporate agents only)
@@ -2643,21 +2666,40 @@ class CommissionPayoutService
             $gross = $main + $rider;                       // (A) — the WHT base
             $payoff = (float) $it->snapshot_payoff_discount;
             $card = (float) $it->snapshot_card_fee;
+            $isLastRow = $i === $items->count();
 
-            // Allocate this agent's kept-at-source deduction across the rows in
-            // proportion to each row's commission (last row gets the rounding
-            // remainder so the column total is exact), and fold it into the
-            // จ่ายขาด/ส่วนลด/ผ่อน (B) column.
-            $keptHere = 0.0;
-            if ($keptAtSource > 0 && $gross > 0 && $deductBaseTotal > 0) {
-                $keptHere = $i === $items->count()
-                    ? round($keptRemaining, 2)
-                    : round($keptAtSource * ($gross / $deductBaseTotal), 2);
-                $keptRemaining = round($keptRemaining - $keptHere, 2);
-                $payoff = round($payoff + $keptHere, 2);
+            // Itemised ยอดหัก (B) for THIS row — every reason with its own label.
+            $rowDeductions = [];
+            if ($payoff > 0) {
+                $rowDeductions[] = ['label' => 'ส่วนลด/จ่ายขาด/ผ่อน', 'amount' => round($payoff, 2)];
             }
+            if ($card > 0) {
+                $rowDeductions[] = ['label' => 'ค่าธรรมเนียมบัตรเครดิต', 'amount' => round($card, 2)];
+            }
+            // Allocate each TYPED agent-level deduction across rows in proportion
+            // to commission (last row takes the rounding tail so each type's total
+            // is exact), and list it with its own Thai label.
+            $allocated = 0.0;
+            foreach ($typedDeducts as $type => $amount) {
+                if ($amount <= 0 || $gross <= 0 || $deductBaseTotal <= 0) {
+                    continue;
+                }
+                $here = $isLastRow
+                    ? round((float) $typedRemaining[$type], 2)
+                    : round($amount * ($gross / $deductBaseTotal), 2);
+                $typedRemaining[$type] = round((float) $typedRemaining[$type] - $here, 2);
+                if ($here <= 0) {
+                    continue;
+                }
+                $allocated = round($allocated + $here, 2);
+                $rowDeductions[] = [
+                    'label' => CommissionPayoutAdjustment::TYPE_LABELS[$type] ?? $type,
+                    'amount' => $here,
+                ];
+            }
+            $deductTotal = round($payoff + $card + $allocated, 2);  // (B)
 
-            $commA = round($gross - $payoff - $card, 2);   // (A) − (B)
+            $commA = round($gross - $deductTotal, 2);      // (A) − (B)
             // VAT + หัก ณ ที่จ่าย + ยอดจ่ายสุทธิ — 3 แบบตามประเภทตัวแทน (vatType).
             // WHT is 3% of the GROSS commission (A) — NOT of (A)−(B): the deduction
             // (kept at source) was already taxed when it was taken, so the ยอดหัก
@@ -2697,6 +2739,10 @@ class CommissionPayoutService
                 // "(A)" concretely instead of leaving it undefined (a rate only).
                 'mainCommission' => round($main, 2),
                 'riderCommission' => round($rider, 2),
+                // ยอดหัก (B): a single total + an itemised list of each reason.
+                'deductTotal' => $deductTotal,
+                'deductions' => $rowDeductions,
+                // Kept for the WHT recap split (genuine discount vs the rest).
                 'payoffDiscount' => $payoff,
                 'cardFee' => $card,
                 'commissionA' => $commA,
@@ -2711,6 +2757,7 @@ class CommissionPayoutService
             $sumRider += $rider;
             $sumPayoff += $payoff;
             $sumCard += $card;
+            $sumDeduct += $deductTotal;
             $sumCommA += $commA;
             $sumWht += $wht;
             $sumPayable += $payable;
@@ -2734,7 +2781,10 @@ class CommissionPayoutService
         // from the "จ่ายขาด/ส่วนลด" WHT line (it is not a discount, and its
         // commission was already taxed under "จากค่าคอม").
         $grossComm = round($sumMain + $sumRider, 2);
-        $realPayoff = round($sumPayoff - $keptAtSource, 2);  // genuine discounts only
+        // $sumPayoff is only the genuine discount/จ่ายขาด (snapshot_payoff_discount);
+        // the typed agent-level deductions (หักคอม / สลักหลังลดเบี้ย / …) live in
+        // $sumDeduct, NOT here, so they never add a phantom "จ่ายขาด/ส่วนลด" WHT line.
+        $realPayoff = round($sumPayoff, 2);
         $whtFromCommissionTax = round($sumWht, 2);
         $whtFromCommission = $vatType === '3' ? round($grossComm / 1.07, 2) : $grossComm;
         $whtFromBonus = round($bonus, 2);
@@ -2776,6 +2826,7 @@ class CommissionPayoutService
                 'totalPremium' => round($sumTotal, 2),
                 'mainCommission' => round($sumMain, 2),
                 'riderCommission' => round($sumRider, 2),
+                'deductTotal' => round($sumDeduct, 2),
                 'payoffDiscount' => round($sumPayoff, 2),
                 'cardFee' => round($sumCard, 2),
                 'commissionA' => round($sumCommA, 2),
