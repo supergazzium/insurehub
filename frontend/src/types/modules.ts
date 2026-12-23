@@ -375,6 +375,10 @@ export const MODULES: ModuleDef[] = [
     icon: 'pi pi-headphones',
     i18nKey: 'agentSupport',
     group: 'support',
+    // Hidden pending the Support Case rebuild — see docs/support-case-spec.md.
+    // The page runs on mock data but sends REAL email via the Zoho proxy, so
+    // it must not be reachable until cases are DB-backed (spec §8 bug A2).
+    navHidden: true,
     functions: [
       'แดชบอร์ดติดตามเคสที่ค้างในทุกขั้นตอนของกรมธรรม์',
       'การ์ดสรุป: รอใบเสนอราคา / SLA เสี่ยง / ต้องดำเนินการ / ปิดในเดือนนี้',
@@ -390,6 +394,9 @@ export const MODULES: ModuleDef[] = [
     icon: 'pi pi-sliders-h',
     i18nKey: 'agentOperationSupport',
     group: 'support',
+    // Hidden: duplicates the real, API-backed /agents/approvals with mock data
+    // whose approve/reject only mutate a local array. See spec §7.
+    navHidden: true,
     functions: [
       'แดชบอร์ดทีมหลังบ้าน: ตัวแทนรอตรวจสอบ / ใบอนุญาตหมดอายุ / อัปเดตจากบริษัทประกัน',
       'คิวอนุมัติตัวแทนพร้อมตรวจเอกสารและอนุมัติเร็ว',
