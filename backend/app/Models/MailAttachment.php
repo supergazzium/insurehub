@@ -11,6 +11,11 @@ class MailAttachment extends Model
 {
     protected $guarded = ['id'];
 
+    protected $casts = [
+        'downloaded_at' => 'datetime',
+        'size_bytes' => 'integer',
+    ];
+
     public function tenant(): BelongsTo
     {
         return $this->belongsTo(Tenant::class);
