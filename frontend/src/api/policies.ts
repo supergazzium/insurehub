@@ -311,7 +311,9 @@ export function recomputeCommission(policyId: string) {
 
 // ── Policy payments ────────────────────────────────────────────────────────
 export type PaymentPayee = 'insurehub' | 'carrier'
-export type PaymentAdjustmentKind = 'commission_deducted' | 'discount'
+// 'endorsement' marks a สลักหลัง (เพิ่ม/ลดเบี้ย) payment — a separate track from
+// the base premium's commission_deducted / discount adjustments.
+export type PaymentAdjustmentKind = 'commission_deducted' | 'discount' | 'endorsement'
 export type PaymentSummaryStatus = 'unpaid' | 'partial' | 'paid' | 'overpaid' | 'legacy_settled' | 'unknown'
 
 export interface PolicyPaymentRow {
