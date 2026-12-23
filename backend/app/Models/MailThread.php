@@ -28,6 +28,11 @@ class MailThread extends Model
         return $this->belongsTo(Customer::class);
     }
 
+    public function supportCase(): BelongsTo
+    {
+        return $this->belongsTo(SupportCase::class);
+    }
+
     public function policy(): BelongsTo
     {
         return $this->belongsTo(Policy::class);

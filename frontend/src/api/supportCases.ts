@@ -2,7 +2,7 @@
 //
 // The desk where internal staff shop a quotation across several insurers on
 // an agent's behalf. See docs/support-case-spec.md.
-import { api, buildQuery, type Paginated, type Single } from './client'
+import { api, buildQuery, getToken, API_BASE_URL, type Paginated, type Single } from './client'
 
 /** Six states; the terminal outcome is split won/lost so win-rate is
  *  measurable and the policy handoff has an unambiguous trigger. */
@@ -239,4 +239,126 @@ export const EVENT_ICONS: Record<CaseEventType, string> = {
   email_received: 'pi pi-inbox',
   pdf_forwarded: 'pi pi-file-pdf',
   converted: 'pi pi-check-circle',
+}
+
+// ── Case mail (Phase 4) ────────────────────────────────────────────────────
+
+/** A Zoho attachment handle returned by POST /mail/attachments. */
+export interface ZohoAttachmentRef {
+  storeName: string
+  attachmentName: string
+  attachmentPath: string
+}
+
+export interface CaseMailAttachment {
+  id: string
+  name: string
+  sizeBytes: number | null
+  mimeType: string | null
+  direction: 'inbound' | 'outbound'
+  /** Only downloaded inbound files can be read or forwarded. */
+  available: boolean
+}
+
+export interface CaseMailMessage {
+  id: string
+  direction: 'inbound' | 'outbound'
+  fromAddress: string
+  fromName: string | null
+  toAddresses: string
+  subject: string
+  content: string
+  status: string
+  error: string | null
+  sentAt: string | null
+  receivedAt: string | null
+  attachments: CaseMailAttachment[]
+}
+
+export interface CaseMailThread {
+  id: string
+  threadId: string
+  subject: string
+  carrierId: string | null
+  carrierCode: string | null
+  carrierName: string | null
+  firstMessageAt: string | null
+  lastMessageAt: string | null
+  messages: CaseMailMessage[]
+}
+
+export function fetchCaseMail(caseId: string) {
+  return api.get<{ data: CaseMailThread[] }>(`support-cases/${caseId}/mail`)
+}
+
+export interface RequestQuotePayload {
+  to: string
+  cc?: string | null
+  subject: string
+  body: string
+  attachments?: ZohoAttachmentRef[]
+}
+
+/** Email ONE insurer asking for a quotation. */
+export function requestQuote(caseId: string, insurerId: string, payload: RequestQuotePayload) {
+  return api.post<Single<SupportCaseRow>>(
+    `support-cases/${caseId}/insurers/${insurerId}/request-quote`,
+    payload,
+  )
+}
+
+export interface ForwardQuotePayload {
+  to: string
+  cc?: string | null
+  subject: string
+  body: string
+  /** mail_attachments ids — forwarded byte-for-byte, never regenerated. */
+  attachmentIds: string[]
+}
+
+export function forwardQuote(caseId: string, payload: ForwardQuotePayload) {
+  return api.post<Single<SupportCaseRow>>(`support-cases/${caseId}/forward-quote`, payload)
+}
+
+/**
+ * Open or download a stored insurer PDF.
+ *
+ * Fetched as a blob rather than linked directly: the endpoint needs the
+ * bearer token, which a plain <a href> would not send. Mirrors
+ * downloadPolicyDocument in api/policies.ts.
+ */
+export async function downloadCaseAttachment(
+  caseId: string,
+  attachmentId: string,
+  fileName: string,
+  mode: 'download' | 'open' = 'open',
+): Promise<void> {
+  const res = await fetch(
+    `${API_BASE_URL}/support-cases/${caseId}/attachments/${attachmentId}`,
+    { headers: { Authorization: `Bearer ${getToken() ?? ''}`, Accept: '*/*' } },
+  )
+  if (!res.ok) {
+    throw new Error(`เปิดไฟล์ไม่สำเร็จ (HTTP ${res.status})`)
+  }
+  const url = URL.createObjectURL(await res.blob())
+  if (mode === 'open') {
+    window.open(url, '_blank', 'noopener')
+  } else {
+    const a = document.createElement('a')
+    a.href = url
+    a.download = fileName || `attachment-${attachmentId}`
+    a.rel = 'noopener'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  }
+  // Defer revoke so the browser can start the download / render the tab.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
+
+/** Upload a file to Zoho and get back the handles a send needs. */
+export function uploadMailAttachment(file: File) {
+  const form = new FormData()
+  form.append('file', file)
+  return api.post<ZohoAttachmentRef>('mail/attachments', form)
 }

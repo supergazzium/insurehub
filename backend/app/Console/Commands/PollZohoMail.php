@@ -8,6 +8,7 @@ use App\Models\MailAttachment;
 use App\Models\MailMessage;
 use App\Models\MailThread;
 use App\Services\Mail\ZohoMailClient;
+use App\Services\Support\SupportCaseMailService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -164,6 +165,23 @@ class PollZohoMail extends Command
         }
 
         $thread->update(['last_message_at' => now()]);
+
+        // Fold the reply into its support case (insurer state + timeline +
+        // status nudge). Attachments are already stored above, so the service
+        // can tell a quotation from a bare reply. Never let this lose the
+        // message — it is already committed.
+        if ($thread->support_case_id !== null) {
+            try {
+                app(SupportCaseMailService::class)->ingestReply($mailMessage->fresh() ?? $mailMessage);
+            } catch (\Throwable $e) {
+                Log::warning('Support-case reply ingest failed', [
+                    'messageId' => $messageId,
+                    'supportCaseId' => $thread->support_case_id,
+                    'err' => $e->getMessage(),
+                ]);
+            }
+        }
+
         return true;
     }
 

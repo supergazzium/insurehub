@@ -9,6 +9,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import DateInput from '../../components/DateInput.vue'
+import CaseMailPanel from './CaseMailPanel.vue'
 import {
   fetchSupportCase,
   updateSupportCase,
@@ -454,11 +455,10 @@ function eventSummary(ev: SupportCaseEventRow): string {
               ยังไม่ได้เลือกบริษัทประกัน
             </p>
 
-            <div class="border-t border-slate-100 bg-slate-50/60 px-4 py-2.5 text-xs text-slate-400">
-              <i class="pi pi-info-circle mr-1" />
-              การส่งอีเมลขอใบเสนอราคาและการรับไฟล์ PDF จะเพิ่มใน Phase 4
-            </div>
           </section>
+
+          <!-- Mail: ask insurers, read replies, forward the PDF. -->
+          <CaseMailPanel :case-row="row" @case-updated="(r) => (row = r)" />
 
           <!-- Timeline -->
           <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">

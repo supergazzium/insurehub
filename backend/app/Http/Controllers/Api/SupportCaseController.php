@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Http\Resources\SupportCaseResource;
+use App\Models\MailAttachment;
+use App\Models\MailMessage;
+use App\Models\MailThread;
 use App\Models\SupportCase;
 use App\Models\SupportCaseInsurer;
 use App\Models\User;
+use App\Services\Support\SupportCaseMailService;
 use App\Services\Support\SupportCaseService;
 use App\Support\SupportCaseNumbering;
 use App\Support\SupportCaseStatus;
@@ -16,7 +20,10 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Support cases — docs/support-case-spec.md Phase 2.
@@ -28,7 +35,10 @@ use Illuminate\Validation\Rule;
  */
 class SupportCaseController extends ApiController
 {
-    public function __construct(private readonly SupportCaseService $service) {}
+    public function __construct(
+        private readonly SupportCaseService $service,
+        private readonly SupportCaseMailService $mail,
+    ) {}
 
     public function index(Request $request): AnonymousResourceCollection
     {
@@ -262,6 +272,168 @@ class SupportCaseController extends ApiController
     }
 
     /**
+     * POST /support-cases/{case}/insurers/{insurer}/request-quote
+     *
+     * Email one insurer asking for a quotation. Attachments are Zoho handles
+     * already obtained from POST /mail/attachments.
+     */
+    public function requestQuote(
+        Request $request,
+        SupportCase $supportCase,
+        SupportCaseInsurer $insurer,
+    ): SupportCaseResource {
+        Gate::authorize('support_cases.update');
+        $this->assertTenant($request, $supportCase);
+        abort_unless((int) $insurer->support_case_id === (int) $supportCase->id, 404);
+
+        $data = $request->validate([
+            'to' => ['required', 'string', 'max:2000'],
+            'cc' => ['nullable', 'string', 'max:2000'],
+            'subject' => ['required', 'string', 'max:900'],
+            'body' => ['required', 'string'],
+            'attachments' => ['nullable', 'array'],
+            'attachments.*.storeName' => ['required_with:attachments', 'string'],
+            'attachments.*.attachmentName' => ['required_with:attachments', 'string'],
+            'attachments.*.attachmentPath' => ['required_with:attachments', 'string'],
+        ]);
+
+        try {
+            $this->mail->requestQuote(
+                $supportCase,
+                $insurer,
+                $data['to'],
+                $data['cc'] ?? '',
+                $data['subject'],
+                $data['body'],
+                $data['attachments'] ?? [],
+                (int) $request->user()->id,
+            );
+        } catch (\RuntimeException $e) {
+            throw ValidationException::withMessages(['to' => $e->getMessage()]);
+        }
+
+        return $this->fresh($supportCase);
+    }
+
+    /**
+     * POST /support-cases/{case}/forward-quote
+     *
+     * Forward stored insurer PDFs to the agent/customer, byte-for-byte.
+     */
+    public function forwardQuote(Request $request, SupportCase $supportCase): SupportCaseResource
+    {
+        Gate::authorize('support_cases.update');
+        $this->assertTenant($request, $supportCase);
+
+        $data = $request->validate([
+            'to' => ['required', 'string', 'max:2000'],
+            'cc' => ['nullable', 'string', 'max:2000'],
+            'subject' => ['required', 'string', 'max:900'],
+            'body' => ['required', 'string'],
+            'attachmentIds' => ['required', 'array', 'min:1'],
+            'attachmentIds.*' => ['integer'],
+        ]);
+
+        try {
+            $this->mail->forwardQuote(
+                $supportCase,
+                $data['to'],
+                $data['cc'] ?? '',
+                $data['subject'],
+                $data['body'],
+                array_map('intval', $data['attachmentIds']),
+                (int) $request->user()->id,
+            );
+        } catch (\RuntimeException $e) {
+            throw ValidationException::withMessages(['attachmentIds' => $e->getMessage()]);
+        }
+
+        return $this->fresh($supportCase);
+    }
+
+    /**
+     * GET /support-cases/{case}/mail — threads with their messages and the
+     * stored attachments, for the case page.
+     *
+     * @return array<string,mixed>
+     */
+    public function mail(Request $request, SupportCase $supportCase): array
+    {
+        Gate::authorize('support_cases.view');
+        $this->assertTenant($request, $supportCase);
+
+        $threads = MailThread::query()
+            ->where('support_case_id', $supportCase->id)
+            ->with(['carrier:id,code,name', 'messages.attachments'])
+            ->orderBy('first_message_at')
+            ->get();
+
+        return [
+            'data' => $threads->map(fn (MailThread $t): array => [
+                'id' => (string) $t->id,
+                'threadId' => $t->thread_id,
+                'subject' => $t->subject,
+                'carrierId' => $t->carrier_id !== null ? (string) $t->carrier_id : null,
+                'carrierCode' => $t->carrier?->code,
+                'carrierName' => $t->carrier?->name,
+                'firstMessageAt' => $t->first_message_at?->toIso8601String(),
+                'lastMessageAt' => $t->last_message_at?->toIso8601String(),
+                'messages' => $t->messages->map(fn (MailMessage $m): array => [
+                    'id' => (string) $m->id,
+                    'direction' => $m->direction,
+                    'fromAddress' => $m->from_address,
+                    'fromName' => $m->from_name,
+                    'toAddresses' => $m->to_addresses,
+                    'subject' => $m->subject,
+                    'content' => $m->content,
+                    'status' => $m->status,
+                    'error' => $m->error,
+                    'sentAt' => $m->sent_at?->toIso8601String(),
+                    'receivedAt' => $m->received_at?->toIso8601String(),
+                    'attachments' => $m->attachments->map(fn (MailAttachment $a): array => [
+                        'id' => (string) $a->id,
+                        'name' => $a->attachment_name,
+                        'sizeBytes' => $a->size_bytes,
+                        'mimeType' => $a->mime_type,
+                        'direction' => $a->direction,
+                        // Only downloaded inbound files can be forwarded or read.
+                        'available' => $a->downloaded_at !== null && $a->stored_path !== null,
+                    ])->all(),
+                ])->all(),
+            ])->all(),
+        ];
+    }
+
+    /** GET /support-cases/{case}/attachments/{attachment} — stream a stored file. */
+    public function downloadAttachment(
+        Request $request,
+        SupportCase $supportCase,
+        MailAttachment $attachment,
+    ): StreamedResponse {
+        Gate::authorize('support_cases.view');
+        $this->assertTenant($request, $supportCase);
+        abort_unless((int) $attachment->tenant_id === $this->tenantId($request), 404);
+
+        // The attachment must belong to a thread on THIS case, otherwise a
+        // valid case id could be used to read another case's documents.
+        $belongs = MailThread::query()
+            ->where('support_case_id', $supportCase->id)
+            ->whereHas('messages', fn ($q) => $q->where('id', $attachment->mail_message_id))
+            ->exists();
+        abort_unless($belongs, 404);
+
+        $path = (string) $attachment->stored_path;
+        $disk = Storage::disk($attachment->disk ?? 'local');
+        abort_unless($path !== '' && $disk->exists($path), 404);
+
+        return $disk->response($path, (string) $attachment->attachment_name, [
+            'Content-Type' => $attachment->mime_type ?: 'application/octet-stream',
+            'Content-Disposition' => 'inline; filename="'.addslashes((string) $attachment->attachment_name).'"',
+            'Cache-Control' => 'private, max-age=60',
+        ]);
+    }
+
+    /**
      * GET /support-cases/assignable-users — internal users who can own a case.
      *
      * /admin/users is gated behind `admin.users`, which support staff do not
@@ -319,6 +491,16 @@ class SupportCaseController extends ApiController
                 ['tenant_id' => $tenantId, 'state' => 'pending'],
             );
         }
+    }
+
+    /** Reload with everything the case page renders. */
+    private function fresh(SupportCase $case): SupportCaseResource
+    {
+        // refresh() BEFORE load() — refreshing afterwards would discard the
+        // eager-loaded relations and the response would ship empty arrays.
+        $case->refresh()->load(['owner', 'agent', 'insurers.carrier', 'events.user']);
+
+        return new SupportCaseResource($case);
     }
 
     private function assertTenant(Request $request, SupportCase $case): void
