@@ -7,6 +7,7 @@ namespace Tests\Feature\Support;
 use App\Models\Carrier;
 use App\Models\SupportCase;
 use App\Models\SupportCaseEvent;
+use App\Models\Role;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Support\SupportCaseStatus;
@@ -34,11 +35,15 @@ class SupportCaseTest extends TestCase
         parent::setUp();
         $this->tenant = Tenant::query()->create(['name' => 'T', 'slug' => 'sc-'.uniqid()]);
         $this->seed(RbacPermissionSeeder::class);
+        // Deliberately sales_support, not admin: this proves ordinary support
+        // staff can run the desk without a wildcard role.
         $this->user = User::query()->create([
             'tenant_id' => $this->tenant->id,
-            'name' => 'ผู้ดูแลระบบ',
+            'name' => 'เจ้าหน้าที่สนับสนุนงานขาย',
             'email' => 'staff-'.uniqid().'@insurehub.test',
             'password' => bcrypt('secret'),
+            'role' => 'sales_support',
+            'role_id' => Role::query()->where('key', 'sales_support')->value('id'),
         ]);
         Sanctum::actingAs($this->user);
     }
@@ -298,6 +303,33 @@ class SupportCaseTest extends TestCase
         $case->refresh();
         $this->assertSame('ชื่อใหม่', $case->customer_name);
         $this->assertSame(SupportCaseStatus::NEW, $case->status, 'PATCH must never move status — /transition owns that');
+    }
+
+    public function test_a_user_without_support_permissions_is_denied(): void
+    {
+        // `finance` has no support_cases permission — the gates must bite.
+        $outsider = User::query()->create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'การเงิน',
+            'email' => 'fin-'.uniqid().'@insurehub.test',
+            'password' => bcrypt('secret'),
+            'role' => 'finance',
+            'role_id' => Role::query()->where('key', 'finance')->value('id'),
+        ]);
+        $case = $this->createCase();
+        Sanctum::actingAs($outsider);
+
+        $this->getJson('/api/v1/support-cases')->assertForbidden();
+        $this->getJson("/api/v1/support-cases/{$case->id}")->assertForbidden();
+        $this->postJson('/api/v1/support-cases', [
+            'customerName' => 'x', 'productNote' => 'y',
+        ])->assertForbidden();
+        $this->postJson("/api/v1/support-cases/{$case->id}/transition", [
+            'status' => SupportCaseStatus::REQUESTING,
+        ])->assertForbidden();
+        $this->postJson("/api/v1/support-cases/{$case->id}/assign", [
+            'ownerUserId' => null,
+        ])->assertForbidden();
     }
 
     public function test_reselecting_insurers_keeps_existing_reply_history(): void

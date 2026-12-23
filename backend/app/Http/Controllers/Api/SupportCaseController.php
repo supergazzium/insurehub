@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Resources\SupportCaseResource;
 use App\Models\SupportCase;
 use App\Models\SupportCaseInsurer;
+use App\Models\User;
 use App\Services\Support\SupportCaseService;
 use App\Support\SupportCaseNumbering;
 use App\Support\SupportCaseStatus;
@@ -14,6 +15,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
 /**
@@ -30,6 +32,7 @@ class SupportCaseController extends ApiController
 
     public function index(Request $request): AnonymousResourceCollection
     {
+        Gate::authorize('support_cases.view');
         $request->validate([
             'status' => ['sometimes', Rule::in(SupportCaseStatus::all())],
             'ownerUserId' => ['sometimes', 'integer'],
@@ -73,6 +76,7 @@ class SupportCaseController extends ApiController
 
     public function show(Request $request, SupportCase $supportCase): SupportCaseResource
     {
+        Gate::authorize('support_cases.view');
         $this->assertTenant($request, $supportCase);
         $supportCase->load(['owner', 'agent', 'insurers.carrier', 'events.user']);
 
@@ -81,6 +85,7 @@ class SupportCaseController extends ApiController
 
     public function store(Request $request): JsonResponse
     {
+        Gate::authorize('support_cases.create');
         $data = $request->validate([
             'customerId' => ['nullable', 'integer', 'exists:customers,id'],
             'customerName' => ['required', 'string', 'max:255'],
@@ -133,6 +138,7 @@ class SupportCaseController extends ApiController
 
     public function update(Request $request, SupportCase $supportCase): SupportCaseResource
     {
+        Gate::authorize('support_cases.update');
         $this->assertTenant($request, $supportCase);
 
         $data = $request->validate([
@@ -181,6 +187,7 @@ class SupportCaseController extends ApiController
     /** POST /support-cases/{case}/assign — set the responsible internal user. */
     public function assign(Request $request, SupportCase $supportCase): SupportCaseResource
     {
+        Gate::authorize('support_cases.assign');
         $this->assertTenant($request, $supportCase);
         $data = $request->validate([
             'ownerUserId' => ['present', 'nullable', 'integer', 'exists:users,id'],
@@ -200,6 +207,7 @@ class SupportCaseController extends ApiController
     /** POST /support-cases/{case}/transition — the only way to change status. */
     public function transition(Request $request, SupportCase $supportCase): SupportCaseResource
     {
+        Gate::authorize('support_cases.transition');
         $this->assertTenant($request, $supportCase);
 
         $data = $request->validate([
@@ -237,6 +245,7 @@ class SupportCaseController extends ApiController
     /** POST /support-cases/{case}/notes — append a note to the timeline. */
     public function addNote(Request $request, SupportCase $supportCase): SupportCaseResource
     {
+        Gate::authorize('support_cases.update');
         $this->assertTenant($request, $supportCase);
         $data = $request->validate(['body' => ['required', 'string', 'max:5000']]);
 
@@ -252,8 +261,36 @@ class SupportCaseController extends ApiController
         return new SupportCaseResource($supportCase);
     }
 
+    /**
+     * GET /support-cases/assignable-users — internal users who can own a case.
+     *
+     * /admin/users is gated behind `admin.users`, which support staff do not
+     * have, so they could not populate an owner dropdown. This returns the
+     * minimum needed (id + name) to anyone who may assign.
+     *
+     * @return array{data: list<array{id: string, name: string}>}
+     */
+    public function assignableUsers(Request $request): array
+    {
+        Gate::authorize('support_cases.assign');
+
+        $users = User::query()
+            ->where('tenant_id', $this->tenantId($request))
+            ->whereHas('roleRel', fn ($q) => $q->whereNotIn('key', ['agent']))
+            ->orderBy('name')
+            ->get(['id', 'name']);
+
+        return [
+            'data' => $users->map(fn (User $u) => [
+                'id' => (string) $u->id,
+                'name' => $u->name,
+            ])->all(),
+        ];
+    }
+
     public function destroy(Request $request, SupportCase $supportCase): JsonResponse
     {
+        Gate::authorize('support_cases.update');
         $this->assertTenant($request, $supportCase);
         $supportCase->delete();
 

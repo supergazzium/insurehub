@@ -1,0 +1,273 @@
+<script setup lang="ts">
+/**
+ * สร้างเคสใหม่ — Phase 3 of docs/support-case-spec.md.
+ *
+ * Deliberately minimal: the customer may be a cold lead with no customer row
+ * yet, and the product isn't known until an insurer quotes, so both are free
+ * text. Everything else is optional and editable later on the case page.
+ */
+import { ref, computed, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
+import AgentPicker from '../../components/AgentPicker.vue'
+import DateInput from '../../components/DateInput.vue'
+import { createSupportCase, fetchAssignableUsers, type AssignableUser } from '../../api/supportCases'
+import { fetchCarrierList, type CarrierListRow } from '../../api/carriers'
+import { ApiError } from '../../api/client'
+
+const router = useRouter()
+
+const form = ref({
+  customerName: '',
+  customerPhone: '',
+  customerEmail: '',
+  agentId: '',
+  ownerUserId: '',
+  productNote: '',
+  targetPremium: '' as string,
+  requirements: '',
+  nextAction: '',
+  nextActionDue: '',
+})
+
+const carrierIds = ref<string[]>([])
+const carriers = ref<CarrierListRow[]>([])
+const owners = ref<AssignableUser[]>([])
+const saving = ref(false)
+const error = ref<string | null>(null)
+const fieldErrors = ref<Record<string, string[]>>({})
+
+onMounted(async () => {
+  const [carrierRes, ownerRes] = await Promise.all([
+    fetchCarrierList({ activeOnly: true, perPage: 100 }).catch(() => ({ data: [] as CarrierListRow[] })),
+    fetchAssignableUsers().catch(() => ({ data: [] as AssignableUser[] })),
+  ])
+  carriers.value = carrierRes.data ?? []
+  owners.value = ownerRes.data ?? []
+})
+
+function toggleCarrier(id: string): void {
+  carrierIds.value = carrierIds.value.includes(id)
+    ? carrierIds.value.filter((x) => x !== id)
+    : [...carrierIds.value, id]
+}
+
+const valid = computed(
+  () => form.value.customerName.trim() !== '' && form.value.productNote.trim() !== '',
+)
+
+async function submit(): Promise<void> {
+  if (!valid.value || saving.value) return
+  saving.value = true
+  error.value = null
+  fieldErrors.value = {}
+  try {
+    const premium = form.value.targetPremium.trim()
+    const res = await createSupportCase({
+      customerName: form.value.customerName.trim(),
+      customerPhone: form.value.customerPhone.trim() || null,
+      customerEmail: form.value.customerEmail.trim() || null,
+      agentId: form.value.agentId || null,
+      ownerUserId: form.value.ownerUserId || null,
+      productNote: form.value.productNote.trim(),
+      targetPremium: premium === '' ? null : Number(premium),
+      requirements: form.value.requirements.trim() || null,
+      nextAction: form.value.nextAction.trim() || null,
+      nextActionDue: form.value.nextActionDue || null,
+      carrierIds: carrierIds.value.length ? carrierIds.value : undefined,
+    })
+    await router.push({ name: 'support-case-detail', params: { id: res.data.id } })
+  } catch (e) {
+    if (e instanceof ApiError && e.body?.errors) {
+      fieldErrors.value = e.body.errors
+    }
+    error.value = e instanceof Error ? e.message : 'สร้างเคสไม่สำเร็จ'
+  } finally {
+    saving.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="mx-auto max-w-3xl px-4 py-6">
+    <div class="mb-4">
+      <RouterLink
+        :to="{ name: 'support-cases' }"
+        class="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-700"
+      >
+        <i class="pi pi-arrow-left text-xs" />
+        กลับไปรายการเคส
+      </RouterLink>
+    </div>
+
+    <header class="mb-5">
+      <h1 class="text-xl font-semibold text-slate-800">เคสใหม่</h1>
+      <p class="mt-1 text-sm text-slate-500">
+        กรอกเฉพาะข้อมูลที่มี — แก้ไขเพิ่มเติมภายหลังได้ในหน้าเคส
+      </p>
+    </header>
+
+    <div v-if="error" class="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+      {{ error }}
+    </div>
+
+    <form class="space-y-5" @submit.prevent="submit">
+      <!-- Customer -->
+      <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <h2 class="mb-3 text-xs font-medium uppercase tracking-wider text-slate-400">ลูกค้า</h2>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-medium text-slate-500">
+              ชื่อลูกค้า <span class="text-rose-500">*</span>
+            </label>
+            <input
+              v-model="form.customerName"
+              type="text"
+              required
+              class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+              data-testid="customer-name"
+            />
+            <p v-if="fieldErrors.customerName" class="mt-1 text-xs text-rose-600">
+              {{ fieldErrors.customerName[0] }}
+            </p>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-500">โทรศัพท์</label>
+            <input
+              v-model="form.customerPhone"
+              type="tel"
+              class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-500">อีเมล</label>
+            <input
+              v-model="form.customerEmail"
+              type="email"
+              class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+            />
+            <p v-if="fieldErrors.customerEmail" class="mt-1 text-xs text-rose-600">
+              {{ fieldErrors.customerEmail[0] }}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- What we're shopping for -->
+      <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <h2 class="mb-3 text-xs font-medium uppercase tracking-wider text-slate-400">สิ่งที่ต้องการขอราคา</h2>
+        <div class="space-y-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-500">
+              แบบประกันที่ต้องการ <span class="text-rose-500">*</span>
+            </label>
+            <input
+              v-model="form.productNote"
+              type="text"
+              required
+              placeholder="เช่น ประกันชีวิตตลอดชีพ ทุน 1 ล้าน"
+              class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+              data-testid="product-note"
+            />
+            <p class="mt-1 text-xs text-slate-400">
+              ยังไม่ต้องระบุผลิตภัณฑ์ที่แน่นอน — เลือกได้หลังบริษัทประกันเสนอราคา
+            </p>
+          </div>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label class="block text-xs font-medium text-slate-500">เบี้ยเป้าหมาย (บาท/ปี)</label>
+              <input
+                v-model="form.targetPremium"
+                type="number"
+                min="0"
+                step="0.01"
+                class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500">ตัวแทนผู้ขาย</label>
+              <AgentPicker v-model="form.agentId" placeholder="ค้นหาตัวแทน…" class="mt-1" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-500">ความต้องการเพิ่มเติม</label>
+            <textarea
+              v-model="form.requirements"
+              rows="3"
+              placeholder="รายละเอียดที่จะแจ้งบริษัทประกัน เช่น อายุ อาชีพ ประวัติสุขภาพ"
+              class="mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+            />
+          </div>
+        </div>
+      </section>
+
+      <!-- Insurers to shop -->
+      <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <h2 class="mb-1 text-xs font-medium uppercase tracking-wider text-slate-400">บริษัทประกันที่จะขอราคา</h2>
+        <p class="mb-3 text-xs text-slate-400">เลือกเฉพาะบริษัทที่จะส่งอีเมล — เพิ่ม/ลดภายหลังได้</p>
+        <div v-if="carriers.length" class="flex flex-wrap gap-2" data-testid="carrier-picker">
+          <button
+            v-for="c in carriers"
+            :key="c.id"
+            type="button"
+            :class="['rounded-full border px-3 py-1 text-xs transition',
+              carrierIds.includes(c.id)
+                ? 'border-brand-500 bg-brand-50 text-brand-700'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50']"
+            @click="toggleCarrier(c.id)"
+          >
+            <i v-if="carrierIds.includes(c.id)" class="pi pi-check mr-1 text-[10px]" />
+            {{ c.code }}
+          </button>
+        </div>
+        <p v-else class="text-sm text-slate-400">ยังไม่มีบริษัทประกันในระบบ</p>
+      </section>
+
+      <!-- Ownership + next action -->
+      <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <h2 class="mb-3 text-xs font-medium uppercase tracking-wider text-slate-400">การมอบหมาย</h2>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label class="block text-xs font-medium text-slate-500">ผู้รับผิดชอบ</label>
+            <select
+              v-model="form.ownerUserId"
+              class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+              data-testid="owner-select"
+            >
+              <option value="">— มอบหมายภายหลัง —</option>
+              <option v-for="o in owners" :key="o.id" :value="o.id">{{ o.name }}</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-500">กำหนดงานถัดไป</label>
+            <DateInput v-model="form.nextActionDue" class="mt-1 w-full" />
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-medium text-slate-500">งานถัดไป</label>
+            <input
+              v-model="form.nextAction"
+              type="text"
+              placeholder="เช่น ส่งอีเมลขอใบเสนอราคา"
+              class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+            />
+          </div>
+        </div>
+      </section>
+
+      <div class="flex justify-end gap-2">
+        <RouterLink
+          :to="{ name: 'support-cases' }"
+          class="rounded-lg px-4 py-2 text-sm text-slate-600 hover:bg-slate-50"
+        >ยกเลิก</RouterLink>
+        <button
+          type="submit"
+          :disabled="!valid || saving"
+          class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40"
+          data-testid="submit-case"
+        >
+          <i v-if="saving" class="pi pi-spin pi-spinner mr-1 text-xs" />
+          สร้างเคส
+        </button>
+      </div>
+    </form>
+  </div>
+</template>

@@ -435,6 +435,8 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     // machine is always consulted (never a plain field on PATCH).
     Route::get('support-cases', [SupportCaseController::class, 'index']);
     Route::post('support-cases', [SupportCaseController::class, 'store']);
+    // MUST precede {supportCase} so "assignable-users" isn't read as an id.
+    Route::get('support-cases/assignable-users', [SupportCaseController::class, 'assignableUsers']);
     Route::get('support-cases/{supportCase}', [SupportCaseController::class, 'show']);
     Route::patch('support-cases/{supportCase}', [SupportCaseController::class, 'update']);
     Route::delete('support-cases/{supportCase}', [SupportCaseController::class, 'destroy']);

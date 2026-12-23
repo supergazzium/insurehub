@@ -45,7 +45,6 @@ import PolicyList from '../pages/policies/PolicyListV2.vue'
 import ExpiringSoon from '../pages/policies/ExpiringSoon.vue'
 import RebateReconciliation from '../pages/commissions/RebateReconciliation.vue'
 import ImportFailures from '../pages/settings/ImportFailures.vue'
-import AgentSupport from '../pages/support/AgentSupport.vue'
 import AgentOperationSupport from '../pages/support/AgentOperationSupport.vue'
 
 import { MODULES } from '../types/modules'
@@ -179,7 +178,14 @@ const routes: RouteRecordRaw[] = [
       { path: 'commissions/receipts', name: 'commission-receipts', component: () => import('../pages/commissions/CommissionReceipts.vue'), meta: { moduleKey: 'commission-receipt' } },
       { path: 'accounting/wht', name: 'wht-report', component: () => import('../pages/accounting/WhtReport.vue'), meta: { moduleKey: 'wht-report' } },
       { path: 'settings/import-failures', name: 'settings-import-failures', component: ImportFailures, meta: { moduleKey: 'import-failures' } },
-      { path: 'support', name: 'agent-support', component: AgentSupport, meta: { moduleKey: 'agent-support' } },
+      // Support cases — the rebuilt, DB-backed queue (Phase 3 of
+      // docs/support-case-spec.md). `new` MUST precede `:id` so it isn't
+      // captured as a case id.
+      { path: 'support', name: 'support-cases', component: () => import('../pages/support/SupportCaseList.vue'), meta: { moduleKey: 'agent-support' } },
+      { path: 'support/new', name: 'support-case-new', component: () => import('../pages/support/SupportCaseCreate.vue'), meta: { moduleKey: 'agent-support' } },
+      { path: 'support/:id', name: 'support-case-detail', component: () => import('../pages/support/SupportCaseDetail.vue'), meta: { moduleKey: 'agent-support' } },
+      // Legacy name kept so old links/bookmarks still resolve.
+      { path: 'support-legacy', redirect: { name: 'support-cases' } },
       { path: 'ops', name: 'agent-operation-support', component: AgentOperationSupport, meta: { moduleKey: 'agent-operation-support' } },
       // Portal routes moved to their own PortalLayout branch below (own shell).
       // Admin approval + oversight (Phase 4). Role gate lives on backend.

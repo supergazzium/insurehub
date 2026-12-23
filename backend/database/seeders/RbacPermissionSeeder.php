@@ -64,6 +64,12 @@ class RbacPermissionSeeder extends Seeder
                 $staffRole->permissions()->syncWithoutDetaching(
                     Permission::query()->where('key', 'payments.record')->pluck('id')->all()
                 );
+                // Support cases are these roles' core job — running the
+                // quotation-shopping desk. Without this they'd get a 403 on
+                // every endpoint of the module they're meant to live in.
+                $staffRole->permissions()->syncWithoutDetaching(
+                    Permission::query()->where('module', 'support_cases')->pluck('id')->all()
+                );
             }
         }
 
