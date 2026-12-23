@@ -112,6 +112,13 @@ final class PermissionCatalog
             ['key' => 'it.deploys',        'module' => 'it', 'name_th' => 'ดูประวัติ Deploy',        'name_en' => 'View deploy history',   'description' => 'เวอร์ชัน รายการเปลี่ยนแปลง ผลหลังขึ้นระบบ'],
             ['key' => 'it.security',       'module' => 'it', 'name_th' => 'ดูความปลอดภัย/สิทธิ์',      'name_en' => 'View security & access','description' => 'login ผิดปกติ บัญชีถูกล็อก คำขอสิทธิ์'],
             ['key' => 'it.data_quality',   'module' => 'it', 'name_th' => 'ดูคุณภาพข้อมูล',          'name_en' => 'View data quality',     'description' => 'รายการซ้ำ ข้อมูลขาด รายการประมวลผลไม่สำเร็จ'],
+
+            // ── Support cases (quotation-shopping desk) ──────────────────
+            ['key' => 'support_cases.view',     'module' => 'support_cases', 'name_th' => 'ดูเคสขอใบเสนอราคา',   'name_en' => 'View support cases',   'description' => null],
+            ['key' => 'support_cases.create',   'module' => 'support_cases', 'name_th' => 'สร้างเคส',             'name_en' => 'Create support cases', 'description' => null],
+            ['key' => 'support_cases.update',   'module' => 'support_cases', 'name_th' => 'แก้ไขเคส',             'name_en' => 'Update support cases', 'description' => null],
+            ['key' => 'support_cases.assign',   'module' => 'support_cases', 'name_th' => 'มอบหมายผู้รับผิดชอบ',  'name_en' => 'Assign case owner',    'description' => 'กำหนดผู้ใช้ภายในที่รับผิดชอบเคส'],
+            ['key' => 'support_cases.transition', 'module' => 'support_cases', 'name_th' => 'เปลี่ยนสถานะเคส',   'name_en' => 'Change case status',   'description' => 'รวมถึงปิดเคสเป็น "ลูกค้าตัดสินใจทำ" หรือ "ลูกค้าปฏิเสธ"'],
         ];
     }
 }

@@ -55,6 +55,7 @@ use App\Http\Controllers\Api\RecruitmentLinkController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\RenewalFollowUpController;
 use App\Http\Controllers\Api\RenewalNoticeController;
+use App\Http\Controllers\Api\SupportCaseController;
 use App\Http\Controllers\Api\TenantController;
 use Illuminate\Support\Facades\Route;
 
@@ -428,6 +429,18 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
 
     // Editable rebate ledger — inline edits from /commissions/rebates.
     Route::patch('policy-rebates/{rebate}', [PolicyRebateController::class, 'update']);
+
+    // Support cases — quotation-shopping desk. docs/support-case-spec.md.
+    // Status changes go through /transition only, so the server-side state
+    // machine is always consulted (never a plain field on PATCH).
+    Route::get('support-cases', [SupportCaseController::class, 'index']);
+    Route::post('support-cases', [SupportCaseController::class, 'store']);
+    Route::get('support-cases/{supportCase}', [SupportCaseController::class, 'show']);
+    Route::patch('support-cases/{supportCase}', [SupportCaseController::class, 'update']);
+    Route::delete('support-cases/{supportCase}', [SupportCaseController::class, 'destroy']);
+    Route::post('support-cases/{supportCase}/assign', [SupportCaseController::class, 'assign']);
+    Route::post('support-cases/{supportCase}/transition', [SupportCaseController::class, 'transition']);
+    Route::post('support-cases/{supportCase}/notes', [SupportCaseController::class, 'addNote']);
 
     // Mail (Zoho-proxied). Bodies are Zoho-shaped — see useEmailApi.ts on the frontend.
     Route::prefix('mail')->group(function (): void {
