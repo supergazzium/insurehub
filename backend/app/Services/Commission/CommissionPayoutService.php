@@ -2636,11 +2636,30 @@ class CommissionPayoutService
             }
         }
         $typedDeductTotal = round((float) array_sum($typedDeducts), 2);
-        $deductBaseTotal = $typedDeductTotal > 0
-            ? (float) $items->sum(fn ($it) => max(0.0, (float) $it->snapshot_agent_commission + (float) $it->snapshot_rider_commission))
-            : 0.0;
-        // Remaining-to-allocate, per type, so the last row takes the rounding tail.
+        // A deduction only lands on the rows it RELATES to — so a จ่ายหักคอม never
+        // appears on a สลักหลัง row (that blended the two into one record). The
+        // endorsement clawback belongs on สลักหลัง rows; every other deduction
+        // (จ่ายหักคอม / เรียกคืน / หักพิเศษ / ค่าผ่อน) belongs on the base-premium
+        // rows. Each type gets its own allocation base = Σ commission of eligible
+        // rows, so the proportional split stays exact within that subset.
+        $isEndoRow = fn ($it) => $it->line_type === 'endorsement';
+        $rowComm = fn ($it) => max(0.0, (float) $it->snapshot_agent_commission + (float) $it->snapshot_rider_commission);
+        $typeIsEndo = fn (string $t) => $t === CommissionPayoutAdjustment::TYPE_ENDORSEMENT_DEDUCT;
+        $baseForType = [];
+        foreach (array_keys($typedDeducts) as $t) {
+            $baseForType[$t] = (float) $items->filter(fn ($it) => $isEndoRow($it) === $typeIsEndo($t))->sum($rowComm);
+        }
+        // Remaining-to-allocate, per type, so the last ELIGIBLE row takes the tail.
         $typedRemaining = $typedDeducts;
+        // The last eligible row index per type (for the rounding-tail assignment).
+        $lastRowForType = [];
+        foreach (array_keys($typedDeducts) as $t) {
+            foreach ($items->values() as $idx => $it) {
+                if ($isEndoRow($it) === $typeIsEndo($t) && $rowComm($it) > 0) {
+                    $lastRowForType[$t] = $idx;
+                }
+            }
+        }
 
         // ── Line rows (mirror the printed columns) ──────────────────────────
         $rows = [];
@@ -2663,7 +2682,6 @@ class CommissionPayoutService
             $gross = $main + $rider;                       // (A) — the WHT base
             $payoff = (float) $it->snapshot_payoff_discount;
             $card = (float) $it->snapshot_card_fee;
-            $isLastRow = $i === $items->count();
 
             // Itemised ยอดหัก (B) for THIS row — every reason with its own label.
             $rowDeductions = [];
@@ -2673,17 +2691,24 @@ class CommissionPayoutService
             if ($card > 0) {
                 $rowDeductions[] = ['label' => 'ค่าธรรมเนียมบัตรเครดิต', 'amount' => round($card, 2)];
             }
-            // Allocate each TYPED agent-level deduction across rows in proportion
-            // to commission (last row takes the rounding tail so each type's total
-            // is exact), and list it with its own Thai label.
+            // Allocate each TYPED agent-level deduction ONLY onto the rows it
+            // relates to (endorsement clawback → สลักหลัง rows; everything else →
+            // base rows), in proportion to that subset's commission. The last
+            // eligible row of each type takes the rounding tail so the type total
+            // is exact.
             $allocated = 0.0;
+            $rowIsEndo = $isEndoRow($it);
             foreach ($typedDeducts as $type => $amount) {
-                if ($amount <= 0 || $gross <= 0 || $deductBaseTotal <= 0) {
+                if ($amount <= 0 || $gross <= 0) {
                     continue;
                 }
-                $here = $isLastRow
+                // Row must match this deduction's track (สลักหลัง vs base).
+                if ($rowIsEndo !== $typeIsEndo($type) || ($baseForType[$type] ?? 0) <= 0) {
+                    continue;
+                }
+                $here = ($i - 1) === ($lastRowForType[$type] ?? -1)
                     ? round((float) $typedRemaining[$type], 2)
-                    : round($amount * ($gross / $deductBaseTotal), 2);
+                    : round($amount * ($gross / $baseForType[$type]), 2);
                 $typedRemaining[$type] = round((float) $typedRemaining[$type] - $here, 2);
                 if ($here <= 0) {
                     continue;
