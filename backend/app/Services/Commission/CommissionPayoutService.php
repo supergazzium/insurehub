@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Commission;
 
+use App\Models\Agent;
 use App\Models\AuditEntry;
 use App\Models\CommissionLedger;
 use App\Models\CommissionPayoutAdjustment;
@@ -14,6 +15,7 @@ use App\Models\CommissionPayoutPayee;
 use App\Models\Policy;
 use App\Models\PolicyRebate;
 use App\Support\PayoutTax;
+use App\Support\SqlDialect;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -186,7 +188,7 @@ class CommissionPayoutService
      * they must be SHOWN rather than silently vanish (BUG-3/4). Returns
      * per-beneficiary rows the outstanding/detail views fold into "waiting".
      *
-     * @return \Illuminate\Support\Collection<int, object>
+     * @return Collection<int, object>
      */
     private function heldInBatch(int $tenantId, ?int $agentId = null)
     {
@@ -218,13 +220,14 @@ class CommissionPayoutService
      * (add VAT on top), '3' include (VAT inside). Prefers the current agent
      * fields has_vat + vat_mode; falls back to the legacy numeric vat_type.
      *
-     * @param object $agent  row/model exposing has_vat, vat_mode, vat_type
+     * @param  object  $agent  row/model exposing has_vat, vat_mode, vat_type
      */
     private function resolveVatType(object $agent): string
     {
         $hasVat = (bool) ($agent->has_vat ?? false);
         if ($hasVat) {
             $mode = (string) ($agent->vat_mode ?? '');
+
             return $mode === 'include' ? '3' : '2'; // default VAT agents to exclude
         }
         // Not flagged has_vat — honor a legacy numeric vat_type if present.
@@ -544,7 +547,9 @@ class CommissionPayoutService
 
     /** Line kinds the payout page can pay separately. */
     public const KIND_DIRECT = 'direct';
+
     public const KIND_REFERRAL = 'referral';
+
     /** referral = upline override + referral fee; direct = own-sale base. */
     private const KIND_LINE_TYPES = [
         // สลักหลัง commission is ledger-sourced (like referral/override), so it
@@ -752,7 +757,7 @@ class CommissionPayoutService
                 ->select([
                     'policy_id',
                     DB::raw('COALESCE(SUM(com_amt_ag), 0) as rider_com_ag'),
-                    DB::raw(\App\Support\SqlDialect::groupConcat('name', ', ').' as rider_names'),
+                    DB::raw(SqlDialect::groupConcat('name', ', ').' as rider_names'),
                     DB::raw('MAX(com_rate_ag) as rider_rate_ag'),
                 ])
                 ->get()
@@ -815,9 +820,9 @@ class CommissionPayoutService
      * are DATA ERRORS, not debt, so they must never enter a payout batch or a
      * ฿0 PDF; they're surfaced separately for the fix-up workflow (1C).
      *
-     * @return array{payable: \Illuminate\Support\Collection, needsReview: \Illuminate\Support\Collection}
+     * @return array{payable: Collection, needsReview: Collection}
      */
-    private function partitionPayable(\Illuminate\Support\Collection $rows, ?int $tenantId = null): array
+    private function partitionPayable(Collection $rows, ?int $tenantId = null): array
     {
         // 1E: carrier-received / freelook / customer-paid gates. The tenant
         // toggles (payout_require_*) decide which gates apply; an active
@@ -908,7 +913,7 @@ class CommissionPayoutService
         // Bank presence per agent (decrypted via the model) → a missingBank flag
         // so the UI can group "รอข้อมูล" agents and keep them out of a payout.
         $agentIds = array_values(array_filter(array_map(fn ($a) => $a['agentId'] ? (int) $a['agentId'] : null, $agents)));
-        $bank = \App\Models\Agent::query()->whereIn('id', $agentIds)->get(['id', 'bank_account_no'])->keyBy('id');
+        $bank = Agent::query()->whereIn('id', $agentIds)->get(['id', 'bank_account_no'])->keyBy('id');
         foreach ($agents as &$a) {
             $a['amount'] = round($a['amount'], 2);
             $acct = $a['agentId'] ? ($bank[(int) $a['agentId']]?->bank_account_no ?? null) : null;
@@ -1247,7 +1252,7 @@ class CommissionPayoutService
             // CREATE time so a later agent edit (individual→corporate, name change)
             // never retroactively rewrites a batch already in flight. One lookup
             // for every beneficiary on the batch.
-            $payeeAgents = \App\Models\Agent::query()
+            $payeeAgents = Agent::query()
                 ->whereIn('id', $lines->pluck('beneficiaryAgentId')->filter()->unique()->all())
                 ->get(['id', 'kind', 'first_name', 'last_name', 'juristic_name', 'tax_id', 'id_card'])
                 ->keyBy('id');
@@ -1336,7 +1341,7 @@ class CommissionPayoutService
 
             // Per-beneficiary roll-up + bank (encrypted → via model) + Phase-1 guards.
             $agentIdList = array_values(array_filter(array_map(fn ($a) => $a['agent_id'], $byAgent)));
-            $bank = \App\Models\Agent::query()->whereIn('id', $agentIdList)
+            $bank = Agent::query()->whereIn('id', $agentIdList)
                 ->get(['id', 'bank_account_no', 'bank_account_name'])->keyBy('id');
 
             foreach ($byAgent as $a) {
@@ -1439,7 +1444,7 @@ class CommissionPayoutService
             return;
         }
         $agentIds = $items->pluck('agent_id')->filter()->unique()->values()->all();
-        $agents = \App\Models\Agent::query()->whereIn('id', $agentIds)
+        $agents = Agent::query()->whereIn('id', $agentIds)
             ->get(['id', 'agent_code', 'first_name', 'last_name', 'kind', 'juristic_name', 'tax_id', 'id_card', 'address', 'has_vat', 'vat_mode', 'vat_type', 'bank_name_text', 'bank_account_no', 'bank_account_name'])
             ->keyBy('id');
 
@@ -1454,7 +1459,9 @@ class CommissionPayoutService
                 continue;
             }
             $agent = $agents->get((int) $agentId);
-            $base = 0.0; $override = 0.0; $referral = 0.0;
+            $base = 0.0;
+            $override = 0.0;
+            $referral = 0.0;
             foreach ($agentItems as $it) {
                 $amt = (float) $it->snapshot_agent_commission;
                 match ($it->line_type) {
@@ -1546,7 +1553,7 @@ class CommissionPayoutService
      * once. The adjustment type is mapped from the ledger type (see
      * CommissionPayoutAdjustment::LEDGER_TYPES).
      *
-     * @param list<int|string> $agentIds beneficiary ids in this batch
+     * @param  list<int|string>  $agentIds  beneficiary ids in this batch
      */
     private function materializeDeductionAdjustments(CommissionPayoutBatch $batch, array $agentIds): void
     {
@@ -1565,7 +1572,7 @@ class CommissionPayoutService
             return;
         }
 
-        $codes = \App\Models\Agent::query()->whereIn('id', $agentIds)->pluck('agent_code', 'id');
+        $codes = Agent::query()->whereIn('id', $agentIds)->pluck('agent_code', 'id');
         foreach ($ledgers as $ledger) {
             $type = CommissionPayoutAdjustment::LEDGER_TYPES[$ledger->payout_type] ?? CommissionPayoutAdjustment::TYPE_SPECIAL_DEDUCT;
             CommissionPayoutAdjustment::create([
@@ -2070,6 +2077,7 @@ class CommissionPayoutService
         if ($batch->status === CommissionPayoutBatch::STATUS_PAID) {
             throw new RuntimeException('ไม่สามารถยกเลิก batch ที่จ่ายแล้ว (ต้องทำ reversal)');
         }
+
         // 1F: a cancelled batch must never carry paid-* fields (reachable via
         // reverseAgent leaving them set before a cancel).
         return DB::transaction(function () use ($batch, $userId): CommissionPayoutBatch {
@@ -2229,7 +2237,7 @@ class CommissionPayoutService
             $reversed->from_date?->toDateString(),
             $reversed->to_date?->toDateString(),
             $userId,
-            'ออกใหม่จากรอบ #' . $reversed->id,
+            'ออกใหม่จากรอบ #'.$reversed->id,
             null,
             $agentIds,
             $reversed->period_label,
@@ -2270,7 +2278,7 @@ class CommissionPayoutService
             ]);
             $this->recomputeAgentRollup($batch, (int) ($item->agent_id ?? 0));
             $this->recomputeBatchTotals($batch);
-            $this->audit($batch->tenant_id, $userId, 'commission_payout.item_' . ($excluded ? 'exclude' : 'include'), "batch:{$batch->id}", [
+            $this->audit($batch->tenant_id, $userId, 'commission_payout.item_'.($excluded ? 'exclude' : 'include'), "batch:{$batch->id}", [
                 'item' => $item->id, 'policy' => $item->policy_id,
             ]);
 
@@ -2310,7 +2318,7 @@ class CommissionPayoutService
 
             $this->recomputeAgentRollup($batch, $agentId);
             $this->recomputeBatchTotals($batch);
-            $this->audit($batch->tenant_id, $userId, 'commission_payout.agent_' . ($excluded ? 'exclude' : 'include'), "batch:{$batch->id}", [
+            $this->audit($batch->tenant_id, $userId, 'commission_payout.agent_'.($excluded ? 'exclude' : 'include'), "batch:{$batch->id}", [
                 'agent' => $agentId, 'items' => $affected,
             ]);
 
@@ -2914,6 +2922,317 @@ class CommissionPayoutService
     }
 
     /**
+     * Data for the ค่าแนะนำ / ค่าตำแหน่ง (referral + management) payout PDF.
+     *
+     * This mirrors the operator's Excel form "แบบฟอร์มทำจ่ายค่าแนะนำ+ค่าตำแหน่ง"
+     * (sheets บุคคล / VAT-EX / VAT-IN), which is structurally different from the
+     * direct (ขายเอง) statement:
+     *   - one row per upline-earning LINE (a MANAGEMENT_DIFFERENTIAL = ค่าตำแหน่ง,
+     *     a REFERRAL_FEE = ค่าแนะนำ, or an upline ENDORSEMENT delta ±),
+     *   - keyed by the SOURCE agent (ลูกทีมผู้แจ้งงาน) who generated the sale, with
+     *     their Level and สายงานติดตัว shown,
+     *   - ผลตอบแทน split into ค่าแนะนำ (บาท) + ค่าตำแหน่ง (บาท) → รวม,
+     *   - commission accrues on NET premium (the engine's base); เบี้ยทั้งหมด is
+     *     the stored snapshot_total_premium (informational, right of เบี้ยสุทธิ),
+     *   - WHT 3% on the row รวม, then three VAT variants for the ยอดจ่ายสุทธิ /
+     *     summary block, selected by the payee's vat_type (1 / 2 / 3).
+     *
+     * Returns null when the agent has no referral/override/upline-endorsement
+     * line in the batch (nothing to print on this doc).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function buildReferralPdfData(CommissionPayoutBatch $batch, ?int $agentId, ?string $agentCode): ?array
+    {
+        $items = $batch->items()
+            ->with([
+                'policy:id,policy_no,application_no,created_at,customer_id,product_id',
+                'policy.customer:id,first_name,last_name',
+                'policy.product:id,name',
+                'sourceAgent:id,agent_code,level,parent_agent_id',
+                'agent:id,agent_code,first_name,last_name,vat_type,has_vat,vat_mode',
+            ])
+            ->where('item_status', '!=', CommissionPayoutBatchItem::ITEM_EXCLUDED)
+            ->when($agentId !== null, fn ($q) => $q->where('agent_id', $agentId))
+            ->when($agentId === null && $agentCode !== null, fn ($q) => $q->where('agent_code', $agentCode))
+            ->where(function ($q): void {
+                // override + referral always; endorsement only when it's an UPLINE
+                // delta (source != beneficiary) — an own endorsement belongs on the
+                // direct (ขายเอง) statement, never here.
+                $q->whereIn('line_type', ['override', 'referral'])
+                    ->orWhere(fn ($w) => $w->where('line_type', 'endorsement')
+                        ->whereNotNull('source_agent_id')
+                        ->whereColumn('source_agent_id', '!=', 'agent_id'));
+            })
+            ->orderBy('policy_id')
+            ->orderBy('id')
+            ->get();
+
+        if ($items->isEmpty()) {
+            return null;
+        }
+
+        $first = $items->first();
+        $agentIdResolved = $first->agent_id;
+        $vatType = $first->vat_type ?: ($first->agent ? $this->resolveVatType($first->agent) : '1');
+
+        $agentRow = $batch->agentRows()
+            ->when($agentIdResolved !== null, fn ($q) => $q->where('agent_id', $agentIdResolved))
+            ->when($agentIdResolved === null, fn ($q) => $q->where('agent_code', $first->agent_code))
+            ->first();
+
+        // Level label: strip the "l"/"lv" prefix off the stored level ("l1" → "1")
+        // and render it the way the Excel does ("LV1").
+        $levelLabel = static function (?string $lv): string {
+            if ($lv === null || $lv === '') {
+                return '';
+            }
+            $n = preg_replace('/^l(?:v)?/i', '', trim($lv));
+
+            return 'LV'.$n;
+        };
+
+        $rows = [];
+        $sumNet = 0.0;
+        $sumTotal = 0.0;
+        $sumReferral = 0.0;     // ค่าแนะนำ (บาท)
+        $sumOverride = 0.0;     // ค่าตำแหน่ง (บาท)
+        $sumGross = 0.0;        // รวม (ผลตอบแทน)
+        $sumVat = 0.0;
+        $sumWht = 0.0;
+        $sumPayable = 0.0;
+        $i = 0;
+
+        foreach ($items as $it) {
+            $i++;
+            $net = (float) $it->snapshot_net_premium;      // commission base
+            $total = (float) $it->snapshot_total_premium;  // informational
+            $amount = round((float) $it->snapshot_agent_commission, 2);
+
+            // Split the line amount into its two buckets. A referral line is ค่าแนะนำ;
+            // an override line (and an upline endorsement delta, which rides the mgm
+            // chain) is ค่าตำแหน่ง.
+            $isReferral = $it->line_type === 'referral';
+            $referralAmt = $isReferral ? $amount : 0.0;
+            $overrideAmt = $isReferral ? 0.0 : $amount;
+            $gross = round($referralAmt + $overrideAmt, 2);  // รวม (A)
+
+            // VAT + WHT per vatType (same three variants as the Excel sheets):
+            //   '1' (บุคคล/Non-VAT): no VAT. wht = รวม × 3%. payable = รวม − wht.
+            //   '2' (VAT-EX):        vat = รวม × 7% on top. wht = รวม × 3%.
+            //                        payable = รวม + vat − wht.
+            //   '3' (VAT-IN):        รวม is VAT-inclusive. vat/wht carved out of /1.07.
+            //                        payable = รวม − wht.
+            if ($vatType === '3') {
+                $vat = round($gross / (1 + self::VAT_RATE) * self::VAT_RATE, 2);
+                $wht = round($gross / (1 + self::VAT_RATE) * self::WHT_RATE, 2);
+                $payable = round($gross - $wht, 2);
+            } elseif ($vatType === '2') {
+                $vat = round($gross * self::VAT_RATE, 2);
+                $wht = round($gross * self::WHT_RATE, 2);
+                $payable = round($gross + $vat - $wht, 2);
+            } else {
+                $vat = 0.0;
+                $wht = round($gross * self::WHT_RATE, 2);
+                $payable = round($gross - $wht, 2);
+            }
+
+            $cust = $it->policy?->customer;
+            $custName = $it->snapshot_customer_name
+                ?: ($cust ? trim("{$cust->first_name} {$cust->last_name}") : null);
+
+            // %ผลประโยชน์: show the referral rate under ค่าแนะนำ, the mgm diff rate
+            // under ค่าตำแหน่ง (snapshot_main_rate holds the line's own rate).
+            $rate = $it->snapshot_main_rate !== null ? round((float) $it->snapshot_main_rate * 100, 4) : null;
+
+            $endoNote = $it->line_type === 'endorsement'
+                ? ($net >= 0 ? 'ค่าตำแหน่งสลักหลัง (เพิ่มเบี้ย)' : 'ค่าตำแหน่งสลักหลัง (ลดเบี้ย)')
+                : ($it->snapshot_note ?: '');
+
+            $rows[] = [
+                'no' => $i,
+                'applicationNo' => $it->policy?->application_no,
+                'policyNo' => $it->policy?->policy_no,
+                'policyDate' => $it->policy?->created_at?->format('d/m/Y'),
+                'sourceCode' => $it->sourceAgent?->agent_code,       // รหัสนายหน้าผู้แจ้งงาน (ลูกทีม)
+                'sourceLevel' => $levelLabel($it->sourceAgent?->level), // Level สายงาน
+                // สายงานติดตัว = the selling ลูกทีม is this upline's DIRECT downline
+                // (their parent_agent_id is this beneficiary). A sale that flowed up
+                // from deeper in the tree is NOT สายงานติดตัว.
+                'ownLine' => $it->sourceAgent !== null
+                    && (int) $it->sourceAgent->parent_agent_id === (int) $agentIdResolved,
+                'customerName' => $custName,
+                'productName' => $it->policy?->product?->name,
+                'netPremium' => $net,
+                'totalPremium' => $total,
+                'referralRatePct' => $isReferral ? $rate : null,
+                'overrideRatePct' => $isReferral ? null : $rate,
+                'referralAmt' => round($referralAmt, 2),
+                'overrideAmt' => round($overrideAmt, 2),
+                'gross' => $gross,
+                'vat' => $vat,
+                'wht' => $wht,
+                'payable' => $payable,
+                'note' => $endoNote,
+            ];
+
+            $sumNet += $net;
+            $sumTotal += $total;
+            $sumReferral += $referralAmt;
+            $sumOverride += $overrideAmt;
+            $sumGross += $gross;
+            $sumVat += $vat;
+            $sumWht += $wht;
+            $sumPayable += $payable;
+        }
+
+        // ── Upline สลักหลังลดเบี้ย clawbacks (negative endorsement) ──────────────
+        // The POSITIVE endorsement delta (เพิ่มเบี้ย) is materialized as a batch
+        // ITEM and already appears as a row above. The NEGATIVE delta (ลดเบี้ย) is
+        // NOT a batch item — it lives as an unconsumed negative endorsement ledger.
+        // Render it here as an explicit negative "ค่าตำแหน่งสลักหลัง (ลดเบี้ย)" row so
+        // the clawback is visible on the statement and ยอดจ่ายสุทธิ reconciles on the
+        // face of the PDF (instead of only via the frozen agent-row net_transfer).
+        if ($agentIdResolved !== null) {
+            $clawbacks = CommissionLedger::query()
+                ->leftJoin('policy_payments as pp', 'pp.id', '=', 'commission_ledgers.policy_payment_id')
+                ->with(['policy:id,policy_no,application_no,created_at,customer_id,product_id', 'policy.customer:id,first_name,last_name', 'policy.product:id,name', 'sourceAgent:id,agent_code,level,parent_agent_id'])
+                ->where('commission_ledgers.tenant_id', (int) $batch->tenant_id)
+                ->where('commission_ledgers.beneficiary_agent_id', (int) $agentIdResolved)
+                ->where('commission_ledgers.payout_type', CommissionLedger::TYPE_ENDORSEMENT_COMMISSION)
+                ->where('commission_ledgers.amount', '<', 0)
+                ->where('commission_ledgers.status', CommissionLedger::STATUS_UNSETTLED)
+                ->whereNull('commission_ledgers.payout_batch_id')
+                ->whereColumn('commission_ledgers.source_agent_id', '!=', 'commission_ledgers.beneficiary_agent_id')
+                ->whereNotNull('pp.settled_at')
+                ->whereNull('pp.voided_at')
+                ->select('commission_ledgers.*')
+                ->get();
+            foreach ($clawbacks as $ld) {
+                $i++;
+                $net = (float) ($ld->base_premium ?? 0);   // signed (negative = ลดเบี้ย)
+                $amount = round((float) $ld->amount, 2);    // negative ค่าตำแหน่ง
+                if ($vatType === '3') {
+                    $vat = round($amount / (1 + self::VAT_RATE) * self::VAT_RATE, 2);
+                    $wht = round($amount / (1 + self::VAT_RATE) * self::WHT_RATE, 2);
+                    $payable = round($amount - $wht, 2);
+                } elseif ($vatType === '2') {
+                    $vat = round($amount * self::VAT_RATE, 2);
+                    $wht = round($amount * self::WHT_RATE, 2);
+                    $payable = round($amount + $vat - $wht, 2);
+                } else {
+                    $vat = 0.0;
+                    $wht = round($amount * self::WHT_RATE, 2);
+                    $payable = round($amount - $wht, 2);
+                }
+                $cust = $ld->policy?->customer;
+                $rate = $ld->rate_applied !== null ? round((float) $ld->rate_applied * 100, 4) : null;
+                $rows[] = [
+                    'no' => $i,
+                    'applicationNo' => $ld->policy?->application_no,
+                    'policyNo' => $ld->policy?->policy_no,
+                    'policyDate' => $ld->policy?->created_at?->format('d/m/Y'),
+                    'sourceCode' => $ld->sourceAgent?->agent_code,
+                    'sourceLevel' => $levelLabel($ld->sourceAgent?->level),
+                    'ownLine' => $ld->sourceAgent !== null
+                        && (int) $ld->sourceAgent->parent_agent_id === (int) $agentIdResolved,
+                    'customerName' => $cust ? trim("{$cust->first_name} {$cust->last_name}") : null,
+                    'productName' => $ld->policy?->product?->name,
+                    'netPremium' => $net,
+                    'totalPremium' => 0.0,
+                    'referralRatePct' => null,
+                    'overrideRatePct' => $rate,
+                    'referralAmt' => 0.0,
+                    'overrideAmt' => $amount,
+                    'gross' => $amount,
+                    'vat' => $vat,
+                    'wht' => $wht,
+                    'payable' => $payable,
+                    'note' => 'ค่าตำแหน่งสลักหลัง (ลดเบี้ย)',
+                ];
+                $sumNet += $net;
+                $sumOverride += $amount;
+                $sumGross += $amount;
+                $sumVat += $vat;
+                $sumWht += $wht;
+                $sumPayable += $payable;
+            }
+        }
+
+        // Manual agent-level deductions (special_deduct / correction) that are not
+        // per-line — they reduce ยอดเงินโอน under หักอื่นๆ (Non-tax Related).
+        $nonTaxDeduct = 0.0;
+        if ($agentIdResolved !== null) {
+            foreach ($this->pendingDeductions((int) $batch->tenant_id, (int) $agentIdResolved, self::KIND_REFERRAL) as $pd) {
+                // endorsement_deduct clawbacks are now rendered as negative rows
+                // above — skip here to avoid double-counting.
+                if (($pd['type'] ?? null) === CommissionPayoutAdjustment::TYPE_ENDORSEMENT_DEDUCT) {
+                    continue;
+                }
+                $nonTaxDeduct = round($nonTaxDeduct + abs((float) $pd['amount']), 2);
+            }
+        }
+
+        $grossTotal = round($sumGross, 2);
+        $whtBase = $vatType === '3' ? round($grossTotal / (1 + self::VAT_RATE), 2) : $grossTotal;
+        $whtTotal = round($sumWht, 2);
+        $vatTotal = round($sumVat, 2);
+
+        // ยอดเงินโอน (net transfer): DERIVE from the printed rows so the statement
+        // reconciles on its own face (Excel-style: Σ ยอดจ่ายสุทธิ − หักอื่นๆ). We do
+        // NOT use the frozen agent-row net_transfer here: that value was rolled up
+        // by the direct-style deduction path, which folds a สลักหลังลดเบี้ย clawback
+        // in as a flat deduction WITHOUT reversing its 3% WHT — so it differs from
+        // the per-row total by the WHT on the clawback. The per-row figures (each
+        // ยอดจ่ายสุทธิ = รวม ± VAT − WHT) are the internally-consistent source of
+        // truth and match the operator's Excel form.
+        $netTransfer = round($sumPayable - $nonTaxDeduct, 2);
+
+        $agentName = $agentRow?->agent_name
+            ?: ($first->payee_name
+                ?: ($first->agent ? trim("{$first->agent->first_name} {$first->agent->last_name}") : ''));
+
+        return [
+            'doc' => 'referral',
+            'vatType' => $vatType,
+            'agent' => [
+                'code' => $first->agent_code ?? $agentCode,
+                'name' => $agentName,
+                'level' => $levelLabel($first->agent?->level),
+                'bankAccountNo' => $agentRow?->bank_account_no,
+                'bankAccountName' => $agentRow?->bank_account_name,
+            ],
+            'rows' => $rows,
+            'columnTotals' => [
+                'netPremium' => round($sumNet, 2),
+                'totalPremium' => round($sumTotal, 2),
+                'referralAmt' => round($sumReferral, 2),
+                'overrideAmt' => round($sumOverride, 2),
+                'gross' => $grossTotal,
+                'vat' => $vatTotal,
+                'wht' => $whtTotal,
+                'payable' => round($sumPayable, 2),
+            ],
+            'summary' => [
+                'whtBase' => $whtBase,            // ยอดหัก ณ ที่จ่าย (3%) base
+                'whtTotal' => $whtTotal,          // ยอดหัก ณ ที่จ่าย (3%)
+                'salesPromo' => 0.0,              // เงินค่าส่งเสริมการขายอื่นๆ (reserved)
+                'vatTotal' => $vatTotal,          // ภาษีมูลค่าเพิ่มทั้งหมด (VAT variants)
+                'nonTaxDeduct' => $nonTaxDeduct,  // หักอื่นๆ (Non-tax)
+                'netTransfer' => $netTransfer,    // ยอดเงินโอน
+            ],
+            'batch' => [
+                'id' => $batch->id,
+                'docNo' => $batch->reference_code,
+                'periodLabel' => $batch->period_label,
+                'status' => $batch->status,
+                'from' => $batch->from_date?->toDateString(),
+                'to' => $batch->to_date?->toDateString(),
+            ],
+        ];
+    }
+
+    /**
      * Flat reconciliation rows for the Excel/CSV export (spec §6.1). One row
      * per batch item with the snapshot amounts + agent + policy identifiers.
      * Read-only evidence — reflects the frozen batch snapshot, not a re-query.
@@ -2995,7 +3314,7 @@ class CommissionPayoutService
      * falling back to created_at), period_label, status, and a free-text query
      * matched against period label, note, and payment reference.
      *
-     * @return array{rows: \Illuminate\Support\Collection, total: int, page: int, perPage: int}
+     * @return array{rows: Collection, total: int, page: int, perPage: int}
      */
     public function history(int $tenantId, array $filters): array
     {
@@ -3021,7 +3340,7 @@ class CommissionPayoutService
                 ->orWhere(fn ($ww) => $ww->whereNull('payment_date')->whereDate('created_at', '<=', $to)));
         }
         if (! empty($filters['q'])) {
-            $needle = '%' . $filters['q'] . '%';
+            $needle = '%'.$filters['q'].'%';
             $q->where(fn ($w) => $w->where('period_label', 'like', $needle)
                 ->orWhere('note', 'like', $needle)
                 ->orWhere('payment_reference', 'like', $needle));
@@ -3125,7 +3444,7 @@ class CommissionPayoutService
      */
     public function findByReference(int $tenantId, string $reference): array
     {
-        $needle = '%' . $reference . '%';
+        $needle = '%'.$reference.'%';
         $hits = [];
 
         // Per-agent references.
