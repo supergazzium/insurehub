@@ -118,7 +118,7 @@
         <th rowspan="2" style="width:12%">สัญญาเพิ่มเติม</th>
         <th colspan="2">เบี้ยประกัน</th>
         <th colspan="2">ค่าคอม (A)</th>
-        <th rowspan="2" style="width:14%">ยอดหัก (B)<br/><span style="font-weight:400;font-size:7px;">(ส่วนลด/หักคอม/สลักหลัง/ผ่อน ฯลฯ)</span></th>
+        <th rowspan="2" style="width:14%">ยอดหัก (B)<br/><span style="font-weight:400;font-size:7px;">(ส่วนลด/หักคอม/ค่าธรรมเนียมบัตรเครดิต/ผ่อน ฯลฯ)</span></th>
         <th rowspan="2" style="width:8%">ค่านายหน้า<br/>สุทธิ (A)<br/>- ยอดหัก<br/>(A)-(B){!! $commANote !!}</th>
         @if ($showVat)<th rowspan="2" style="width:5%">VAT</th>@endif
         <th rowspan="2" style="width:6%">หัก ณ ที่จ่าย<br/>3%</th>
