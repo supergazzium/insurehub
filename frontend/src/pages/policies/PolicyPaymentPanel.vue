@@ -530,13 +530,28 @@ async function submitSettle(): Promise<void> {
                   <span v-else class="text-slate-300">—</span>
                 </td>
                 <td class="py-2 pr-3 text-right whitespace-nowrap tabular-nums">
-                  <div :class="r.voidedAt ? 'line-through' : 'font-medium text-slate-900'">฿{{ fmt(r.amount) }}</div>
-                  <div v-if="(r.adjustmentAmount ?? 0) > 0" class="text-[11px]" :class="r.voidedAt ? '' : 'text-violet-600'">
-                    + {{ r.adjustmentKind === 'commission_deducted' ? 'ค่าคอมที่หักไว้' : 'ส่วนลด' }} ฿{{ fmt(r.adjustmentAmount) }}
+                  <!-- For จ่ายหักคอม / มีส่วนลด the headline amount is the CASH actually
+                       received (จ่ายจริง); the adjustment (commission kept / discount)
+                       is shown below and the total (รวมที่ปิดเบี้ย) spelled out so it is
+                       clear: จ่ายจริง + หักคอม = รวม. -->
+                  <div :class="r.voidedAt ? 'line-through' : 'font-medium text-slate-900'">
+                    ฿{{ fmt(r.amount) }}<span v-if="(r.adjustmentAmount ?? 0) > 0" class="ml-1 text-[10px] font-normal text-slate-400">จ่ายจริง</span>
                   </div>
+                  <template v-if="(r.adjustmentAmount ?? 0) > 0">
+                    <div class="text-[11px]" :class="r.voidedAt ? '' : 'text-violet-600'">
+                      + {{ r.adjustmentKind === 'commission_deducted' ? 'หักคอม' : 'ส่วนลด' }} ฿{{ fmt(r.adjustmentAmount) }}
+                    </div>
+                    <div class="text-[11px]" :class="r.voidedAt ? '' : 'text-slate-500'">
+                      = รวม ฿{{ fmt((r.amount ?? 0) + (r.adjustmentAmount ?? 0)) }}
+                    </div>
+                  </template>
                 </td>
                 <td class="py-2 pr-3">
                   <div class="flex flex-wrap items-center gap-1.5">
+                    <!-- สลักหลัง (endorsement) payments are a SEPARATE track from the
+                         base premium / จ่ายหักคอม — flag them so the two record
+                         types don't read as one list. -->
+                    <span v-if="r.adjustmentKind === 'endorsement'" class="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 ring-1 ring-amber-200">สลักหลัง</span>
                     <span>{{ paymentMethodLabel(r.method) }}</span>
                     <span v-if="r.payee === 'carrier'" class="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200">จ่ายตรงบริษัทประกัน</span>
                     <span v-if="r.payMode && r.payMode !== 'full'" class="text-[11px] text-slate-400">· {{ MODE_LABELS[r.payMode] ?? r.payMode }}</span>
