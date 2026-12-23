@@ -1210,9 +1210,12 @@ class CommissionPayoutService
         if ($agentIds !== null && $agentIds !== []) {
             $lines = $lines->filter(fn ($l) => in_array($l['beneficiaryAgentId'], $agentIds, true))->values();
         }
-        // ฿0 lines (e.g. zero-amount management differential) are data, not debt.
-        $lines = $lines->filter(fn ($l) => $l['amount'] > 0)->values();
-        if ($lines->isEmpty()) {
+        // Drop only EXACTLY ฿0 lines (e.g. zero-amount management differential —
+        // data, not debt). Keep NEGATIVE lines: a สลักหลังลดเบี้ย own clawback is a
+        // real −amount line that must net against the agent's positive commission
+        // in the same batch. The old `amount > 0` filter silently dropped it.
+        $lines = $lines->filter(fn ($l) => abs((float) $l['amount']) > 0.005)->values();
+        if ($lines->isEmpty() || round((float) $lines->sum('amount'), 2) <= 0) {
             throw new RuntimeException('ไม่พบรายการค่าคอมที่เข้าเงื่อนไขในช่วงวันที่ที่ระบุ');
         }
 
@@ -2624,23 +2627,62 @@ class CommissionPayoutService
         // Each type is allocated across the rows in proportion to commission; WHT
         // stays on the GROSS, so payable = gross − wht − deductions reconciles to
         // the agent-row net_transfer.
-        $typedDeducts = [];
+        // Gather the typed deductions keyed by (type, policy) — the policy comes
+        // from the consumed deduction ledgers, so a จ่ายหักคอม on policy X lands on
+        // X's row only, not spread across every policy. A deduction with no policy
+        // (an agent-wide manual adjustment) uses policy key 0 → the whole track.
+        $isEndoRow = fn ($it) => $it->line_type === 'endorsement';
+        $rowComm = fn ($it) => max(0.0, (float) $it->snapshot_agent_commission + (float) $it->snapshot_rider_commission);
+        $typeIsEndo = fn (string $t) => $t === CommissionPayoutAdjustment::TYPE_ENDORSEMENT_DEDUCT;
+        $typedDeducts = [];  // "type|policyId" => amount
         if ($agentIdResolved !== null) {
-            foreach ($batch->adjustments()->whereIn('type', CommissionPayoutAdjustment::DEDUCTION_TYPES)
-                ->where('agent_id', $agentIdResolved)->get(['type', 'amount']) as $adj) {
-                $typedDeducts[$adj->type] = ($typedDeducts[$adj->type] ?? 0) + abs((float) $adj->amount);
+            // Consumed deduction ledgers carry the policy — key by (type, policy).
+            foreach (CommissionLedger::query()
+                ->where('payout_batch_id', $batch->id)
+                ->where('beneficiary_agent_id', $agentIdResolved)
+                ->whereIn('payout_type', CommissionLedger::DEDUCTION_TYPES)
+                ->get(['payout_type', 'policy_id', 'amount']) as $ld) {
+                $t = CommissionPayoutAdjustment::LEDGER_TYPES[$ld->payout_type] ?? CommissionPayoutAdjustment::TYPE_SPECIAL_DEDUCT;
+                $key = $t.'|'.((int) ($ld->policy_id ?? 0));
+                $typedDeducts[$key] = ($typedDeducts[$key] ?? 0) + abs((float) $ld->amount);
             }
+            // Manual adjustment deductions (no policy) + unconsumed pending (referral
+            // สลักหลังลดเบี้ย clawbacks). Key by (type, 0) — allocate across the track.
             $kind = $doc === 'referral' ? self::KIND_REFERRAL : self::KIND_DIRECT;
+            $fromLedger = $typedDeducts;  // what the ledger path already captured
             foreach ($this->pendingDeductions((int) $batch->tenant_id, (int) $agentIdResolved, $kind) as $pd) {
-                $typedDeducts[$pd['type']] = ($typedDeducts[$pd['type']] ?? 0) + abs((float) $pd['amount']);
+                $key = $pd['type'].'|0';
+                // Only add pending rows that the consumed-ledger path didn't already
+                // cover (avoids double-count when the same deduction is both).
+                if (($fromLedger[$key] ?? null) === null) {
+                    $typedDeducts[$key] = ($typedDeducts[$key] ?? 0) + abs((float) $pd['amount']);
+                }
             }
         }
         $typedDeductTotal = round((float) array_sum($typedDeducts), 2);
-        $deductBaseTotal = $typedDeductTotal > 0
-            ? (float) $items->sum(fn ($it) => max(0.0, (float) $it->snapshot_agent_commission + (float) $it->snapshot_rider_commission))
-            : 0.0;
-        // Remaining-to-allocate, per type, so the last row takes the rounding tail.
+        // Per (type,policy) allocation base = Σ commission of the eligible rows:
+        // the right track (สลักหลัง vs base) AND, when the deduction names a policy,
+        // that policy only.
+        [$typeOf, $polOf] = [
+            fn (string $k) => explode('|', $k, 2)[0],
+            fn (string $k) => (int) explode('|', $k, 2)[1],
+        ];
+        $rowEligible = fn ($it, string $k) => $isEndoRow($it) === $typeIsEndo($typeOf($k))
+            && ($polOf($k) === 0 || (int) $it->policy_id === $polOf($k));
+        $baseForType = [];
+        foreach (array_keys($typedDeducts) as $k) {
+            $baseForType[$k] = (float) $items->filter(fn ($it) => $rowEligible($it, $k))->sum($rowComm);
+        }
+        // Remaining-to-allocate, per key, so the last ELIGIBLE row takes the tail.
         $typedRemaining = $typedDeducts;
+        $lastRowForType = [];
+        foreach (array_keys($typedDeducts) as $k) {
+            foreach ($items->values() as $idx => $it) {
+                if ($rowEligible($it, $k) && $rowComm($it) > 0) {
+                    $lastRowForType[$k] = $idx;
+                }
+            }
+        }
 
         // ── Line rows (mirror the printed columns) ──────────────────────────
         $rows = [];
@@ -2663,7 +2705,6 @@ class CommissionPayoutService
             $gross = $main + $rider;                       // (A) — the WHT base
             $payoff = (float) $it->snapshot_payoff_discount;
             $card = (float) $it->snapshot_card_fee;
-            $isLastRow = $i === $items->count();
 
             // Itemised ยอดหัก (B) for THIS row — every reason with its own label.
             $rowDeductions = [];
@@ -2673,22 +2714,28 @@ class CommissionPayoutService
             if ($card > 0) {
                 $rowDeductions[] = ['label' => 'ค่าธรรมเนียมบัตรเครดิต', 'amount' => round($card, 2)];
             }
-            // Allocate each TYPED agent-level deduction across rows in proportion
-            // to commission (last row takes the rounding tail so each type's total
-            // is exact), and list it with its own Thai label.
+            // Allocate each TYPED deduction ONLY onto the rows it relates to —
+            // right track (endorsement clawback → สลักหลัง rows; everything else →
+            // base rows) AND, when the deduction names a policy, that policy's rows
+            // only — in proportion to that subset's commission. The last eligible
+            // row of each key takes the rounding tail so the key total is exact.
             $allocated = 0.0;
-            foreach ($typedDeducts as $type => $amount) {
-                if ($amount <= 0 || $gross <= 0 || $deductBaseTotal <= 0) {
+            foreach ($typedDeducts as $key => $amount) {
+                if ($amount <= 0 || $gross <= 0) {
                     continue;
                 }
-                $here = $isLastRow
-                    ? round((float) $typedRemaining[$type], 2)
-                    : round($amount * ($gross / $deductBaseTotal), 2);
-                $typedRemaining[$type] = round((float) $typedRemaining[$type] - $here, 2);
+                if (! $rowEligible($it, $key) || ($baseForType[$key] ?? 0) <= 0) {
+                    continue;
+                }
+                $here = ($i - 1) === ($lastRowForType[$key] ?? -1)
+                    ? round((float) $typedRemaining[$key], 2)
+                    : round($amount * ($gross / $baseForType[$key]), 2);
+                $typedRemaining[$key] = round((float) $typedRemaining[$key] - $here, 2);
                 if ($here <= 0) {
                     continue;
                 }
                 $allocated = round($allocated + $here, 2);
+                $type = $typeOf($key);
                 $rowDeductions[] = [
                     'label' => CommissionPayoutAdjustment::TYPE_LABELS[$type] ?? $type,
                     'amount' => $here,
