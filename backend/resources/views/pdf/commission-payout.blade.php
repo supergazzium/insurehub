@@ -195,16 +195,9 @@
         <td class="base">{{ $moneyDash($summary['whtFromCommission']) }}</td>
         <td class="tax">{{ $moneyDash($summary['whtFromCommissionTax']) }}</td>
       </tr>
-      <tr>
-        <td class="lbl">ยอดหัก ณ ที่จ่ายจากโบนัส (3%)</td>
-        <td class="base">{{ $moneyDash($summary['whtFromBonus']) }}</td>
-        <td class="tax">{{ $moneyDash($summary['whtFromBonusTax']) }}</td>
-      </tr>
-      <tr>
-        <td class="lbl">ยอดหัก ณ ที่จ่ายจากการจ่ายขาด/ส่วนลด (3%)</td>
-        <td class="base">{{ $moneyDash($summary['whtFromPayoff']) }}</td>
-        <td class="tax">{{ $moneyDash($summary['whtFromPayoffTax']) }}</td>
-      </tr>
+      {{-- โบนัส / จ่ายขาด-ส่วนลด WHT recap lines removed — the 3% หัก ณ ที่จ่าย is
+           now computed PER ROW in the commission table (the หัก ณ ที่จ่าย 3%
+           column), so these per-source recap rows are redundant. --}}
       <tr>
         <td class="lbl">บวกเงินค่าส่งเสริมการขาย (Tax Related)</td>
         <td class="base">{{ $moneyDash($summary['salesPromoTax']) }}</td>
