@@ -5,17 +5,17 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\CommissionPayoutAdjustment;
 use App\Models\CommissionPayoutBatch;
 use App\Models\CommissionPayoutPayee;
 use App\Services\Commission\CommissionPayoutService;
-use App\Support\PolicyTypeLabel;
 use App\Services\Commission\PayoutDocuments;
-use App\Models\CommissionPayoutBatchAgent;
+use App\Support\PolicyTypeLabel;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
-use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
@@ -32,8 +32,7 @@ class CommissionPayoutController extends Controller
     public function __construct(
         private readonly CommissionPayoutService $service,
         private readonly PayoutDocuments $docs,
-    ) {
-    }
+    ) {}
 
     private function tenantId(Request $request): int
     {
@@ -203,7 +202,7 @@ class CommissionPayoutController extends Controller
                     // agent rename/kind-change never rewrites this batch's shown
                     // name; live agent only for legacy items without the snapshot.
                     'agentName' => $item->payee_name
-                        ?: trim(($item->agent->first_name ?? '') . ' ' . ($item->agent->last_name ?? '')),
+                        ?: trim(($item->agent->first_name ?? '').' '.($item->agent->last_name ?? '')),
                     'vatType' => $item->vat_type,
                     'itemCount' => 0,
                     'commission' => 0.0,
@@ -250,7 +249,7 @@ class CommissionPayoutController extends Controller
         $adjByAgent = [];
         foreach ($batch->adjustments as $adj) {
             // Bonus adds to the payout; every other adjustment type is a deduction.
-            $signed = $adj->type === \App\Models\CommissionPayoutAdjustment::TYPE_BONUS
+            $signed = $adj->type === CommissionPayoutAdjustment::TYPE_BONUS
                 ? -1 * (float) $adj->amount
                 : (float) $adj->amount;
             $adjByAgent[$adj->agent_id ?? 0] = ($adjByAgent[$adj->agent_id ?? 0] ?? 0) + $signed;
@@ -298,8 +297,8 @@ class CommissionPayoutController extends Controller
                     'agentId' => $a->agent_id ? (string) $a->agent_id : null,
                     'agentCode' => $a->agent_code,
                     'type' => $a->type,
-                    'typeLabel' => \App\Models\CommissionPayoutAdjustment::TYPE_LABELS[$a->type] ?? $a->type,
-                    'kind' => $a->type === \App\Models\CommissionPayoutAdjustment::TYPE_BONUS ? 'bonus' : 'deduction',
+                    'typeLabel' => CommissionPayoutAdjustment::TYPE_LABELS[$a->type] ?? $a->type,
+                    'kind' => $a->type === CommissionPayoutAdjustment::TYPE_BONUS ? 'bonus' : 'deduction',
                     'amount' => round((float) $a->amount, 2),
                     'reason' => $a->reason,
                     'createdAt' => $a->created_at?->toIso8601String(),
@@ -531,16 +530,20 @@ class CommissionPayoutController extends Controller
     public function agentPdf(Request $request, CommissionPayoutBatch $batch, string $code, ?string $doc = null): Response
     {
         $this->authorizeTenant($request, $batch);
-        $data = $this->service->buildAgentPdfData($batch, null, $code, $doc);
+        // ค่าแนะนำ / ค่าตำแหน่ง (referral) ใช้แบบฟอร์มเฉพาะ (Excel-matching) —
+        // คนละ data shape + blade กับใบ direct (ขายเอง). ถ้า $doc ไม่ใช่ referral
+        // ก็ให้ buildAgentPdfData อนุมานเหมือนเดิม (direct=ขายเอง).
+        $data = $doc === 'referral'
+            ? $this->service->buildReferralPdfData($batch, null, $code)
+            : $this->service->buildAgentPdfData($batch, null, $code, $doc);
         if ($data === null) {
             $label = $doc === 'referral' ? 'ค่าคอมแนะนำ/บริหาร' : ($doc === 'direct' ? 'ค่าคอมขายเอง' : 'รายการ');
             abort(422, "ตัวแทนรายนี้ไม่มี{$label}ใน batch นี้");
         }
 
-        // ทุกเอกสาร (ทั้ง v1/v2, direct/referral) ใช้ layout ใบจ่ายสวยตัวเดียว
-        // (pdf.commission-payout): โลโก้/QR, กล่องตัวแทน, ตาราง, ยอดเหลือง, ลายเซ็น.
-        // $doc กรองบรรทัดไว้แล้วใน buildAgentPdfData (direct=ขายเอง, referral=แนะนำ).
-        $pdf = $this->renderAgentPdf($data, $doc);
+        // direct/null → ใบจ่ายสวย (pdf.commission-payout). referral → แบบฟอร์ม
+        // ค่าแนะนำ/ค่าตำแหน่ง (pdf.commission-payout-referral), 3 แบบตาม vatType.
+        $pdf = $this->renderAgentPdf($data, $data['doc'] ?? $doc);
         $filename = $this->docs->statementFilename($batch, $data);
 
         return $this->docs->respond($request, $pdf, $filename);
@@ -676,8 +679,8 @@ class CommissionPayoutController extends Controller
             return response()->json(['message' => 'ไม่พบตัวแทนใน batch'], 422);
         }
 
-        $tmp = tempnam(sys_get_temp_dir(), 'cpay_') . '.zip';
-        $zip = new ZipArchive();
+        $tmp = tempnam(sys_get_temp_dir(), 'cpay_').'.zip';
+        $zip = new ZipArchive;
         $zip->open($tmp, ZipArchive::CREATE | ZipArchive::OVERWRITE);
         $used = [];
         foreach ($codes as $code) {
@@ -689,7 +692,9 @@ class CommissionPayoutController extends Controller
             // inferred one. The per-doc filename tag keeps the two distinct.
             $seenRowSig = [];
             foreach (['direct', 'referral'] as $doc) {
-                $data = $this->service->buildAgentPdfData($batch, null, $code, $doc);
+                $data = $doc === 'referral'
+                    ? $this->service->buildReferralPdfData($batch, null, $code)
+                    : $this->service->buildAgentPdfData($batch, null, $code, $doc);
                 if ($data === null) {
                     continue;
                 }
@@ -707,7 +712,7 @@ class CommissionPayoutController extends Controller
                 $name = $this->pdfFilename($batch, $data);
                 // Guard against duplicate names within the archive.
                 if (isset($used[$name])) {
-                    $name = preg_replace('/\.pdf$/', '', $name) . '_' . (++$used[$name]) . '.pdf';
+                    $name = preg_replace('/\.pdf$/', '', $name).'_'.(++$used[$name]).'.pdf';
                 } else {
                     $used[$name] = 1;
                 }
@@ -752,15 +757,19 @@ class CommissionPayoutController extends Controller
         $logoData = null;
         $logoPath = public_path('brand/logo.png');
         if (is_file($logoPath)) {
-            $logoData = 'data:image/png;base64,' . base64_encode((string) file_get_contents($logoPath));
+            $logoData = 'data:image/png;base64,'.base64_encode((string) file_get_contents($logoPath));
         }
         $qrData = null;
         $qrPath = public_path('brand/line-qr.png');
         if (is_file($qrPath)) {
-            $qrData = 'data:image/png;base64,' . base64_encode((string) file_get_contents($qrPath));
+            $qrData = 'data:image/png;base64,'.base64_encode((string) file_get_contents($qrPath));
         }
 
-        return Pdf::loadView('pdf.commission-payout', [
+        $view = ($data['doc'] ?? $doc) === 'referral'
+            ? 'pdf.commission-payout-referral'
+            : 'pdf.commission-payout';
+
+        return Pdf::loadView($view, [
             'vatType' => $data['vatType'],
             'agent' => $data['agent'],
             'rows' => $data['rows'],
@@ -801,7 +810,7 @@ class CommissionPayoutController extends Controller
         $safe = str_replace($unsafe, '_', $raw);
         $safe = Str::limit($safe, 120, '');
 
-        return $safe . '.pdf';
+        return $safe.'.pdf';
     }
 
     private function batchRow(CommissionPayoutBatch $b): array
