@@ -1210,9 +1210,15 @@ class CommissionPayoutService
         if ($agentIds !== null && $agentIds !== []) {
             $lines = $lines->filter(fn ($l) => in_array($l['beneficiaryAgentId'], $agentIds, true))->values();
         }
-        // ฿0 lines (e.g. zero-amount management differential) are data, not debt.
-        $lines = $lines->filter(fn ($l) => $l['amount'] > 0)->values();
-        if ($lines->isEmpty()) {
+        // Drop only EXACTLY ฿0 lines (e.g. zero-amount management differential —
+        // data, not debt). Keep NEGATIVE lines: a สลักหลังลดเบี้ย own clawback is a
+        // real −amount line that must net against the agent's positive commission
+        // in the same batch. The old `amount > 0` filter silently dropped it, so a
+        // −1,800 own clawback never reached the batch (the "missing หัก").
+        $lines = $lines->filter(fn ($l) => abs((float) $l['amount']) > 0.005)->values();
+        // Need at least one line with a net payable (positive sum) to form a batch;
+        // a negative-only selection has nothing to pay out.
+        if ($lines->isEmpty() || round((float) $lines->sum('amount'), 2) <= 0) {
             throw new RuntimeException('ไม่พบรายการค่าคอมที่เข้าเงื่อนไขในช่วงวันที่ที่ระบุ');
         }
 
