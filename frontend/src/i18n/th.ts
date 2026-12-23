@@ -2502,6 +2502,7 @@ export default {
       profile: 'ข้อมูลของฉัน',
       referral: 'ทีมงาน',
       followUps: 'งานค้าง',
+      cases: 'ขอใบเสนอราคา',
       earnings: 'รายได้',
       settings: 'ตั้งค่า',
     },

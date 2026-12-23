@@ -1206,6 +1206,7 @@ export default {
       profile: 'My Profile',
       referral: 'Team',
       followUps: 'Follow-ups',
+      cases: 'Quote requests',
       earnings: 'Earnings',
       settings: 'Settings',
     },

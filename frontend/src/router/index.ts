@@ -240,6 +240,8 @@ const routes: RouteRecordRaw[] = [
       { path: 'portal/settings', name: 'portal-settings', component: PortalSettings, meta: { moduleKey: 'portal-settings' } },
       { path: 'portal/earnings', name: 'portal-earnings', component: PortalEarnings, meta: { moduleKey: 'portal-earnings' } },
       { path: 'portal/follow-ups', name: 'portal-follow-ups', component: () => import('../pages/portal/PortalFollowUps.vue'), meta: { moduleKey: 'portal-follow-ups' } },
+      // Agent-portal quotation desk (Phase 6 of docs/support-case-spec.md).
+      { path: 'portal/cases', name: 'portal-cases', component: () => import('../pages/portal/PortalCases.vue'), meta: { moduleKey: 'portal-follow-ups' } },
       { path: 'portal/policies/:id', name: 'portal-policy-view', component: () => import('../pages/portal/PortalPolicyView.vue'), meta: { moduleKey: 'portal-follow-ups' } },
     ],
   },

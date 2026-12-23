@@ -40,6 +40,7 @@ use App\Http\Controllers\Api\ImportFailureController;
 use App\Http\Controllers\Api\LookupController;
 use App\Http\Controllers\Api\MailController;
 use App\Http\Controllers\Api\MeAgentController;
+use App\Http\Controllers\Api\MeSupportCaseController;
 use App\Http\Controllers\Api\MotorActTariffController;
 use App\Http\Controllers\Api\PolicyController;
 use App\Http\Controllers\Api\PolicyDocumentController;
@@ -98,6 +99,14 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     // Agent portal — "me as an agent" endpoints. Every route checks
     // users.agent_id is set; admins-with-no-agent get 404.
     Route::get('me/agent', [MeAgentController::class, 'show']);
+    // Agent-portal support cases. Scoped to the agent's OWN cases; agents hold
+    // none of the staff support_cases.* permissions by design.
+    Route::get('me/support-cases', [MeSupportCaseController::class, 'index']);
+    Route::post('me/support-cases', [MeSupportCaseController::class, 'store']);
+    Route::get('me/support-cases/{supportCase}', [MeSupportCaseController::class, 'show']);
+    Route::post('me/support-cases/{supportCase}/outcome', [MeSupportCaseController::class, 'reportOutcome']);
+    Route::get('me/support-cases/{supportCase}/attachments', [MeSupportCaseController::class, 'attachments']);
+    Route::get('me/support-cases/{supportCase}/attachments/{attachment}', [MeSupportCaseController::class, 'downloadAttachment']);
     Route::patch('me/agent/profile', [MeAgentController::class, 'updateProfile']);
     Route::patch('me/agent/id-document', [MeAgentController::class, 'updateIdDocument']);
     Route::patch('me/agent/license', [MeAgentController::class, 'updateLicense']);

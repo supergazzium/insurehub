@@ -395,3 +395,74 @@ export function fetchPolicyDraft(caseId: string) {
 export function linkPolicy(caseId: string, policyId: string) {
   return api.post<Single<SupportCaseRow>>(`support-cases/${caseId}/link-policy`, { policyId })
 }
+
+// ── Agent portal (Phase 6) ─────────────────────────────────────────────────
+
+export interface PortalCaseAttachment {
+  id: string
+  name: string
+  sizeBytes: number | null
+  mimeType: string | null
+}
+
+export function fetchMyCases(params: { page?: number; perPage?: number } = {}) {
+  return api.get<Paginated<SupportCaseRow>>(
+    `me/support-cases${buildQuery(params as Record<string, unknown>)}`,
+  )
+}
+
+export function fetchMyCase(id: string) {
+  return api.get<Single<SupportCaseRow>>(`me/support-cases/${id}`)
+}
+
+export interface MyCasePayload {
+  customerName: string
+  customerPhone?: string | null
+  customerEmail?: string | null
+  productNote: string
+  targetPremium?: number | null
+  requirements?: string | null
+}
+
+export function createMyCase(payload: MyCasePayload) {
+  return api.post<Single<SupportCaseRow>>('me/support-cases', payload)
+}
+
+export interface ReportOutcomePayload {
+  outcome: 'won' | 'lost'
+  lostReason?: LostReason | null
+  note?: string | null
+  wonCarrierId?: string | null
+}
+
+/** The one state change an agent may drive — step 7 of the flow. */
+export function reportOutcome(id: string, payload: ReportOutcomePayload) {
+  return api.post<Single<SupportCaseRow>>(`me/support-cases/${id}/outcome`, payload)
+}
+
+export function fetchMyCaseAttachments(id: string) {
+  return api.get<{ data: PortalCaseAttachment[] }>(`me/support-cases/${id}/attachments`)
+}
+
+/** Download a quotation PDF the staff sent, so the agent can pass it on
+ *  via LINE/WhatsApp themselves. Blob-fetched for the bearer token. */
+export async function downloadMyCaseAttachment(
+  caseId: string,
+  attachmentId: string,
+  fileName: string,
+): Promise<void> {
+  const res = await fetch(
+    `${API_BASE_URL}/me/support-cases/${caseId}/attachments/${attachmentId}`,
+    { headers: { Authorization: `Bearer ${getToken() ?? ''}`, Accept: '*/*' } },
+  )
+  if (!res.ok) throw new Error(`เปิดไฟล์ไม่สำเร็จ (HTTP ${res.status})`)
+  const url = URL.createObjectURL(await res.blob())
+  const a = document.createElement('a')
+  a.href = url
+  a.download = fileName || `quotation-${attachmentId}.pdf`
+  a.rel = 'noopener'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
