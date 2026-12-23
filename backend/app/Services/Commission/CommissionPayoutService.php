@@ -2949,7 +2949,7 @@ class CommissionPayoutService
                 'policy:id,policy_no,application_no,created_at,customer_id,product_id',
                 'policy.customer:id,first_name,last_name',
                 'policy.product:id,name',
-                'sourceAgent:id,agent_code,level',
+                'sourceAgent:id,agent_code,level,parent_agent_id',
                 'agent:id,agent_code,first_name,last_name,vat_type,has_vat,vat_mode',
             ])
             ->where('item_status', '!=', CommissionPayoutBatchItem::ITEM_EXCLUDED)
@@ -3056,7 +3056,11 @@ class CommissionPayoutService
                 'policyDate' => $it->policy?->created_at?->format('d/m/Y'),
                 'sourceCode' => $it->sourceAgent?->agent_code,       // รหัสนายหน้าผู้แจ้งงาน (ลูกทีม)
                 'sourceLevel' => $levelLabel($it->sourceAgent?->level), // Level สายงาน
-                'ownLine' => $it->sourceAgent && (int) $it->source_agent_id === (int) $agentIdResolved, // สายงานติดตัว
+                // สายงานติดตัว = the selling ลูกทีม is this upline's DIRECT downline
+                // (their parent_agent_id is this beneficiary). A sale that flowed up
+                // from deeper in the tree is NOT สายงานติดตัว.
+                'ownLine' => $it->sourceAgent !== null
+                    && (int) $it->sourceAgent->parent_agent_id === (int) $agentIdResolved,
                 'customerName' => $custName,
                 'productName' => $it->policy?->product?->name,
                 'netPremium' => $net,
@@ -3092,7 +3096,7 @@ class CommissionPayoutService
         if ($agentIdResolved !== null) {
             $clawbacks = CommissionLedger::query()
                 ->leftJoin('policy_payments as pp', 'pp.id', '=', 'commission_ledgers.policy_payment_id')
-                ->with(['policy:id,policy_no,application_no,created_at,customer_id,product_id', 'policy.customer:id,first_name,last_name', 'policy.product:id,name', 'sourceAgent:id,agent_code,level'])
+                ->with(['policy:id,policy_no,application_no,created_at,customer_id,product_id', 'policy.customer:id,first_name,last_name', 'policy.product:id,name', 'sourceAgent:id,agent_code,level,parent_agent_id'])
                 ->where('commission_ledgers.tenant_id', (int) $batch->tenant_id)
                 ->where('commission_ledgers.beneficiary_agent_id', (int) $agentIdResolved)
                 ->where('commission_ledgers.payout_type', CommissionLedger::TYPE_ENDORSEMENT_COMMISSION)
@@ -3130,7 +3134,8 @@ class CommissionPayoutService
                     'policyDate' => $ld->policy?->created_at?->format('d/m/Y'),
                     'sourceCode' => $ld->sourceAgent?->agent_code,
                     'sourceLevel' => $levelLabel($ld->sourceAgent?->level),
-                    'ownLine' => false,
+                    'ownLine' => $ld->sourceAgent !== null
+                        && (int) $ld->sourceAgent->parent_agent_id === (int) $agentIdResolved,
                     'customerName' => $cust ? trim("{$cust->first_name} {$cust->last_name}") : null,
                     'productName' => $ld->policy?->product?->name,
                     'netPremium' => $net,

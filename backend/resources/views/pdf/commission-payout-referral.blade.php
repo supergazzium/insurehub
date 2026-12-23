@@ -138,7 +138,7 @@
         <td class="c">{{ $r['policyDate'] ?: '—' }}</td>
         <td class="c">{{ $r['sourceCode'] ?: '—' }}</td>
         <td class="c">{{ $r['sourceLevel'] ?: '—' }}</td>
-        <td class="c">{{ $r['ownLine'] ? 'X' : 'O' }}</td>
+        <td class="c" style="font-weight:700;">{{ $r['ownLine'] ? '✓' : '✗' }}</td>
         <td>{{ $r['customerName'] ?: '—' }}</td>
         <td>{{ $r['productName'] ?: '—' }}</td>
         <td class="num">{{ $money($r['netPremium']) }}</td>
