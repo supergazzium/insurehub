@@ -7,7 +7,7 @@
  * `allowedTransitions`, so the UI can never offer an illegal jump.
  */
 import { ref, computed, onMounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import DateInput from '../../components/DateInput.vue'
 import CaseMailPanel from './CaseMailPanel.vue'
 import {
@@ -33,6 +33,7 @@ import {
 } from '../../api/supportCases'
 
 const route = useRoute()
+const router = useRouter()
 const caseId = computed(() => String(route.params.id))
 
 const row = ref<SupportCaseRow | null>(null)
@@ -171,6 +172,17 @@ async function submitNote(): Promise<void> {
   }
 }
 
+// ── Handoff to the policy wizard ─────────────────────────────────────────
+/**
+ * Hand the case off to the policy wizard. Mirrors the renewal flow
+ * (`/policies/new?renewFrom=`): the wizard fetches the prefill itself, so we
+ * only need to carry the case id in the URL.
+ */
+async function goCreatePolicy(): Promise<void> {
+  if (!row.value) return
+  await router.push({ name: 'policy-new', query: { fromCase: row.value.id } })
+}
+
 // ── Display helpers ──────────────────────────────────────────────────────
 function formatThaiDate(iso: string | null): string {
   if (!iso) return '—'
@@ -276,10 +288,10 @@ function eventSummary(ev: SupportCaseEventRow): string {
           <button
             v-if="row.status === 'won' && !row.convertedPolicyId"
             type="button"
-            class="rounded-lg bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-700"
+            :disabled="busy"
+            class="rounded-lg bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50"
             data-testid="create-policy"
-            disabled
-            title="จะเปิดใช้งานใน Phase 5"
+            @click="goCreatePolicy"
           >
             <i class="pi pi-file-edit mr-1 text-xs" />
             สร้างกรมธรรม์

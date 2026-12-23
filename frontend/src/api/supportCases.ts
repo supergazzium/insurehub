@@ -362,3 +362,36 @@ export function uploadMailAttachment(file: File) {
   form.append('file', file)
   return api.post<ZohoAttachmentRef>('mail/attachments', form)
 }
+
+// ── Policy handoff (Phase 5) ───────────────────────────────────────────────
+
+export interface PolicyDraftPrefill {
+  caseId: string
+  caseNo: string
+  /** Null for a cold lead that never got a customer row. */
+  customerId: string | null
+  customerName: string
+  customerPhone: string | null
+  customerEmail: string | null
+  /** True when the wizard must create or pick a customer first. */
+  needsCustomer: boolean
+  writingAgentId: string | null
+  agentCode: string | null
+  carrierId: string | null
+  carrierCode: string | null
+  productNote: string
+  annualPremium: number | null
+  newOrRenew: 'new'
+  status: 'draft'
+  quotationFile: { id: string; name: string } | null
+}
+
+/** Prefill values for the policy wizard. Nothing is persisted server-side. */
+export function fetchPolicyDraft(caseId: string) {
+  return api.get<{ data: PolicyDraftPrefill }>(`support-cases/${caseId}/policy-draft`)
+}
+
+/** Record which policy the wizard created, so the case can't convert twice. */
+export function linkPolicy(caseId: string, policyId: string) {
+  return api.post<Single<SupportCaseRow>>(`support-cases/${caseId}/link-policy`, { policyId })
+}

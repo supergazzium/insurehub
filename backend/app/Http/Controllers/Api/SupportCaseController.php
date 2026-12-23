@@ -8,6 +8,7 @@ use App\Http\Resources\SupportCaseResource;
 use App\Models\MailAttachment;
 use App\Models\MailMessage;
 use App\Models\MailThread;
+use App\Models\Policy;
 use App\Models\SupportCase;
 use App\Models\SupportCaseInsurer;
 use App\Models\User;
@@ -431,6 +432,99 @@ class SupportCaseController extends ApiController
             'Content-Disposition' => 'inline; filename="'.addslashes((string) $attachment->attachment_name).'"',
             'Cache-Control' => 'private, max-age=60',
         ]);
+    }
+
+    /**
+     * GET /support-cases/{case}/policy-draft
+     *
+     * Prefill values for the policy wizard, mirroring how
+     * /policies/{policy}/renewal-draft feeds `?renewFrom=`.
+     *
+     * Nothing is persisted here: `policies.customer_id` is NOT NULL, and a
+     * case may hold only a customer *name* (a cold lead never got a customer
+     * row), so the wizard collects what is missing. `needsCustomer` tells the
+     * UI to make that explicit rather than silently dropping the name.
+     *
+     * @return array<string,mixed>
+     */
+    public function policyDraft(Request $request, SupportCase $supportCase): array
+    {
+        Gate::authorize('support_cases.view');
+        $this->assertTenant($request, $supportCase);
+
+        if ((string) $supportCase->status !== SupportCaseStatus::WON) {
+            throw ValidationException::withMessages([
+                'status' => 'สร้างกรมธรรม์ได้เฉพาะเคสที่ลูกค้าตัดสินใจทำแล้วเท่านั้น',
+            ]);
+        }
+        if ($supportCase->converted_policy_id !== null) {
+            throw ValidationException::withMessages([
+                'status' => 'เคสนี้สร้างกรมธรรม์ไปแล้ว',
+            ]);
+        }
+
+        $supportCase->loadMissing(['agent', 'wonCarrier', 'wonAttachment']);
+
+        return [
+            'data' => [
+                'caseId' => (string) $supportCase->id,
+                'caseNo' => $supportCase->case_no,
+                // Null when the case is a cold lead — the wizard must create
+                // or pick a customer before it can save.
+                'customerId' => $supportCase->customer_id !== null ? (string) $supportCase->customer_id : null,
+                'customerName' => $supportCase->customer_name,
+                'customerPhone' => $supportCase->customer_phone,
+                'customerEmail' => $supportCase->customer_email,
+                'needsCustomer' => $supportCase->customer_id === null,
+                'writingAgentId' => $supportCase->agent_id !== null ? (string) $supportCase->agent_id : null,
+                'agentCode' => $supportCase->agent?->agent_code,
+                'carrierId' => $supportCase->won_carrier_id !== null ? (string) $supportCase->won_carrier_id : null,
+                'carrierCode' => $supportCase->wonCarrier?->code,
+                // The product isn't known until the insurer quotes, so the
+                // wizard still has to pick one; the note carries the intent.
+                'productNote' => $supportCase->product_note,
+                'annualPremium' => $supportCase->target_premium !== null ? (float) $supportCase->target_premium : null,
+                'newOrRenew' => 'new',
+                'status' => 'draft',
+                'quotationFile' => $supportCase->wonAttachment === null ? null : [
+                    'id' => (string) $supportCase->wonAttachment->id,
+                    'name' => $supportCase->wonAttachment->attachment_name,
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * POST /support-cases/{case}/link-policy — record the policy the wizard
+     * created, closing the loop so a won case can't be converted twice.
+     */
+    public function linkPolicy(Request $request, SupportCase $supportCase): SupportCaseResource
+    {
+        Gate::authorize('support_cases.update');
+        $this->assertTenant($request, $supportCase);
+
+        $data = $request->validate([
+            'policyId' => ['required', 'integer', 'exists:policies,id'],
+        ]);
+
+        if ($supportCase->converted_policy_id !== null) {
+            throw ValidationException::withMessages([
+                'policyId' => 'เคสนี้ผูกกับกรมธรรม์ไปแล้ว',
+            ]);
+        }
+
+        $policy = Policy::query()
+            ->where('tenant_id', $this->tenantId($request))
+            ->findOr((int) $data['policyId'], fn () => abort(404));
+
+        $supportCase->update(['converted_policy_id' => $policy->id]);
+        $this->service->recordEvent($supportCase, 'converted', (int) $request->user()->id, null, [
+            'policy_id' => (string) $policy->id,
+            'policy_no' => $policy->policy_no,
+            'application_no' => $policy->application_no,
+        ]);
+
+        return $this->fresh($supportCase);
     }
 
     /**

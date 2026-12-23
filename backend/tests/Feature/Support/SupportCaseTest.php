@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Support;
 
 use App\Models\Carrier;
+use App\Models\Policy;
 use App\Models\SupportCase;
 use App\Models\SupportCaseEvent;
 use App\Models\Role;
@@ -13,6 +14,7 @@ use App\Models\User;
 use App\Support\SupportCaseStatus;
 use Database\Seeders\RbacPermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -54,6 +56,27 @@ class SupportCaseTest extends TestCase
             'tenant_id' => $this->tenant->id,
             'code' => $code,
             'name' => $code.' Life',
+        ]);
+    }
+
+    /** A minimal saved policy, for the handoff link tests. */
+    private function somePolicy(): Policy
+    {
+        $customerId = (int) DB::table('customers')->insertGetId([
+            'tenant_id' => $this->tenant->id,
+            'customer_code' => 'C'.substr(uniqid(), -6),
+            'first_name' => 'ลูกค้า', 'last_name' => 'ทดสอบ',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return Policy::create([
+            'tenant_id' => $this->tenant->id,
+            'customer_id' => $customerId,
+            'carrier_id' => $this->carrier('PC'.substr(uniqid(), -4))->id,
+            'status' => 'draft',
+            'net_premium' => 1000,
+            'premium_mode' => 'annual',
+            'effective_date' => '2026-12-05',
         ]);
     }
 
@@ -303,6 +326,63 @@ class SupportCaseTest extends TestCase
         $case->refresh();
         $this->assertSame('ชื่อใหม่', $case->customer_name);
         $this->assertSame(SupportCaseStatus::NEW, $case->status, 'PATCH must never move status — /transition owns that');
+    }
+
+    // ── Policy handoff (Phase 5) ─────────────────────────────────────────
+
+    public function test_policy_draft_is_refused_unless_the_case_is_won(): void
+    {
+        $case = $this->createCase(['status' => SupportCaseStatus::SENT_TO_AGENT]);
+
+        $this->getJson("/api/v1/support-cases/{$case->id}/policy-draft")
+            ->assertStatus(422)->assertJsonValidationErrors('status');
+    }
+
+    public function test_policy_draft_returns_prefill_for_a_won_case(): void
+    {
+        $aia = $this->carrier('AIA');
+        $case = $this->createCase([
+            'status' => SupportCaseStatus::WON,
+            'won_carrier_id' => $aia->id,
+            'customer_phone' => '081-987-1234',
+            'target_premium' => 45000,
+        ]);
+
+        $res = $this->getJson("/api/v1/support-cases/{$case->id}/policy-draft")->assertOk();
+        $res->assertJsonPath('data.carrierId', (string) $aia->id);
+        $res->assertJsonPath('data.customerName', 'ภัทรา จันทร์เพ็ญ');
+        $res->assertJsonPath('data.annualPremium', 45000);
+        $res->assertJsonPath('data.newOrRenew', 'new');
+        // No customer row on a cold lead — the wizard must be told.
+        $res->assertJsonPath('data.needsCustomer', true);
+    }
+
+    public function test_linking_a_policy_closes_the_case_loop(): void
+    {
+        $case = $this->createCase(['status' => SupportCaseStatus::WON]);
+        $policy = $this->somePolicy();
+
+        $this->postJson("/api/v1/support-cases/{$case->id}/link-policy", [
+            'policyId' => $policy->id,
+        ])->assertOk()->assertJsonPath('data.convertedPolicyId', (string) $policy->id);
+
+        $this->assertDatabaseHas('support_case_events', [
+            'support_case_id' => $case->id, 'type' => 'converted',
+        ]);
+    }
+
+    public function test_a_case_cannot_be_converted_twice(): void
+    {
+        $policy = $this->somePolicy();
+        $case = $this->createCase([
+            'status' => SupportCaseStatus::WON,
+            'converted_policy_id' => $policy->id,
+        ]);
+
+        $this->getJson("/api/v1/support-cases/{$case->id}/policy-draft")->assertStatus(422);
+        $this->postJson("/api/v1/support-cases/{$case->id}/link-policy", [
+            'policyId' => $policy->id,
+        ])->assertStatus(422)->assertJsonValidationErrors('policyId');
     }
 
     public function test_a_user_without_support_permissions_is_denied(): void

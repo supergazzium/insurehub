@@ -448,6 +448,9 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     Route::post('support-cases/{supportCase}/insurers/{insurer}/request-quote', [SupportCaseController::class, 'requestQuote']);
     Route::post('support-cases/{supportCase}/forward-quote', [SupportCaseController::class, 'forwardQuote']);
     Route::get('support-cases/{supportCase}/attachments/{attachment}', [SupportCaseController::class, 'downloadAttachment']);
+    // Handoff to the policy wizard — mirrors policies/{policy}/renewal-draft.
+    Route::get('support-cases/{supportCase}/policy-draft', [SupportCaseController::class, 'policyDraft']);
+    Route::post('support-cases/{supportCase}/link-policy', [SupportCaseController::class, 'linkPolicy']);
 
     // Mail (Zoho-proxied). Bodies are Zoho-shaped — see useEmailApi.ts on the frontend.
     Route::prefix('mail')->group(function (): void {
