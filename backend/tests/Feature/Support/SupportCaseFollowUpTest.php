@@ -311,6 +311,63 @@ class SupportCaseFollowUpTest extends TestCase
         $this->assertSame(9, $res->json('data.chases.0.daysWaiting'));
     }
 
+    public function test_chasing_an_insurer_clears_the_silence_flag(): void
+    {
+        // Regression: pushing next_action_due alone left `insurer_silent` set,
+        // because that reason reads asked_at — which a phone chase never
+        // touches. The case stayed flagged however hard it was chased.
+        $case = $this->makeCase([
+            'status' => SupportCaseStatus::REQUESTING,
+            'owner_user_id' => $this->user->id,
+        ]);
+        $carrier = $this->carrier();
+        SupportCaseInsurer::query()->create([
+            'tenant_id' => $this->tenant->id,
+            'support_case_id' => $case->id,
+            'carrier_id' => $carrier->id,
+            'state' => 'asked',
+            'asked_at' => now()->subDays(8),
+        ]);
+
+        $res = $this->postJson("/api/v1/support-cases/{$case->id}/chases", [
+            'target' => 'insurer',
+            'channel' => 'phone',
+            'note' => 'โทรตามแล้ว',
+            'carrierId' => $carrier->id,
+        ])->assertOk();
+
+        $this->assertFalse(
+            $res->json('data.needsFollowUp'),
+            'a case just chased must drop out of the follow-up queue',
+        );
+        $this->assertNotContains('insurer_silent', $res->json('data.followUpReasons'));
+    }
+
+    public function test_chasing_does_not_restamp_an_insurer_that_replied(): void
+    {
+        $case = $this->makeCase([
+            'status' => SupportCaseStatus::REQUESTING,
+            'owner_user_id' => $this->user->id,
+        ]);
+        $carrier = $this->carrier();
+        $insurer = SupportCaseInsurer::query()->create([
+            'tenant_id' => $this->tenant->id,
+            'support_case_id' => $case->id,
+            'carrier_id' => $carrier->id,
+            'state' => 'quoted',
+            'asked_at' => now()->subDays(20),
+            'replied_at' => now()->subDays(15),
+        ]);
+        $before = $insurer->asked_at;
+
+        $this->postJson("/api/v1/support-cases/{$case->id}/chases", [
+            'target' => 'agent', 'channel' => 'line',
+        ])->assertOk();
+
+        // Only unanswered insurers are re-stamped; a quoted one keeps its history.
+        $this->assertEquals($before, $insurer->refresh()->asked_at);
+    }
+
     public function test_an_unknown_channel_is_rejected(): void
     {
         $case = $this->makeCase();

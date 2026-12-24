@@ -166,6 +166,19 @@ class SupportCaseService
             'carrier_id' => $carrierId,
             'chase_id' => $chase->id,
         ]);
+
+        // Pushing next_action_due alone is NOT enough: `insurer_silent` is
+        // derived from asked_at, which a phone/LINE chase never touches, so the
+        // case would stay flagged forever however hard it was chased. Chasing an
+        // insurer therefore re-stamps asked_at — we have asked again.
+        if ($target === 'insurer') {
+            $case->insurers()
+                ->when($carrierId !== null, fn ($q) => $q->where('carrier_id', $carrierId))
+                ->where('state', 'asked')
+                ->whereNull('replied_at')
+                ->update(['asked_at' => now()]);
+        }
+
         $case->loadMissing('tenant');
         $this->applyDefaultNextAction($case);
         $case->save();
