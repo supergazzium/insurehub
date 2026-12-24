@@ -20,9 +20,22 @@ import {
   type ZohoAttachmentRef,
 } from '../../api/supportCases'
 import { ApiError } from '../../api/client'
+import {
+  useCarrierContactsStore,
+  type CarrierContactGroup,
+} from '../../stores/carrierContacts'
+import {
+  useEmailTemplatesStore,
+  renderTemplate,
+  type EmailTemplate,
+} from '../../stores/emailTemplates'
+import { inferInsuranceType } from '../../util/insuranceType'
 
 const props = defineProps<{ caseRow: SupportCaseRow }>()
 const emit = defineEmits<{ (e: 'case-updated', row: SupportCaseRow): void }>()
+
+const contactsStore = useCarrierContactsStore()
+const templatesStore = useEmailTemplatesStore()
 
 const threads = ref<CaseMailThread[]>([])
 const loading = ref(false)
@@ -40,7 +53,16 @@ async function loadMail(): Promise<void> {
   }
 }
 
-onMounted(loadMail)
+onMounted(async () => {
+  await loadMail()
+  // Templates + carrier contact groups are DB-backed and shared with the rest
+  // of the app. A failure here must not block reading the thread, so the
+  // composer degrades to manual entry instead of erroring.
+  await Promise.all([
+    templatesStore.load().catch(() => undefined),
+    contactsStore.load().catch(() => undefined),
+  ])
+})
 watch(() => props.caseRow.id, loadMail)
 
 function errMessage(e: unknown, fallback: string): string {
@@ -58,27 +80,106 @@ const askForm = ref({ to: '', cc: '', subject: '', body: '' })
 const askFiles = ref<ZohoAttachmentRef[]>([])
 const uploading = ref(false)
 const askPanel = ref<HTMLElement | null>(null)
+const askTemplateId = ref<string>('')
+/** Contact-group ids ticked for this send. All addresses in a group go in To. */
+const askGroupIds = ref<Set<string>>(new Set())
+/** Free-form extras typed by the user, kept separate from the groups. */
+const askExtraTo = ref('')
+
+/** The case's product name narrows which of a carrier's groups are relevant. */
+const caseInsuranceType = computed(() => inferInsuranceType(props.caseRow.productNote))
+
+/** Groups for the insurer being emailed, filtered to this insurance type. */
+const askGroups = computed<CarrierContactGroup[]>(() => {
+  const code = askInsurer.value?.carrierCode
+  if (!code) return []
+  return contactsStore.resolveGroups(code, { insuranceType: caseInsuranceType.value })
+})
+
+/** Variables the templates can interpolate — mirrors TEMPLATE_VARIABLES. */
+function caseVariables(): Record<string, string> {
+  const c = props.caseRow
+  return {
+    caseId: c.caseNo,
+    clientName: c.customerName,
+    agentName: c.agentName ?? '',
+    agentCode: c.agentCode ?? '',
+    carrierName: askInsurer.value?.carrierName ?? '',
+    carrierCode: askInsurer.value?.carrierCode ?? '',
+    productName: c.productNote,
+    premium: c.targetPremium !== null ? c.targetPremium.toLocaleString('th-TH') : '',
+    status: c.statusLabel,
+    stuckHours: String((c.daysWaiting ?? 0) * 24),
+    rejectionReason: c.lostNote ?? '',
+    lastUpdatedBE: c.statusChangedAt
+      ? new Date(c.statusChangedAt).getFullYear() + 543 + ''
+      : '',
+  }
+}
+
+/** Addresses from every ticked group, de-duplicated, plus the typed extras. */
+const askRecipients = computed<string[]>(() => {
+  const out = new Set<string>()
+  for (const g of askGroups.value) {
+    if (!askGroupIds.value.has(g.id)) continue
+    for (const e of g.emails) out.add(e.trim())
+  }
+  for (const e of askExtraTo.value.split(/[,;]/)) {
+    const t = e.trim()
+    if (t) out.add(t)
+  }
+  return [...out].filter(Boolean)
+})
+
+function toggleAskGroup(id: string): void {
+  const next = new Set(askGroupIds.value)
+  next.has(id) ? next.delete(id) : next.add(id)
+  askGroupIds.value = next
+}
+
+/** Apply a template, interpolating the case's variables. */
+function applyTemplate(id: string): void {
+  askTemplateId.value = id
+  const tpl = templatesStore.templates.find((t: EmailTemplate) => t.id === id)
+  if (!tpl) return
+  const vars = caseVariables()
+  askForm.value.subject = renderTemplate(tpl.subject, vars)
+  askForm.value.body = renderTemplate(tpl.body, vars)
+}
 
 function openAsk(insurer: SupportCaseInsurerRow): void {
   askInsurer.value = insurer
   askFiles.value = []
+  askExtraTo.value = ''
   error.value = null
-  const c = props.caseRow
-  askForm.value = {
-    to: '',
-    cc: '',
-    subject: `ขอใบเสนอราคา — ${c.customerName} (${c.caseNo})`,
-    body:
+
+  // Pre-tick the carrier's default group(s) so the common case is one click.
+  askGroupIds.value = new Set(
+    contactsStore
+      .resolveGroups(insurer.carrierCode, { insuranceType: caseInsuranceType.value })
+      .filter((g) => g.isDefault)
+      .map((g) => g.id),
+  )
+
+  // Prefer a template whose label matches the product (e.g. "ประกันรถยนต์"),
+  // else the first one; fall back to a plain draft when none are loaded.
+  const tpls = templatesStore.templates
+  const guess = tpls.find((t: EmailTemplate) =>
+    props.caseRow.productNote && t.label
+      ? t.label.split(/\s+/).some((w) => w.length > 2 && props.caseRow.productNote.includes(w))
+      : false,
+  )
+  if (guess ?? tpls[0]) {
+    applyTemplate((guess ?? tpls[0]).id)
+  } else {
+    askTemplateId.value = ''
+    askForm.value.subject = `ขอใบเสนอราคา — ${props.caseRow.customerName} (${props.caseRow.caseNo})`
+    askForm.value.body =
       `<p>เรียน ทีมงาน ${insurer.carrierName}</p>` +
-      `<p>รบกวนขอใบเสนอราคาสำหรับลูกค้าดังนี้</p>` +
-      `<ul>` +
-      `<li>ชื่อลูกค้า: ${c.customerName}</li>` +
-      `<li>แบบประกันที่ต้องการ: ${c.productNote}</li>` +
-      (c.targetPremium !== null ? `<li>เบี้ยเป้าหมาย: ${c.targetPremium.toLocaleString('th-TH')} บาท/ปี</li>` : '') +
-      `</ul>` +
-      (c.requirements ? `<p>${c.requirements.replace(/\n/g, '<br>')}</p>` : '') +
-      `<p>ขอบคุณครับ/ค่ะ</p>`,
+      `<p>รบกวนขอใบเสนอราคาสำหรับ ${props.caseRow.customerName} — ${props.caseRow.productNote}</p>`
   }
+  askForm.value.cc = ''
+
   showAsk.value = true
   void nextTick(() => askPanel.value?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
 }
@@ -100,7 +201,7 @@ async function onPickFile(e: Event): Promise<void> {
 }
 
 const askValid = computed(
-  () => askForm.value.to.trim() !== '' && askForm.value.subject.trim() !== '',
+  () => askRecipients.value.length > 0 && askForm.value.subject.trim() !== '',
 )
 
 async function submitAsk(): Promise<void> {
@@ -109,7 +210,7 @@ async function submitAsk(): Promise<void> {
   error.value = null
   try {
     const res = await requestQuote(props.caseRow.id, askInsurer.value.id, {
-      to: askForm.value.to.trim(),
+      to: askRecipients.value.join(', '),
       cc: askForm.value.cc.trim() || null,
       subject: askForm.value.subject.trim(),
       body: askForm.value.body,
@@ -375,16 +476,63 @@ const canForward = computed(() => forwardable.value.length > 0)
           การตอบกลับจะเข้าเคสนี้อัตโนมัติ พร้อมไฟล์แนบที่บริษัทส่งมา
         </p>
 
-        <label class="mt-4 block text-xs font-medium text-slate-500">
+        <!-- Template picker — bodies come from the DB (email_templates) with
+             {{variables}} interpolated from the case. -->
+        <label class="mt-4 block text-xs font-medium text-slate-500">แม่แบบอีเมล</label>
+        <select
+          :value="askTemplateId"
+          class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+          data-testid="ask-template"
+          @change="applyTemplate(($event.target as HTMLSelectElement).value)"
+        >
+          <option value="">— ร่างเอง (ไม่ใช้แม่แบบ) —</option>
+          <option v-for="t in templatesStore.templates" :key="t.id" :value="t.id">
+            {{ t.label }}
+          </option>
+        </select>
+        <p v-if="!templatesStore.templates.length" class="mt-1 text-xs text-amber-600">
+          ยังไม่มีแม่แบบในระบบ — จัดการได้ที่หน้าตั้งค่าแม่แบบอีเมล
+        </p>
+
+        <!-- Contact groups: each carrier keeps one or more groups of addresses,
+             filtered to the insurance type inferred from the product. -->
+        <label class="mt-3 block text-xs font-medium text-slate-500">
           ถึง <span class="text-rose-500">*</span>
         </label>
+        <div v-if="askGroups.length" class="mt-1 space-y-1" data-testid="ask-groups">
+          <label
+            v-for="g in askGroups"
+            :key="g.id"
+            class="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm hover:bg-slate-50"
+          >
+            <input
+              type="checkbox"
+              class="mt-0.5"
+              :checked="askGroupIds.has(g.id)"
+              :data-testid="`ask-group-${g.id}`"
+              @change="toggleAskGroup(g.id)"
+            />
+            <span class="min-w-0 flex-1">
+              <span class="font-medium text-slate-800">{{ g.name }}</span>
+              <span v-if="g.isDefault" class="ml-1 rounded bg-emerald-50 px-1 text-[10px] text-emerald-700">ค่าเริ่มต้น</span>
+              <span class="block truncate text-xs text-slate-500">{{ g.emails.join(', ') }}</span>
+            </span>
+          </label>
+        </div>
+        <p v-else class="mt-1 text-xs text-amber-600">
+          ยังไม่มีกลุ่มอีเมลของ {{ askInsurer.carrierCode }} — พิมพ์อีเมลเองด้านล่าง
+        </p>
+
         <input
-          v-model="askForm.to"
+          v-model="askExtraTo"
           type="text"
-          placeholder="underwriting@example.co.th, คั่นหลายอีเมลด้วย ,"
-          class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+          placeholder="เพิ่มอีเมลอื่น (คั่นด้วย ,)"
+          class="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
           data-testid="ask-to"
         />
+        <p v-if="askRecipients.length" class="mt-1 text-xs text-slate-500">
+          จะส่งถึง {{ askRecipients.length }} อีเมล: {{ askRecipients.join(', ') }}
+        </p>
 
         <label class="mt-3 block text-xs font-medium text-slate-500">สำเนาถึง (CC)</label>
         <input
