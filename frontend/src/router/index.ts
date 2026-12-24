@@ -54,8 +54,14 @@ const IMPLEMENTED_MODULES = new Set([
   'rebate-reconciliation', 'commission-payout', 'commission-payout-history', 'commission-receipt', 'wht-report',
   'import-failures',
   'agent-support',
+  'campaigns',
   // Phase 2 (agent portal)
   'portal-dashboard', 'portal-profile', 'portal-referral', 'portal-settings', 'portal-earnings', 'portal-cases',
+  // Declared explicitly below under PortalLayout. It MUST be listed here:
+  // the auto-generated placeholder routes are children of AppLayout, which
+  // the router guard redirects agents away from — so an agent-only module
+  // left out of this set would get a route it can never reach.
+  'portal-campaigns',
   // Phase 4 (admin agent oversight) — agent approvals + downline tree moved
   // into the /agents tabs; only the access-control page remains here.
   'admin-access',
@@ -183,6 +189,9 @@ const routes: RouteRecordRaw[] = [
       { path: 'support', name: 'support-cases', component: () => import('../pages/support/SupportCaseList.vue'), meta: { moduleKey: 'agent-support' } },
       { path: 'support/new', name: 'support-case-new', component: () => import('../pages/support/SupportCaseCreate.vue'), meta: { moduleKey: 'agent-support' } },
       { path: 'support/:id', name: 'support-case-detail', component: () => import('../pages/support/SupportCaseDetail.vue'), meta: { moduleKey: 'agent-support' } },
+      // Campaigns — module shell (step 2). Engine not built yet; the list page
+      // renders a build-status notice rather than fake data.
+      { path: 'campaigns', name: 'campaigns', component: () => import('../pages/campaigns/CampaignList.vue'), meta: { moduleKey: 'campaigns' } },
       // /ops duplicated the real, API-backed /agents/approvals using mock
       // data whose approve/reject only mutated a local array. Redirect so any
       // bookmark lands on the page that actually works (spec §7).
@@ -242,6 +251,8 @@ const routes: RouteRecordRaw[] = [
       // Agent-portal quotation desk (Phase 6 of docs/support-case-spec.md).
       { path: 'portal/cases', name: 'portal-cases', component: () => import('../pages/portal/PortalCases.vue'), meta: { moduleKey: 'portal-cases' } },
       { path: 'portal/policies/:id', name: 'portal-policy-view', component: () => import('../pages/portal/PortalPolicyView.vue'), meta: { moduleKey: 'portal-cases' } },
+      // Agent-portal campaign cards — module shell (step 2).
+      { path: 'portal/campaigns', name: 'portal-campaigns', component: () => import('../pages/portal/PortalCampaigns.vue'), meta: { moduleKey: 'portal-campaigns' } },
     ],
   },
 ]

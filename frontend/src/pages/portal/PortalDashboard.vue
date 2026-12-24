@@ -68,6 +68,7 @@ onMounted(async () => {
 // /commissions/rebates were dead links that silently returned here.
 const quickLinks = [
   { key: 'cases', icon: 'pi pi-inbox', to: '/portal/cases', external: false },
+  { key: 'campaigns', icon: 'pi pi-megaphone', to: '/portal/campaigns', external: false },
   { key: 'quote', icon: 'pi pi-comments', to: 'https://line.me/', external: true },
   { key: 'commission', icon: 'pi pi-percentage', to: '/portal/earnings', external: false },
   { key: 'compareHealth', icon: 'pi pi-heart', to: 'https://example.com/compare/health', external: true },
