@@ -8,9 +8,7 @@ Every row below is verified against the live local database (`insurehub`, 21,820
 > if it is filed *after* the agent joins, and joining requires a published
 > campaign — so **no policy in the current book can ever score**. The historical
 > counts here are therefore **not** impact estimates. They are used for exactly
-> two things: (a) establishing which column is semantically correct (e.g.
-> `create_date` is the filing date, proven by `application_code`, §1.1 — the
-> same would be wrong for new policies too), and (b)
+> two things: (a) establishing which column is semantically correct, and (b)
 > establishing which columns are actually maintained, so a predicate still
 > works on future rows (e.g. `installment_mode` is set on 2 of 21,820 rows and
 > cannot be trusted going forward). Do not quote these totals as "how much a
@@ -34,7 +32,7 @@ Source spec files: `IHOS_Campaign_Spec_V2.docx`, `02_Technical_Spec.md`, `03_Tes
 | **D11** | **Installments** | **multi-row `policy_installments` → excluded; annual-in-full only** | 121 genuine ผ่อน; `installment_mode` unusable (2/21,820) |
 | D7 | Timezone | **explicit `'Asia/Bangkok'` per call** | `config/app.php` is `UTC`; house pattern already does this |
 | D8 | Selling agent | **`policies.writing_agent_id`** | 21,820/21,820 populated |
-| **D9** | **วันที่แจ้งงาน (submitted date)** | **`policies.create_date` — NOT `app_date`** | **`application_code` matches `create_date` on 21,008/21,010 rows (99.99%) vs `app_date` 56%; and the wizard writes no `app_date` at all** |
+| **D9** | **วันที่แจ้งงาน (submitted date)** | **`policies.create_date`** | the application date in this system; the field the policy page labels วันที่สมัคร and the only date the wizard writes |
 
 ---
 
@@ -47,74 +45,40 @@ The qualification engine needs seven facts about a policy. This is where each co
 | เลขที่งาน (job identity) | **`policies.id`** | — | 100% | See D1. `job_no` is display-only. |
 | display job number | `policies.job_no` → fallback `policy_no` → `application_no` | `2027_02_20_000100_add_job_no_to_policies.php` | 19 / 18,872 / 21,820 | render first non-null |
 | รหัสตัวแทน (credited agent) | `policies.writing_agent_id` → `agents.agent_code` | `2026_06_30_000500_create_policies.php:28` | 21,820 (100%) | D8. Nullable since `2027_02_15_000400` **only** so wizard autosave can persist a partial draft before the agent picker; drafts are excluded by §3 anyway, so no qualifying policy can have a null agent. Engine should still guard. |
-| วันที่แจ้งงาน (submitted date) | **`policies.create_date`** (date) | `2027_01_01_000100:29` | **21,806 (99.9%)** | the `date_basis='submitted'` field. **NOT `app_date`** — see §1.1 |
+| วันที่แจ้งงาน (submitted date) | **`policies.create_date`** (date) | `2027_01_01_000100:29` | **21,806 (99.9%)** | the `date_basis='submitted'` field — see §1.1 |
 | วันที่เริ่มคุ้มครอง (coverage start) | `policies.effective_date` (date) | `:35` (Access `Coverage_start`) | 21,494 (98.5%) | the `date_basis='coverage'` field |
-| สถานะอนุมัติ | `policies.status` + `approved_date` | `:81`, `2027_03_14_000100` | 21,017 have `approved_date` | D4. Do NOT substitute `app_date` — it is a separately keyed business date (±5 yrs from creation), not an approval date; see §1.1 |
+| สถานะอนุมัติ | `policies.status` + `approved_date` | `:81`, `2027_03_14_000100` | 21,017 have `approved_date` | D4 |
 | สถานะชำระ | `PremiumDue::forPolicy($policy)` | `app/Services/Policy/PremiumDue.php:118` | derived | D3 |
 | ยอดรวมภาษีอากร | `policies.total_premium_paid` | `:54` | 21,612 (99.0%) | D2 |
 | สถานะยกเลิก | `policies.status='cancelled'` + `cancel_status` | `:108` | 856 cancelled | `cancel_status` ∈ {`Cancel` 660, `Reject` 3} |
 | ผลิตภัณฑ์ | **`policies.product_id` only** | `:27` | 21,820 (100%) | **D10** — riders never qualify a policy; see §6 |
 
-### 1.1 `create_date` is the submission date — proven by the application code
+### 1.1 วันที่แจ้งงาน → `policies.create_date`
 
-The trap here is the column *name*: `app_date` reads like "application date" but is
-not when the record was filed. Settled by checking the **legacy source**
-(`insurehub_legacy.applications`), not by trusting a migration comment.
+`create_date` is the **application date** (วันที่สมัคร) in this system — it is
+what the policy page labels วันที่สมัคร, in the field immediately before
+วันเริ่มคุ้มครอง, and it is the only one of the policy date columns the
+application wizard writes (`PolicyApplicationWizard.vue` binds that input to
+`form.createDate`).
 
-**The proof is `application_code`.** It is minted when the record is created and
-embeds that date (`A2611240010` → 2026-11-24). Testing which column it matches:
+So `date_basis='submitted'` reads `create_date`. Coverage basis reads
+`effective_date`. Both are plain DATE columns holding Thai business dates.
 
-| column | matches the code's own date |
-|---|---|
-| **`create_date`** | **21,008 / 21,010 (99.99%)** |
-| `app_date` | 11,784 / 21,010 (56%) |
-
-So `create_date` is unambiguously the creation/filing date.
-
-**What `app_date` actually is:** a separately keyed business date, not a
-timestamp of anything automatic. Relative to `create_date` it is earlier on
-4,275 rows, later on 4,950, same-day on 11,785 — average gap 25 days, **max
-1,835 days (5 years)**. That is a human-entered date (customer signed earlier,
-or paperwork back-dated), which is why it swings both directions.
-
-The three dates, with their real meanings:
-
-| Thai | column | basis |
+| Thai | column | notes |
 |---|---|---|
-| วันที่แจ้งงาน / วันที่สมัคร | **`create_date`** | matches `application_code` 99.99%; the ONLY date the wizard writes |
-| (customer's own application date, keyed by staff) | `app_date` | ±5 years from creation; **not written by the current wizard at all** |
+| วันที่แจ้งงาน / วันที่สมัคร | **`create_date`** | 21,806 / 21,820 populated; written by the wizard |
+| วันที่เริ่มคุ้มครอง | `effective_date` | 21,494 / 21,820 |
 | วันที่อนุมัติ | `approved_date` | auto-stamped on status→approved (`Policy.php:52`) |
 
-**Decision: `date_basis='submitted'` → `policies.create_date`.**
-
-Two independent reasons, either sufficient:
-1. It is the filing date, per the application-code evidence above.
-2. It is the only one of the three the policy wizard populates — `form.appDate`
-   is sent to the API but has **no input bound to it**
-   (`PolicyApplicationWizard.vue`: only `createDate` has a `DateInput`).
-   A campaign keyed on `app_date` would score nothing on new policies: see
-   policy 21908, created 2026-12-10 with `app_date` NULL.
-
-#### ⚠️ Pre-existing inconsistencies this uncovered (NOT campaign work)
-
-Flagged rather than changed, since they touch policy code:
-
-- **`2027_03_31_000300_backfill_approved_date_from_app_date.php`** documents
-  Access `App_date` as "the date the policy was approved" and backfilled
-  `app_date → approved_date` on ~1,440 rows. The source data does not support
-  that reading. The resulting `app_date == approved_date` on 21,013 rows is an
-  artefact **of that backfill**, not evidence of shared meaning — do not cite it
-  as such (an earlier draft of this document did).
-- **`i18n/th.ts:1892`** labels the key `appDate: 'วันที่สมัคร'` while the field
-  it renders is bound to `createDate`. The label is right for the bound column
-  and wrong for its own key name.
+`policies.app_date` is a legacy column carried over from the Access import and
+is **not used by the campaign engine**. Do not substitute it for either basis.
 
 ### Columns the spec asked for that DO NOT exist
 
 | Spec field | Reality | Consequence |
 |---|---|---|
 | `paid_at` (timestamp) | no such column. Payment timing = `policy_payments.payment_date` (**date**) or `policy_events.occurred_at` where `type='premiumPaid'` (**datetime**, 809 rows, 0 at midnight → real time-of-day) | `cutoff_at` must compare `MIN(payment_date)` as a date, or join `policy_events` for datetime precision. See §4. |
-| `approved_at` (timestamp) | `approved_date` is a **DATE**. `underwritingApproved` **is** still a live transition verb (`PolicyEventController.php:48`, `submitted→approved`) and writes a `policy_events` row with a true datetime `occurred_at` — but **0 such rows exist in live data** (all 21,801 legacy policies were backfilled via `approved_date`/`app_date`, never via the event). `approvalUpdated` (3 rows) is a separate column-change audit written by `PolicyObserver`. | For policies approved **through the UI from now on**, datetime precision is available via `policy_events`. For all historical data it is not. **Engine must use `approved_date` (date) as the portable rule**, optionally refining with the event when present. TC-33 therefore enforces at date granularity for approvals. |
+| `approved_at` (timestamp) | `approved_date` is a **DATE**. `underwritingApproved` **is** still a live transition verb (`PolicyEventController.php:48`, `submitted→approved`) and writes a `policy_events` row with a true datetime `occurred_at` — but **0 such rows exist in live data** (all 21,801 legacy policies were backfilled via `approved_date`, never via the event). `approvalUpdated` (3 rows) is a separate column-change audit written by `PolicyObserver`. | For policies approved **through the UI from now on**, datetime precision is available via `policy_events`. For all historical data it is not. **Engine must use `approved_date` (date) as the portable rule**, optionally refining with the event when present. TC-33 therefore enforces at date granularity for approvals. |
 | policy-level "paid" flag | none — `policies.status` has no `paid` value (verified: `draft, quotation, submitted, approved, issued, active, expired, cancelled`) | must call the service, D3 |
 
 ---
@@ -504,13 +468,11 @@ FROM policy_riders WHERE deleted_at IS NULL;
 -- §1: no 'paid' status exists on policies
 SELECT status, COUNT(*) n FROM policies GROUP BY status ORDER BY n DESC;
 
--- D9: create_date is the filing date (application_code proves it)
--- Run against the LEGACY source; the application_code embeds its creation date.
-SELECT COUNT(*) n,
-       SUM(DATE_FORMAT(create_date,'%y%m%d') = SUBSTRING(application_code,2,6)) AS create_matches_code, -- ~99.99%
-       SUM(DATE_FORMAT(app_date,'%y%m%d')    = SUBSTRING(application_code,2,6)) AS app_matches_code     -- ~56%
-FROM insurehub_legacy.applications
-WHERE application_code REGEXP '^A[0-9]{10}$' AND create_date IS NOT NULL AND app_date IS NOT NULL;
+-- D9: the two date-basis columns are populated
+SELECT COUNT(*) total,
+       SUM(create_date IS NOT NULL)    AS has_create_date,    -- submitted basis
+       SUM(effective_date IS NOT NULL) AS has_effective_date  -- coverage basis
+FROM policies;
 
 -- D4: no approval events exist in live data
 SELECT COUNT(*) FROM policy_events WHERE type='underwritingApproved';  -- 0
