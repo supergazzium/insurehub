@@ -6,7 +6,7 @@
  * transition endpoint, and the dropdown is populated from the server's
  * `allowedTransitions`, so the UI can never offer an illegal jump.
  */
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import DateInput from '../../components/DateInput.vue'
 import CaseMailPanel from './CaseMailPanel.vue'
@@ -86,6 +86,8 @@ const lostReason = ref<LostReason | ''>('')
 const lostNote = ref('')
 const wonCarrierId = ref<string>('')
 
+const transitionPanel = ref<HTMLElement | null>(null)
+
 function openTransition(to: SupportCaseStatus): void {
   targetStatus.value = to
   transitionReason.value = ''
@@ -93,6 +95,11 @@ function openTransition(to: SupportCaseStatus): void {
   lostNote.value = ''
   wonCarrierId.value = row.value?.wonCarrierId ?? ''
   showTransition.value = true
+  // An in-page panel can open below the fold — unlike a modal, which always
+  // centres itself. Bring it into view so the action isn't silently missed.
+  void nextTick(() => {
+    transitionPanel.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  })
 }
 
 function closeTransition(): void {
@@ -431,6 +438,88 @@ function eventSummary(ev: SupportCaseEventRow): string {
 
         <!-- ── Right: the work ─────────────────────────────────────── -->
         <div class="space-y-5 lg:col-span-2">
+          <!-- Status change — in-page panel, matching the inline-card pattern
+               used on the agent/policy pages rather than a modal overlay. -->
+          <section
+            v-if="showTransition && targetStatus"
+            ref="transitionPanel"
+            class="rounded-xl border-2 border-brand-200 bg-white p-4 shadow-sm"
+            data-testid="transition-panel"
+          >
+            <div class="mb-3 flex items-center justify-between">
+              <h2 class="text-sm font-semibold text-slate-800">
+                เปลี่ยนสถานะเป็น "{{ STATUS_LABELS[targetStatus] }}"
+              </h2>
+              <button
+                type="button"
+                class="text-xs text-slate-500 hover:text-slate-700"
+                @click="closeTransition"
+              ><i class="pi pi-times text-[10px]" /> ยกเลิก</button>
+            </div>
+
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <!-- Lost requires a reason; insurer_declined vs customer_declined
+                   are deliberately separate outcomes. -->
+              <div v-if="targetStatus === 'lost'">
+                <label class="block text-xs font-medium text-slate-500">
+                  เหตุผล <span class="text-rose-500">*</span>
+                </label>
+                <select
+                  v-model="lostReason"
+                  class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+                  data-testid="lost-reason"
+                >
+                  <option value="">— เลือกเหตุผล —</option>
+                  <option v-for="(label, key) in LOST_REASON_LABELS" :key="key" :value="key">{{ label }}</option>
+                </select>
+              </div>
+              <div v-if="targetStatus === 'lost'">
+                <label class="block text-xs font-medium text-slate-500">รายละเอียดเพิ่มเติม</label>
+                <input
+                  v-model="lostNote"
+                  type="text"
+                  class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+                />
+              </div>
+
+              <div v-if="targetStatus === 'won'" class="sm:col-span-2">
+                <label class="block text-xs font-medium text-slate-500">บริษัทที่ลูกค้าเลือก</label>
+                <select
+                  v-model="wonCarrierId"
+                  class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+                  data-testid="won-carrier"
+                >
+                  <option value="">— ยังไม่ระบุ —</option>
+                  <option v-for="ins in row?.insurers ?? []" :key="ins.id" :value="ins.carrierId">
+                    {{ ins.carrierCode }} — {{ ins.carrierName }}
+                  </option>
+                </select>
+              </div>
+
+              <div class="sm:col-span-2">
+                <label class="block text-xs font-medium text-slate-500">หมายเหตุ</label>
+                <input
+                  v-model="transitionReason"
+                  type="text"
+                  placeholder="เหตุผลในการเปลี่ยนสถานะ (ถ้ามี)"
+                  class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div class="mt-3 flex justify-end">
+              <button
+                type="button"
+                :disabled="busy || !transitionValid"
+                class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40"
+                data-testid="confirm-transition"
+                @click="submitTransition"
+              >
+                <i v-if="busy" class="pi pi-spin pi-spinner mr-1 text-xs" />
+                ยืนยัน
+              </button>
+            </div>
+          </section>
           <!-- Insurers -->
           <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
             <header class="flex items-center justify-between border-b border-slate-200 px-4 py-3">
@@ -521,74 +610,5 @@ function eventSummary(ev: SupportCaseEventRow): string {
       </div>
     </template>
 
-    <!-- ── Transition dialog ─────────────────────────────────────────── -->
-    <div
-      v-if="showTransition && targetStatus"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
-      @click.self="closeTransition"
-    >
-      <div class="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
-        <h3 class="text-base font-semibold text-slate-800">
-          เปลี่ยนสถานะเป็น "{{ STATUS_LABELS[targetStatus] }}"
-        </h3>
-
-        <!-- Lost requires a reason; insurer_declined vs customer_declined are
-             deliberately separate outcomes. -->
-        <template v-if="targetStatus === 'lost'">
-          <label class="mt-4 block text-xs font-medium text-slate-500">เหตุผล <span class="text-rose-500">*</span></label>
-          <select
-            v-model="lostReason"
-            class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
-            data-testid="lost-reason"
-          >
-            <option value="">— เลือกเหตุผล —</option>
-            <option v-for="(label, key) in LOST_REASON_LABELS" :key="key" :value="key">{{ label }}</option>
-          </select>
-          <textarea
-            v-model="lostNote"
-            rows="2"
-            placeholder="รายละเอียดเพิ่มเติม (ถ้ามี)"
-            class="mt-2 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
-          />
-        </template>
-
-        <template v-else-if="targetStatus === 'won'">
-          <label class="mt-4 block text-xs font-medium text-slate-500">บริษัทที่ลูกค้าเลือก</label>
-          <select
-            v-model="wonCarrierId"
-            class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
-            data-testid="won-carrier"
-          >
-            <option value="">— ยังไม่ระบุ —</option>
-            <option v-for="ins in row?.insurers ?? []" :key="ins.id" :value="ins.carrierId">
-              {{ ins.carrierCode }} — {{ ins.carrierName }}
-            </option>
-          </select>
-        </template>
-
-        <label class="mt-3 block text-xs font-medium text-slate-500">หมายเหตุ</label>
-        <textarea
-          v-model="transitionReason"
-          rows="2"
-          placeholder="เหตุผลในการเปลี่ยนสถานะ (ถ้ามี)"
-          class="mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
-        />
-
-        <div class="mt-5 flex justify-end gap-2">
-          <button
-            type="button"
-            class="rounded-lg px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"
-            @click="closeTransition"
-          >ยกเลิก</button>
-          <button
-            type="button"
-            :disabled="busy || !transitionValid"
-            class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40"
-            data-testid="confirm-transition"
-            @click="submitTransition"
-          >ยืนยัน</button>
-        </div>
-      </div>
-    </div>
   </div>
 </template>

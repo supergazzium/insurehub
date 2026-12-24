@@ -6,7 +6,7 @@
  * agent genuinely owns: opening a case, and reporting the customer's decision
  * once staff have sent the quotation.
  */
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, nextTick } from 'vue'
 import {
   fetchMyCases,
   createMyCase,
@@ -53,6 +53,7 @@ function errMessage(e: unknown, fallback: string): string {
 
 // ── New case ─────────────────────────────────────────────────────────────
 const showNew = ref(false)
+const newPanel = ref<HTMLElement | null>(null)
 const form = ref({
   customerName: '',
   customerPhone: '',
@@ -73,6 +74,7 @@ function openNew(): void {
   }
   error.value = null
   showNew.value = true
+  void nextTick(() => newPanel.value?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
 }
 
 const newValid = computed(
@@ -134,6 +136,7 @@ async function download(caseId: string, a: PortalCaseAttachment): Promise<void> 
 
 // ── Report the outcome ───────────────────────────────────────────────────
 const showOutcome = ref(false)
+const outcomePanel = ref<HTMLElement | null>(null)
 const outcomeCase = ref<SupportCaseRow | null>(null)
 const outcome = ref<'won' | 'lost'>('won')
 const lostReason = ref<LostReason | ''>('')
@@ -148,6 +151,7 @@ function openOutcome(row: SupportCaseRow, which: 'won' | 'lost'): void {
   wonCarrierId.value = ''
   error.value = null
   showOutcome.value = true
+  void nextTick(() => outcomePanel.value?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
 }
 
 const outcomeValid = computed(() => {
@@ -218,6 +222,96 @@ function fmtBytes(n: number | null): string {
       {{ error }}
     </div>
 
+    <!-- ── New case: in-page form (was a modal overlay) ─────────────── -->
+    <section
+      v-if="showNew"
+      ref="newPanel"
+      class="mb-4 rounded-xl border-2 border-brand-200 bg-white p-4 shadow-sm"
+      data-testid="new-case-panel"
+    >
+      <div>
+        <div class="mb-1 flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-slate-800">เปิดเคสใหม่</h3>
+          <button
+            type="button"
+            class="text-xs text-slate-500 hover:text-slate-700"
+            @click="showNew = false"
+          ><i class="pi pi-times text-[10px]" /> ยกเลิก</button>
+        </div>
+        <p class="mt-0.5 text-xs text-slate-500">
+          ทีมงานจะติดต่อบริษัทประกันขอใบเสนอราคาให้
+        </p>
+
+        <label class="mt-4 block text-xs font-medium text-slate-500">
+          ชื่อลูกค้า <span class="text-rose-500">*</span>
+        </label>
+        <input
+          v-model="form.customerName"
+          type="text"
+          class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+          data-testid="portal-customer-name"
+        />
+
+        <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label class="block text-xs font-medium text-slate-500">โทรศัพท์</label>
+            <input
+              v-model="form.customerPhone"
+              type="tel"
+              class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-500">อีเมล</label>
+            <input
+              v-model="form.customerEmail"
+              type="email"
+              class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <label class="mt-3 block text-xs font-medium text-slate-500">
+          แบบประกันที่ลูกค้าต้องการ <span class="text-rose-500">*</span>
+        </label>
+        <input
+          v-model="form.productNote"
+          type="text"
+          placeholder="เช่น ประกันชีวิตตลอดชีพ ทุน 1 ล้าน"
+          class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+          data-testid="portal-product-note"
+        />
+
+        <label class="mt-3 block text-xs font-medium text-slate-500">เบี้ยเป้าหมาย (บาท/ปี)</label>
+        <input
+          v-model="form.targetPremium"
+          type="number"
+          min="0"
+          class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+        />
+
+        <label class="mt-3 block text-xs font-medium text-slate-500">รายละเอียดเพิ่มเติม</label>
+        <textarea
+          v-model="form.requirements"
+          rows="3"
+          placeholder="อายุ อาชีพ ประวัติสุขภาพ หรือเงื่อนไขที่ลูกค้าต้องการ"
+          class="mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+        />
+
+        <div class="mt-3 flex justify-end">
+          <button
+            type="button"
+            :disabled="busy || !newValid"
+            class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40"
+            data-testid="portal-submit-case"
+            @click="submitNew"
+          >
+            <i v-if="busy" class="pi pi-spin pi-spinner mr-1 text-xs" />
+            เปิดเคส
+          </button>
+        </div>
+      </div>
+    </section>
     <div v-if="loading" class="rounded-xl border border-slate-200 bg-white p-10 text-center text-slate-400">
       <i class="pi pi-spin pi-spinner mr-2" />กำลังโหลด…
     </div>
@@ -333,104 +427,25 @@ function fmtBytes(n: number | null): string {
       </li>
     </ul>
 
-    <!-- ── New case dialog ─────────────────────────────────────────── -->
-    <div
-      v-if="showNew"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
-      @click.self="showNew = false"
-    >
-      <div class="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-5 shadow-xl">
-        <h3 class="text-base font-semibold text-slate-800">เปิดเคสใหม่</h3>
-        <p class="mt-0.5 text-xs text-slate-500">
-          ทีมงานจะติดต่อบริษัทประกันขอใบเสนอราคาให้
-        </p>
 
-        <label class="mt-4 block text-xs font-medium text-slate-500">
-          ชื่อลูกค้า <span class="text-rose-500">*</span>
-        </label>
-        <input
-          v-model="form.customerName"
-          type="text"
-          class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
-          data-testid="portal-customer-name"
-        />
-
-        <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div>
-            <label class="block text-xs font-medium text-slate-500">โทรศัพท์</label>
-            <input
-              v-model="form.customerPhone"
-              type="tel"
-              class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
-            />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-500">อีเมล</label>
-            <input
-              v-model="form.customerEmail"
-              type="email"
-              class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
-            />
-          </div>
-        </div>
-
-        <label class="mt-3 block text-xs font-medium text-slate-500">
-          แบบประกันที่ลูกค้าต้องการ <span class="text-rose-500">*</span>
-        </label>
-        <input
-          v-model="form.productNote"
-          type="text"
-          placeholder="เช่น ประกันชีวิตตลอดชีพ ทุน 1 ล้าน"
-          class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
-          data-testid="portal-product-note"
-        />
-
-        <label class="mt-3 block text-xs font-medium text-slate-500">เบี้ยเป้าหมาย (บาท/ปี)</label>
-        <input
-          v-model="form.targetPremium"
-          type="number"
-          min="0"
-          class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
-        />
-
-        <label class="mt-3 block text-xs font-medium text-slate-500">รายละเอียดเพิ่มเติม</label>
-        <textarea
-          v-model="form.requirements"
-          rows="3"
-          placeholder="อายุ อาชีพ ประวัติสุขภาพ หรือเงื่อนไขที่ลูกค้าต้องการ"
-          class="mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
-        />
-
-        <div class="mt-5 flex justify-end gap-2">
-          <button
-            type="button"
-            class="rounded-lg px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"
-            @click="showNew = false"
-          >ยกเลิก</button>
-          <button
-            type="button"
-            :disabled="busy || !newValid"
-            class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40"
-            data-testid="portal-submit-case"
-            @click="submitNew"
-          >
-            <i v-if="busy" class="pi pi-spin pi-spinner mr-1 text-xs" />
-            เปิดเคส
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- ── Outcome dialog ──────────────────────────────────────────── -->
-    <div
+    <!-- ── Outcome: in-page form (was a modal overlay) ──────────────── -->
+    <section
       v-if="showOutcome && outcomeCase"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
-      @click.self="showOutcome = false"
+      ref="outcomePanel"
+      class="mt-4 rounded-xl border-2 border-brand-200 bg-white p-4 shadow-sm"
+      data-testid="outcome-panel"
     >
-      <div class="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
-        <h3 class="text-base font-semibold text-slate-800">
-          {{ outcome === 'won' ? 'ลูกค้าตัดสินใจทำ' : 'ลูกค้าปฏิเสธ' }}
-        </h3>
+      <div>
+        <div class="mb-1 flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-slate-800">
+            {{ outcome === 'won' ? 'ลูกค้าตัดสินใจทำ' : 'ลูกค้าปฏิเสธ' }}
+          </h3>
+          <button
+            type="button"
+            class="text-xs text-slate-500 hover:text-slate-700"
+            @click="showOutcome = false"
+          ><i class="pi pi-times text-[10px]" /> ยกเลิก</button>
+        </div>
         <p class="mt-0.5 text-xs text-slate-500">{{ outcomeCase.customerName }} · {{ outcomeCase.caseNo }}</p>
 
         <template v-if="outcome === 'won'">
@@ -467,21 +482,19 @@ function fmtBytes(n: number | null): string {
           class="mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
         />
 
-        <div class="mt-5 flex justify-end gap-2">
-          <button
-            type="button"
-            class="rounded-lg px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"
-            @click="showOutcome = false"
-          >ยกเลิก</button>
+        <div class="mt-3 flex justify-end">
           <button
             type="button"
             :disabled="busy || !outcomeValid"
             class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40"
             data-testid="portal-submit-outcome"
             @click="submitOutcome"
-          >ยืนยัน</button>
+          >
+            <i v-if="busy" class="pi pi-spin pi-spinner mr-1 text-xs" />
+            ยืนยัน
+          </button>
         </div>
       </div>
-    </div>
+    </section>
   </div>
 </template>

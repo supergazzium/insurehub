@@ -2,10 +2,11 @@
 /**
  * Case mail — request quotations, read replies, forward the PDF.
  *
- * Phase 4 of docs/support-case-spec.md. Deliberately one panel with two small
- * dialogs: the old implementation had nine overlays for the same job.
+ * Phase 4 of docs/support-case-spec.md, restyled in-page: the composers are
+ * sections inside this panel rather than modal overlays, matching the
+ * inline-card pattern used on the agent/policy pages.
  */
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import {
   fetchCaseMail,
   requestQuote,
@@ -56,6 +57,7 @@ const askInsurer = ref<SupportCaseInsurerRow | null>(null)
 const askForm = ref({ to: '', cc: '', subject: '', body: '' })
 const askFiles = ref<ZohoAttachmentRef[]>([])
 const uploading = ref(false)
+const askPanel = ref<HTMLElement | null>(null)
 
 function openAsk(insurer: SupportCaseInsurerRow): void {
   askInsurer.value = insurer
@@ -78,6 +80,7 @@ function openAsk(insurer: SupportCaseInsurerRow): void {
       `<p>ขอบคุณครับ/ค่ะ</p>`,
   }
   showAsk.value = true
+  void nextTick(() => askPanel.value?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
 }
 
 async function onPickFile(e: Event): Promise<void> {
@@ -126,6 +129,7 @@ async function submitAsk(): Promise<void> {
 const showForward = ref(false)
 const forwardForm = ref({ to: '', cc: '', subject: '', body: '' })
 const forwardIds = ref<string[]>([])
+const forwardPanel = ref<HTMLElement | null>(null)
 
 /** Every stored inbound file across all threads — what we can forward. */
 const forwardable = computed(() => {
@@ -155,6 +159,7 @@ function openForward(preselect?: string): void {
       `<p>รบกวนแจ้งผลการตัดสินใจของลูกค้าด้วยครับ/ค่ะ</p>`,
   }
   showForward.value = true
+  void nextTick(() => forwardPanel.value?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
 }
 
 function toggleForwardId(id: string): void {
@@ -348,16 +353,24 @@ const canForward = computed(() => forwardable.value.length > 0)
       </template>
     </div>
 
-    <!-- ── Ask dialog ──────────────────────────────────────────────── -->
-    <div
+    <!-- ── Ask: in-page composer (was a modal overlay) ──────────────── -->
+    <section
       v-if="showAsk && askInsurer"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
-      @click.self="showAsk = false"
+      ref="askPanel"
+      class="border-t-2 border-brand-200 bg-brand-50/30 p-4"
+      data-testid="ask-panel"
     >
-      <div class="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white p-5 shadow-xl">
-        <h3 class="text-base font-semibold text-slate-800">
-          ขอใบเสนอราคาจาก {{ askInsurer.carrierCode }}
-        </h3>
+      <div>
+        <div class="mb-1 flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-slate-800">
+            ขอใบเสนอราคาจาก {{ askInsurer.carrierCode }}
+          </h3>
+          <button
+            type="button"
+            class="text-xs text-slate-500 hover:text-slate-700"
+            @click="showAsk = false"
+          ><i class="pi pi-times text-[10px]" /> ยกเลิก</button>
+        </div>
         <p class="mt-0.5 text-xs text-slate-500">
           การตอบกลับจะเข้าเคสนี้อัตโนมัติ พร้อมไฟล์แนบที่บริษัทส่งมา
         </p>
@@ -409,12 +422,7 @@ const canForward = computed(() => forwardable.value.length > 0)
           </ul>
         </div>
 
-        <div class="mt-5 flex justify-end gap-2">
-          <button
-            type="button"
-            class="rounded-lg px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"
-            @click="showAsk = false"
-          >ยกเลิก</button>
+        <div class="mt-3 flex justify-end">
           <button
             type="button"
             :disabled="busy || uploading || !askValid"
@@ -427,16 +435,24 @@ const canForward = computed(() => forwardable.value.length > 0)
           </button>
         </div>
       </div>
-    </div>
+    </section>
 
-    <!-- ── Forward dialog ──────────────────────────────────────────── -->
-    <div
+    <!-- ── Forward: in-page composer (was a modal overlay) ──────────── -->
+    <section
       v-if="showForward"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
-      @click.self="showForward = false"
+      ref="forwardPanel"
+      class="border-t-2 border-brand-200 bg-brand-50/30 p-4"
+      data-testid="forward-panel"
     >
-      <div class="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white p-5 shadow-xl">
-        <h3 class="text-base font-semibold text-slate-800">ส่งต่อใบเสนอราคา</h3>
+      <div>
+        <div class="mb-1 flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-slate-800">ส่งต่อใบเสนอราคา</h3>
+          <button
+            type="button"
+            class="text-xs text-slate-500 hover:text-slate-700"
+            @click="showForward = false"
+          ><i class="pi pi-times text-[10px]" /> ยกเลิก</button>
+        </div>
         <p class="mt-0.5 text-xs text-slate-500">
           ส่งไฟล์เดิมจากบริษัทประกันต่อให้ตัวแทน/ลูกค้า โดยไม่แก้ไขไฟล์
         </p>
@@ -500,12 +516,7 @@ const canForward = computed(() => forwardable.value.length > 0)
           ต้องการส่งทาง LINE / WhatsApp แทน? กดที่ชื่อไฟล์ในรายการอีเมลเพื่อเปิดและบันทึกไฟล์ แล้วส่งเองได้เลย
         </p>
 
-        <div class="mt-5 flex justify-end gap-2">
-          <button
-            type="button"
-            class="rounded-lg px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"
-            @click="showForward = false"
-          >ยกเลิก</button>
+        <div class="mt-3 flex justify-end">
           <button
             type="button"
             :disabled="busy || !forwardValid"
@@ -518,6 +529,6 @@ const canForward = computed(() => forwardable.value.length > 0)
           </button>
         </div>
       </div>
-    </div>
+    </section>
   </section>
 </template>
