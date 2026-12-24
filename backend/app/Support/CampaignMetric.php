@@ -5,17 +5,17 @@ declare(strict_types=1);
 namespace App\Support;
 
 /**
- * The two campaign shapes and the two date bases, from spec §01.
+ * The two campaign shapes, from spec §01.
  *
  * Kept as constants rather than enums to match the house style (see
  * SupportCaseStatus, PolicyStatus) and so the values are directly comparable
  * to the varchar columns without casting.
  *
- * Column mapping for DATE_BASIS lives in docs/campaign-field-mapping.md:
- *   SUBMITTED → policies.create_date   (NOT app_date — that is an APPROVAL
- *                                       date; app_date == approved_date on
- *                                       21,013 of 21,014 rows)
- *   COVERAGE  → policies.effective_date
+ * The premium metric reads `policies.total_premium_paid` — documented in
+ * PremiumDue::due() as the authoritative gross (net + VAT + อากรแสตมป์, with
+ * the อากร already baked in), which is exactly the spec's
+ * "เบี้ยรวมภาษีและอากร". Never re-add tax. See
+ * docs/campaign-field-mapping.md §2.
  */
 final class CampaignMetric
 {

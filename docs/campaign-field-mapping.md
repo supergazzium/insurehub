@@ -4,6 +4,17 @@ Deliverable for step 2 of `04_AI_Implementation.md`: *"ทำตารางจ�
 
 Every row below is verified against the live local database (`insurehub`, 21,820 policies / 707 agents / 941 products, dump of 2026-12-23) **and** the migration or service that owns the column. Counts are the evidence — where a spec field has no usable column, that is stated rather than guessed.
 
+> **How to read the counts.** Campaigns are forward-looking: a job counts only
+> if it is filed *after* the agent joins, and joining requires a published
+> campaign — so **no policy in the current book can ever score**. The historical
+> counts here are therefore **not** impact estimates. They are used for exactly
+> two things: (a) establishing which column is semantically correct (e.g.
+> `app_date` means *approval*, §1.1 — wrong for new policies too), and (b)
+> establishing which columns are actually maintained, so a predicate still
+> works on future rows (e.g. `installment_mode` is set on 2 of 21,820 rows and
+> cannot be trusted going forward). Do not quote these totals as "how much a
+> campaign would pay".
+
 Source spec files: `IHOS_Campaign_Spec_V2.docx`, `02_Technical_Spec.md`, `03_Test_Cases.xlsx`, `04_AI_Implementation.md` (in `~/Desktop/insurehub-feedback/Campaign Creator Function - Ihos/`).
 
 ---
@@ -17,7 +28,9 @@ Source spec files: `IHOS_Campaign_Spec_V2.docx`, `02_Technical_Spec.md`, `03_Tes
 | D3 | "ชำระแล้ว" (paid) | **`PremiumDue::forPolicy()` → status ∈ {`paid`,`overpaid`,`legacy_settled`}** | no stored payment status exists; must not use `amount > 0` |
 | D4 | "อนุมัติแล้ว" (approved) | **`status` ∈ approved-or-later, timing from `approved_date` (date only)** | `underwritingApproved` event exists in code but **0 rows** in live data |
 | D5 | Agent Level filter | **`agents.level`** (not `rank_id`) | `level` 707/707 populated; `rank_id` 4/707 |
-| D6 | Product match | **`policies.product_id` OR `policy_riders.product_id`** | 1,593 policies carry ฿44.9M rider premium |
+| D6 | ~~Product match incl. riders~~ | **SUPERSEDED by D10** | — |
+| **D10** | **Product match** | **`policies.product_id` ONLY — riders never qualify a policy** | business decision 2026-12-24 (§10) |
+| **D11** | **Installments** | **multi-row `policy_installments` → excluded; annual-in-full only** | 121 genuine ผ่อน; `installment_mode` unusable (2/21,820) |
 | D7 | Timezone | **explicit `'Asia/Bangkok'` per call** | `config/app.php` is `UTC`; house pattern already does this |
 | D8 | Selling agent | **`policies.writing_agent_id`** | 21,820/21,820 populated |
 | **D9** | **วันที่แจ้งงาน (submitted date)** | **`policies.create_date` — NOT `app_date`** | **`app_date == approved_date` on 21,013/21,014 rows; it is an approval date** |
@@ -93,6 +106,13 @@ rows with total_premium_paid > 0 .................. 21,612
   |total − annual_premium| ≤ ฿1.00 ................ 21,105  (97.7%)
 ```
 
+The primary basis for this choice is the **documented contract** above, which
+holds for a policy created tomorrow exactly as it does for a legacy row. The
+divergence counts below are secondary — they show the two columns genuinely
+disagree in the wild, not that campaigns would have mispaid (no existing policy
+can score). Note the `annual_premium` defect fixed in PR #71/#77 was on
+**UI-created** policies, so this is not a legacy-only concern.
+
 ### Why NOT `annual_premium`
 
 507 policies have `annual_premium` materially larger than `total_premium_paid` — on these `annual_premium == main_premium` while `total_premium_paid == net+vat+duty`:
@@ -157,10 +177,22 @@ There is **no stored payment status**. `PolicyPaymentService::paymentStatus()` (
 
 21,801 of 21,820 policies are legacy imports. `PremiumDue::legacySettled()` (`:108`) treats a legacy policy with **zero** payment rows as fully paid (`paid := due`). For campaigns this is harmless in practice — those policies all predate any campaign and will fail the `joined_at ≤ create_date` gate anyway — but the engine must still accept the status rather than crash on it.
 
-### Installments
+### Installments — D11: excluded outright
 
-`policy_installments.status` ∈ {`pending`,`partial`,`paid`} **is** stored (`2027_03_11_000100:38`). Only 2 installment policies exist today.
-**Open decision:** for a ผ่อน policy, does "ชำระแล้ว" mean first งวด collected, or schedule fully settled? Recommendation: **fully settled** (`PremiumDue` status `paid`), consistent with the non-installment rule and with the spec's "ชำระเงินแล้ว" wording. Low data impact now, but it must be written down before the engine ships.
+**Settled 2026-12-24: ผ่อน policies do not count at all. Only a full annual
+payment counts.** The "first งวด vs fully settled" question is therefore moot.
+
+Detection must **not** use `installment_mode` (set on 2 of 21,820 rows) and must
+**not** use "has any `policy_installments` row" — 16,990 policies have a
+single-row schedule that represents one annual payment, not ผ่อน. The test is
+a multi-row schedule:
+
+```sql
+(SELECT COUNT(*) FROM policy_installments pi WHERE pi.policy_id = p.id) <= 1
+```
+
+Genuine ผ่อน in the current book: **121 policies**. Getting this predicate
+wrong by one operator would exclude ~78% of the book.
 
 ### Exclusions (spec: ตัดงานร่าง ถูกปฏิเสธ หรือยกเลิก)
 
@@ -243,20 +275,35 @@ Partial-code search must preserve leading zeros and trim — `agent_code` is a s
 
 ---
 
-## 6. D6 — product matching
+## 6. D10 — product matching (main product only)
 
-Campaign stores a product set; a policy qualifies if **any** of its products is in that set.
+**Settled 2026-12-24: a policy qualifies on its MAIN product only. Riders never
+qualify a policy.**
 
-| Source | Column | Coverage |
-|---|---|---|
-| main product | `policies.product_id` → `products` | 21,820 (100%) |
-| rider products | `policy_riders.product_id` (nullable) | 2,471 / 2,483 rider rows, across 1,593 policies |
+```sql
+p.product_id IN (SELECT product_id FROM campaign_products WHERE campaign_id = ?)
+```
 
-Riders carry their own `premium` (฿44.9M total) and that premium is **already inside** `annual_premium`/`total_premium_paid` (§2). So:
+| Source | Column | Coverage | Counts? |
+|---|---|---|---|
+| main product | `policies.product_id` → `products` | 21,820 (100%) | **yes — the only test** |
+| rider products | `policy_riders.product_id` (nullable) | 2,471 rows across 1,593 policies | **no** |
 
-- **Match** on `product_id ∈ campaign_products` OR `EXISTS(rider WHERE rider.product_id ∈ campaign_products AND rider.deleted_at IS NULL)`.
-- **Do not** sum rider premium separately — it would double-count.
-- **Open decision:** if a campaign targets only a rider's product, should the *whole* policy gross count, or only the rider's share? Recommendation: **whole policy gross** (simpler, matches "งานเดียวนับเบี้ยรวมครั้งเดียว" in §04 of the Word spec). Worth confirming — it is the one place where a campaign could over-credit.
+What this means in practice:
+
+- A policy whose main product is outside the campaign does **not** count, even
+  if a rider's product participates. 1,593 policies hold ฿44.9M of rider
+  premium that campaigns now ignore on that basis.
+- For a policy that **does** qualify, the counted amount is still the policy
+  gross (`total_premium_paid`), which **includes** rider premium — verified
+  `annual_premium = main_premium + Σ rider.premium`. That is intentional:
+  the match is main-product-only, the amount is "งานเดียวนับเบี้ยรวมครั้งเดียว".
+  Apportioning the gross per-rider is not described anywhere in the spec and
+  is not done.
+- No rider-share column is needed in `campaign_jobs`; one row per
+  (campaign, policy) stands.
+- Rider soft-deletes (`policy_riders.deleted_at`, added 2027_03_30_000400)
+  stop mattering for qualification entirely.
 
 Product filter dropdown (spec: "เลือกประเภทเพื่อกรอง"):
 
@@ -325,16 +372,76 @@ This directly satisfies TC-28 (agent calling an admin API must be refused with n
 
 ---
 
-## 10. Open decisions requiring sign-off
+## 10. Decisions
 
-Ordered by money-risk.
+### ✅ SETTLED by the business (2026-12-24)
 
-1. **Rider-only product match** (§6) — whole policy gross vs rider share. Recommendation: whole gross.
-2. **ผ่อน "paid" definition** (§3) — first งวด vs fully settled. Recommendation: fully settled.
-3. **Same-day join** (§4) — policy filed on the join date: count or not. Recommendation: count (start-of-day ICT), matches TC-31.
-4. **TC-33 approval precision** (§4) — approvals have date-only granularity; accept date-level enforcement, or add an `approved_at` datetime column.
-5. **Policies with no premium figure** (§2, 208 rows) — `gross_satang = 0` + audit reason, vs hard-exclude. Recommendation: the former.
-6. **`overpaid` / `legacy_settled` count as paid** (§3) — recommendation: yes for both.
+**D10 — Product match is MAIN PRODUCT ONLY. Riders do not count.**
+Supersedes the earlier recommendation in §6. A policy qualifies **only** when
+`policies.product_id ∈ campaign_products`. A rider whose product is in the
+campaign set does **not** make the policy qualify, and rider premium is never
+counted separately.
+
+Consequences, stated plainly:
+- 1,593 policies carry ฿44.9M of rider premium that campaigns will now ignore
+  unless their *main* product also participates.
+- `annual_premium` / `total_premium_paid` **include** rider premium
+  (verified: `annual_premium = main_premium + Σ rider.premium`). So for a
+  qualifying policy the campaign total still counts the rider money that is
+  baked into the gross. **This is intentional under D10**: the match is
+  main-product-only, but the amount remains the policy gross — "งานเดียวนับ
+  เบี้ยรวมครั้งเดียว". Splitting the gross would require per-rider
+  apportionment the spec never describes.
+- No `campaign_jobs` column is needed for a rider share. The schema stays
+  one row per (campaign, policy).
+
+**D11 — Installment (ผ่อน) policies do NOT count. Annual payment in full only.**
+Supersedes the earlier recommendation in §3. A policy counts only if its
+premium is paid as a single full-year payment; anything on an installment
+schedule is excluded outright — not "excluded until settled", but excluded.
+
+Identifying ผ่อน is **not** `installment_mode` (set on only 2 of 21,820 rows).
+Live data:
+
+| signal | count | meaning |
+|---|---|---|
+| `policy_installments` rows exist | 17,111 policies | mostly NOT ผ่อน — see below |
+| …of those, exactly 1 row | 16,990 | a single annual payment; **counts** |
+| …of those, more than 1 row | **121** | genuine ผ่อน; **excluded** |
+| `installment_mode IS NOT NULL` | 2 | unreliable, do not use |
+
+Cross-check by `premium_mode` (multi-row schedules): annual 4, monthly 71,
+quarterly 21, semiannual 25 — i.e. the 121 are overwhelmingly non-annual
+premium modes, as expected.
+
+**Exclusion predicate:**
+```sql
+-- excluded when the policy has a multi-row installment schedule
+(SELECT COUNT(*) FROM policy_installments pi WHERE pi.policy_id = p.id) <= 1
+```
+A single-row schedule is an annual payment and is **not** ผ่อน. Using
+"has any policy_installments row" would wrongly exclude 16,990 policies —
+~78% of the book.
+
+Combined with D3, a policy counts only when it is **fully paid** (`paid` /
+`overpaid` / `legacy_settled`) **and** not on a multi-row schedule. The
+earlier "first งวด vs fully settled" question is now moot — ผ่อน never counts
+either way.
+
+### Still open (defaults applied unless overruled)
+
+3. **Same-day join** (§4) — policy filed on the join date: count or not.
+   Applied: **count** (cast `create_date` to start-of-day ICT), matching TC-31.
+4. **TC-33 approval precision** (§4) — approvals are date-only and there are
+   zero `underwritingApproved` events live. Applied: **date-level enforcement**.
+5. **Policies with no premium figure** (§2). Applied:
+   **`gross_satang = 0` + `reason = 'no_premium_figure'`** so they stay
+   auditable rather than silently absent. (The 208 current such rows are all
+   legacy and can never score; this is a rule for *future* policies saved
+   without a สูตร, where `total_premium_paid` stays 0.)
+6. **`overpaid` / `legacy_settled` count as paid** (§3). Applied: **yes to both.**
+   For `legacy_settled` this is purely defensive — no legacy policy can pass the
+   join gate, so the engine simply must not choke on the status.
 
 ---
 
