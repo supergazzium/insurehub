@@ -8,8 +8,14 @@ namespace App\Support;
  * Which policy date decides whether a job falls inside the campaign window.
  * Spec §01: a single radio — "วันที่แจ้งงาน" or "วันที่เริ่มคุ้มครอง".
  *
- * See docs/campaign-field-mapping.md §1.1 for why SUBMITTED maps to
- * `policies.create_date` and NOT `policies.app_date`.
+ * SUBMITTED maps to `policies.create_date` — the date the job entered the
+ * system. Proven against the legacy source: `application_code` embeds its own
+ * creation date and matches `create_date` on 21,008/21,010 rows (99.99%) vs
+ * `app_date` on 56%. `app_date` is a separately keyed business date that runs
+ * up to 5 years either side of creation, and the policy wizard writes no value
+ * to it at all — a campaign keyed on it would score nothing on new policies.
+ *
+ * Full evidence: docs/campaign-field-mapping.md §1.1.
  */
 final class CampaignDateBasis
 {
