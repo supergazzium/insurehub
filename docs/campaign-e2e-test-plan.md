@@ -167,6 +167,11 @@ Legend: ✅ pass · ❌ fail (spec violation) · ⚠️ partial / not implemente
 | BUG-2 | campaign ending after 2037 could not be settled | fixed |
 | BUG-3 | accounting export not implemented | built |
 | BUG-4 | campaign call log not implemented | built |
+| BUG-5 | every detail tab shown regardless of permission | fixed |
+
+**Browser-verified pass (second run).** The first pass verified BUG-3/BUG-4 by
+API + screenshot only; the flows were then clicked through for real, which
+found BUG-5.
 
 ### BUG-1 — ranking table not ordered by rank 🔴 FIXED
 
@@ -258,3 +263,48 @@ the Thai callback date and the caller's name.
   agents from staff routes but not the reverse. **Pre-existing and
   module-wide** — every portal page behaves this way, not campaign-specific.
   Worth a separate fix.
+
+---
+
+## Addendum — browser end-to-end pass
+
+The first run verified BUG-3 and BUG-4 at the API layer and confirmed the
+controls rendered, but did not drive the flows through the UI. That pass was
+run separately and is recorded here.
+
+### BUG-5 — detail tabs shown regardless of permission 🔴 FIXED
+
+Found immediately: as the desk user (11 ticks, no `rewards.view`), the
+รางวัล tab was still offered. Clicking it produced Laravel's raw English
+**"This action is unauthorized."** as a page-level error in a Thai UI.
+
+Two fixes:
+- the tab bar now derives from a `visibleTabs` computed, so each tab appears
+  only when its data endpoint's permission is held;
+- a 403 anywhere on the page now reports **"คุณไม่มีสิทธิ์ใช้งานส่วนนี้"**
+  rather than passing Laravel's English string through.
+
+Re-verified: the desk user sees 6 tabs (รางวัล and ประวัติ absent), the
+approver sees all 8.
+
+### Flows actually clicked through
+
+| Flow | Result |
+|---|---|
+| Desk user opens the detail page | 6 tabs only; no ยุติก่อนกำหนด; **no เบอร์โทร column at all** (no `contact.view`) |
+| Approver → สรุปผลงาน → โทร → รับสาย + note → บันทึก | ✅ banner shown, count 2→3, row at top with the typed note; DB row 3 with `created_by_user_id` = the approver |
+| Approver → รางวัล → ส่งออกบัญชี | ✅ **file actually downloaded** — `campaign-rewards-CMP-2026-0011.csv`, 479 bytes, UTF-8 BOM, Thai headers, 1 confirmed row |
+| Agent → portal → แลกรางวัล | ✅ "จองสิทธิ์สำเร็จ เลขคำขอ RWD-2026-00003 (ลำดับที่ 1)"; card switched to the request panel; DB row reserved, queue 1, reserved_count 1 |
+| Agent card for a held request | ✅ shows the Thai hold reason to the agent |
+
+### Observation — โทร button is unreachable for the desk roles
+
+The โทร button lives inside the เบอร์โทร column, which only renders with
+`campaigns.contact.view`. `sales_support` / `operations` hold `calls.write`
+but **not** `contact.view`, so they can write a call log via the API but have
+no way to open the compose box from the UI.
+
+Not a spec violation — the spec gates the phone number, and it does not say
+where the log button must sit — but it makes `calls.write` unusable for the
+roles that were granted it. Worth moving the button out of the phone column,
+or granting `contact.view` to the desk roles. Flagged, not changed.

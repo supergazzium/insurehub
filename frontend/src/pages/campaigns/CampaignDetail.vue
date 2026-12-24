@@ -49,6 +49,13 @@ const can = (key: string): boolean => auth.hasPermission(`campaigns.${key}`)
 
 function report(e: unknown, fallback: string): void {
   if (e instanceof ApiError) {
+    // A 403 is a permission problem, not a data problem. Laravel's default
+    // body is English ("This action is unauthorized."), which would otherwise
+    // surface untranslated in a Thai UI.
+    if (e.status === 403) {
+      error.value = 'คุณไม่มีสิทธิ์ใช้งานส่วนนี้'
+      return
+    }
     const errs = e.body?.errors
     if (errs) {
       for (const k of Object.keys(errs)) {
@@ -85,6 +92,26 @@ const ACTION_LABELS: Record<CampaignAction, string> = {
 const ACTION_PERMISSION: Record<CampaignAction, string> = {
   submit: 'submit', return: 'return', approve: 'approve', publish: 'publish', terminate: 'terminate',
 }
+
+/**
+ * Tabs the user may actually open. Each panel's data endpoint has its own
+ * permission tick, so showing a tab the user cannot load just produces a raw
+ * 403 when they click it — found by the E2E pass (a desk user without
+ * rewards.view saw รางวัล and got "This action is unauthorized").
+ */
+const visibleTabs = computed<[Tab, string][]>(() => {
+  const all: [Tab, string, boolean][] = [
+    ['overview', 'ภาพรวม', true],
+    ['products', 'ผลิตภัณฑ์', can('view')],
+    ['audience', 'ผู้เห็นการ์ด', can('audience.view')],
+    ['performance', 'สรุปผลงาน', can('performance.view')],
+    ['jobs', 'รายการงาน', can('jobs.view')],
+    ['rewards', 'รางวัล', can('rewards.view')],
+    ['calls', 'ติดตามโทร', can('calls.view')],
+    ['events', 'ประวัติ', can('audit.view')],
+  ]
+  return all.filter((t) => t[2]).map((t) => [t[0], t[1]])
+})
 
 /** Which buttons to offer, derived from the server's own transition list. */
 const availableActions = computed<CampaignAction[]>(() => {
@@ -508,11 +535,7 @@ onMounted(load)
       <!-- Tabs -->
       <div class="flex gap-1 border-b border-slate-200 overflow-x-auto">
         <button
-          v-for="t in ([
-            ['overview','ภาพรวม'],['products','ผลิตภัณฑ์'],['audience','ผู้เห็นการ์ด'],
-            ['performance','สรุปผลงาน'],['jobs','รายการงาน'],['rewards','รางวัล'],
-            ['calls','ติดตามโทร'],['events','ประวัติ'],
-          ] as [Tab,string][])" :key="t[0]"
+          v-for="t in visibleTabs" :key="t[0]"
           class="px-3 py-2 text-sm whitespace-nowrap border-b-2 -mb-px"
           :class="tab === t[0] ? 'border-brand-600 text-brand-700 font-medium' : 'border-transparent text-slate-500 hover:text-slate-700'"
           @click="tab = t[0]">
