@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Resources\CampaignResource;
 use App\Models\Agent;
 use App\Models\Campaign;
+use App\Models\CampaignFollowup;
 use App\Models\CampaignJob;
 use App\Models\CampaignProgress;
 use App\Models\CampaignRedemption;
@@ -14,6 +15,7 @@ use App\Models\Product;
 use App\Services\Campaign\CampaignQualification;
 use App\Services\Campaign\CampaignRedemptionService;
 use App\Services\Campaign\CampaignService;
+use App\Support\CampaignCallOutcome;
 use App\Support\CampaignDateBasis;
 use App\Support\CampaignMetric;
 use App\Support\CampaignStatus;
@@ -25,6 +27,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Campaigns — staff side. Spec §3 of 02_Technical_Spec.md.
@@ -552,6 +555,194 @@ class CampaignController extends ApiController
         $this->authorizeTenant($request, $campaign);
 
         return response()->json($this->redemptions->settle($campaign, $request->user()->id));
+    }
+
+    // ── Call log (spec §03 "รายชื่อที่ทีมแคมเปญควรโทรติดตาม") ─────────────
+
+    /** ประวัติการติดตาม — the call log for this campaign. */
+    public function calls(Request $request, Campaign $campaign): JsonResponse
+    {
+        Gate::authorize('campaigns.calls.view');
+        $this->authorizeTenant($request, $campaign);
+        $request->validate([
+            'agentId' => ['sometimes', 'integer'],
+            'dueOnly' => ['sometimes', 'boolean'],
+        ]);
+
+        $query = CampaignFollowup::query()
+            ->where('campaign_id', $campaign->id)
+            ->with(['agent:id,agent_code,first_name,last_name', 'createdBy:id,name']);
+
+        if ($request->filled('agentId')) {
+            $query->where('agent_id', $request->integer('agentId'));
+        }
+        // Callbacks that have come due — the queue the desk works from.
+        if ($request->boolean('dueOnly')) {
+            $query->whereNotNull('next_call_at')->where('next_call_at', '<=', now());
+        }
+
+        $rows = $query->orderByDesc('id')->limit(200)->get();
+
+        return response()->json([
+            'data' => $rows->map(fn (CampaignFollowup $f) => [
+                'id' => (string) $f->id,
+                'agentId' => (string) $f->agent_id,
+                'agentCode' => $f->agent?->agent_code,
+                'agentName' => trim(($f->agent?->first_name ?? '').' '.($f->agent?->last_name ?? '')),
+                'outcome' => $f->outcome,
+                'outcomeLabel' => CampaignCallOutcome::label((string) $f->outcome),
+                'note' => $f->note,
+                'nextCallAt' => $f->next_call_at?->toIso8601String(),
+                'actualAtCall' => $f->actual_at_call === null ? null : (int) $f->actual_at_call,
+                'targetAtCall' => $f->target_at_call === null ? null : (int) $f->target_at_call,
+                'callerName' => $f->createdBy?->name,
+                'createdAt' => $f->created_at?->toIso8601String(),
+            ]),
+            'summary' => [
+                'total' => $rows->count(),
+                'dueCallbacks' => CampaignFollowup::query()
+                    ->where('campaign_id', $campaign->id)
+                    ->whereNotNull('next_call_at')
+                    ->where('next_call_at', '<=', now())
+                    ->count(),
+            ],
+        ]);
+    }
+
+    /**
+     * บันทึกผลการโทร. The caller and the time are stamped from the session —
+     * never accepted from the request.
+     */
+    public function logCall(Request $request, Campaign $campaign): JsonResponse
+    {
+        Gate::authorize('campaigns.calls.write');
+        $this->authorizeTenant($request, $campaign);
+
+        $validated = $request->validate([
+            'agentId' => ['required', 'integer'],
+            'outcome' => ['required', Rule::in(CampaignCallOutcome::all())],
+            'note' => ['nullable', 'string', 'max:'.CampaignCallOutcome::NOTE_MAX],
+            // Required and must be in the future when the outcome is โทรกลับ —
+            // a callback scheduled in the past is not a callback.
+            'nextCallAt' => [
+                Rule::requiredIf(fn () => CampaignCallOutcome::requiresNextCall((string) $request->input('outcome'))),
+                'nullable', 'date', 'after:now',
+            ],
+        ], [
+            'nextCallAt.required' => 'กรุณาระบุวันเวลาที่จะโทรกลับ',
+            'nextCallAt.after' => 'วันเวลาที่จะโทรกลับต้องเป็นอนาคต',
+            'note.max' => 'หมายเหตุยาวได้ไม่เกิน '.CampaignCallOutcome::NOTE_MAX.' ตัวอักษร',
+        ]);
+
+        // The agent must be in this campaign's audience — logging a call
+        // against someone who cannot see the campaign is meaningless.
+        $inAudience = DB::table('campaign_audiences')
+            ->where('campaign_id', $campaign->id)
+            ->where('agent_id', $validated['agentId'])
+            ->exists();
+        if (! $inAudience) {
+            throw ValidationException::withMessages([
+                'agentId' => 'ตัวแทนรายนี้ไม่ได้อยู่ในรายชื่อผู้เห็นการ์ดของแคมเปญนี้',
+            ]);
+        }
+
+        // Snapshot the figures the conversation was about, so reading the log
+        // later does not re-interpret it against a number that has moved.
+        $progress = CampaignProgress::query()
+            ->where('campaign_id', $campaign->id)
+            ->where('agent_id', $validated['agentId'])
+            ->first();
+
+        $followup = CampaignFollowup::create([
+            'tenant_id' => $campaign->tenant_id,
+            'campaign_id' => $campaign->id,
+            'agent_id' => $validated['agentId'],
+            'outcome' => $validated['outcome'],
+            'note' => $validated['note'] ?? null,
+            'next_call_at' => CampaignCallOutcome::requiresNextCall($validated['outcome'])
+                ? ($validated['nextCallAt'] ?? null)
+                : null,
+            'actual_at_call' => $progress?->actual,
+            'target_at_call' => $this->qualification->target($campaign),
+            'created_by_user_id' => $request->user()->id,
+        ]);
+
+        return response()->json([
+            'id' => (string) $followup->id,
+            'outcome' => $followup->outcome,
+            'outcomeLabel' => CampaignCallOutcome::label((string) $followup->outcome),
+            'nextCallAt' => $followup->next_call_at?->toIso8601String(),
+        ], 201);
+    }
+
+    // ── Accounting export (spec §03 "รางวัลและบัญชี") ─────────────────────
+
+    /**
+     * ส่งออกข้อมูลรางวัลสำหรับทำบัญชี.
+     *
+     * Confirmed rewards ONLY — the spec is explicit that accounting receives
+     * "เฉพาะรายการที่ยืนยันแล้ว", so RESERVED (still waiting on settlement),
+     * HELD and REJECTED are all excluded. Shipping a reserved row would invite
+     * finance to pay for something settlement has not confirmed.
+     *
+     * Export requires BOTH accounting.view and accounting.export (TC-27):
+     * "หากเลือกส่งออกโดยยังไม่เลือกดูรายงาน ให้แจ้งว่าต้องเลือกสิทธิ์ดูรายงานด้วย".
+     */
+    public function accountingExport(Request $request, Campaign $campaign): StreamedResponse
+    {
+        Gate::authorize('campaigns.accounting.view');
+        Gate::authorize('campaigns.accounting.export');
+        $this->authorizeTenant($request, $campaign);
+
+        $request->validate([
+            'from' => ['sometimes', 'date'],
+            'to' => ['sometimes', 'date'],
+        ]);
+
+        $query = CampaignRedemption::query()
+            ->where('campaign_id', $campaign->id)
+            ->whereIn('status', [RedemptionStatus::VERIFIED, RedemptionStatus::DELIVERED])
+            ->with('agent:id,agent_code,first_name,last_name')
+            ->orderBy('queue_no');
+
+        // Range filters on the confirmation date, which is what accounting
+        // reconciles against.
+        if ($request->filled('from')) {
+            $query->whereDate('verified_at', '>=', $request->date('from'));
+        }
+        if ($request->filled('to')) {
+            $query->whereDate('verified_at', '<=', $request->date('to'));
+        }
+
+        $rows = $query->get();
+        $filename = sprintf('campaign-rewards-%s.csv', $campaign->campaign_code);
+
+        return response()->streamDownload(function () use ($rows, $campaign): void {
+            $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF"); // UTF-8 BOM so Excel reads Thai
+            fputcsv($out, [
+                'รหัสแคมเปญ', 'ชื่อแคมเปญ', 'เลขคำขอ', 'ลำดับ',
+                'รหัสตัวแทน', 'ชื่อตัวแทน', 'ชื่อรางวัล', 'จำนวนชิ้น',
+                'วันที่ยืนยัน', 'สถานะจ่าย', 'วันที่ส่งมอบ', 'เลขติดตาม',
+            ]);
+            foreach ($rows as $r) {
+                fputcsv($out, [
+                    $campaign->campaign_code,
+                    $campaign->name,
+                    $r->request_no,
+                    $r->queue_no,
+                    $r->agent?->agent_code,
+                    trim(($r->agent?->first_name ?? '').' '.($r->agent?->last_name ?? '')),
+                    $campaign->reward_name,
+                    $r->pieces,
+                    $r->verified_at?->setTimezone('Asia/Bangkok')->format('d/m/Y'),
+                    RedemptionStatus::label((string) $r->status),
+                    $r->delivered_at?->setTimezone('Asia/Bangkok')->format('d/m/Y'),
+                    $r->tracking_no,
+                ]);
+            }
+            fclose($out);
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
     /** ประวัติการเปลี่ยนแปลง. */

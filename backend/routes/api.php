@@ -497,6 +497,12 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     Route::post('campaigns/{campaign}/rewards/{redemption}/actions', [CampaignController::class, 'rewardAction']);
     Route::post('campaigns/{campaign}/settle', [CampaignController::class, 'settle']);
     Route::get('campaigns/{campaign}/events', [CampaignController::class, 'events']);
+    // Call log (ประวัติการติดตาม) — view and write are separate ticks.
+    Route::get('campaigns/{campaign}/calls', [CampaignController::class, 'calls']);
+    Route::post('campaigns/{campaign}/calls', [CampaignController::class, 'logCall']);
+    // Accounting export — CONFIRMED rewards only. Requires accounting.view in
+    // addition to accounting.export (TC-27).
+    Route::get('campaigns/{campaign}/accounting/export', [CampaignController::class, 'accountingExport']);
     // Handoff to the policy wizard — mirrors policies/{policy}/renewal-draft.
     Route::get('support-cases/{supportCase}/policy-draft', [SupportCaseController::class, 'policyDraft']);
     Route::post('support-cases/{supportCase}/link-policy', [SupportCaseController::class, 'linkPolicy']);

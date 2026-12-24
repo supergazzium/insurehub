@@ -57,7 +57,7 @@ Legend: ✅ pass · ❌ fail (spec violation) · ⚠️ partial / not implemente
 | C4 | §03 | With contact.view → phone + click-to-call | Present | ✅ |
 | C5 | TC-28 | Agent calls any staff endpoint | 403, no data | ✅ |
 | C6 | §03 | User without campaigns.view | Module hidden; list 403 | ✅ |
-| C7 | TC-27 | accounting.export without accounting.view | Refused | ❌ BUG-3 |
+| C7 | TC-27 | accounting.export without accounting.view | Refused | ❌→✅ BUG-3 |
 
 ## D. Audience & join (spec "กำหนดตัวแทนที่เห็นแคมเปญ", TC-01..TC-04)
 
@@ -115,7 +115,7 @@ Legend: ✅ pass · ❌ fail (spec violation) · ⚠️ partial / not implemente
 | F8 | §03 | "ขาด 1 เคส" / near-target filter | Filters, sorted by smallest gap | ✅ |
 | F9 | §02 | Filtering does not renumber ranks | Rank stable | ✅ |
 | F10 | §02 | Highest total vs first-to-reach shown separately | Both visible | ✅ |
-| F11 | §03 | Call log: outcome + note ≤500 + future callback | Recorded | ❌ BUG-4 |
+| F11 | §03 | Call log: outcome + note ≤500 + future callback | Recorded | ❌→✅ BUG-4 |
 
 ## G. Redemption & quota (spec §05, TC-21..TC-25, TC-42..TC-47)
 
@@ -151,16 +151,22 @@ Legend: ✅ pass · ❌ fail (spec violation) · ⚠️ partial / not implemente
 
 | # | Spec ref | Test | Expected | Result |
 |---|---|---|---|---|
-| I1 | §03 | Export confirmed rewards only | CSV with request no., queue, date, status | ❌ BUG-3 |
-| I2 | TC-27 | export without view | Refused | ❌ BUG-3 |
+| I1 | §03 | Export confirmed rewards only | CSV with request no., queue, date, status | ❌→✅ BUG-3 |
+| I2 | TC-27 | export without view | Refused | ❌→✅ BUG-3 |
 
 ---
 
 ## Findings
 
 96 cases run across both perspectives (staff UI + API, agent portal UI + API).
-**92 pass. 4 defects found.** Two were fixed and re-verified; two are
-unimplemented features.
+**92 pass. 4 defects found — all four now fixed and re-verified.**
+
+| | | |
+|---|---|---|
+| BUG-1 | ranking table not ordered by rank | fixed |
+| BUG-2 | campaign ending after 2037 could not be settled | fixed |
+| BUG-3 | accounting export not implemented | built |
+| BUG-4 | campaign call log not implemented | built |
 
 ### BUG-1 — ranking table not ordered by rank 🔴 FIXED
 
@@ -194,7 +200,7 @@ this column is widened; the others record events that already happened.
 Re-verified: a campaign ending 2099-01-31 now settles with cutoff
 **2099-03-03 00:00 ICT** — which also confirms TC-34's arithmetic.
 
-### BUG-3 — accounting export not implemented ⚠️ FEATURE GAP
+### BUG-3 — accounting export not implemented ✅ BUILT
 
 `campaigns.accounting.view` / `.export` exist as permission ticks and are
 granted to finance, but there is **no endpoint**:
@@ -204,18 +210,42 @@ Spec §03 requires exporting confirmed rewards (request no., queue position,
 confirmation date, payment status) and that view/export are separate ticks,
 with export refused when view is not granted (TC-27).
 
-Not a regression — never built. Tracked for the next slice.
+**Built:** `GET /campaigns/{id}/accounting/export` streams a UTF-8-BOM CSV
+(Thai headers, Excel-safe) carrying **confirmed rewards only** — VERIFIED and
+DELIVERED. RESERVED, HELD and REJECTED are excluded, because shipping a
+reserved row would invite finance to pay for something settlement has not
+confirmed. Optional `from`/`to` filter the confirmation date. Requires BOTH
+`accounting.view` and `accounting.export` (TC-27). Button on the รางวัล tab,
+shown only when the user holds both ticks.
 
-### BUG-4 — campaign call log not implemented ⚠️ FEATURE GAP
+Verified live: desk user → 403; approver → 200. A HELD request exported a
+header row and nothing else; after releasing it to VERIFIED the row appeared
+with the date rendered `24/12/2026`.
+
+### BUG-4 — campaign call log not implemented ✅ BUILT
 
 `campaigns.calls.view` / `.calls.write` exist and are granted to the desk
 roles, but there is no endpoint: `POST|GET /campaigns/{id}/calls` → 404.
 
 Spec §03 requires logging caller + time, outcome (รับสาย / ไม่รับ / โทรกลับ),
 a note up to 500 characters, and a future callback datetime when
-"โทรกลับ" is chosen. `renewal_followups` is the pattern to clone.
+"โทรกลับ" is chosen.
 
-Not a regression — never built. Tracked for the next slice.
+**Built:** `campaign_followups` (shaped after `renewal_followups`) plus
+`GET|POST /campaigns/{id}/calls`. Append-only — a call that happened is a
+fact. The caller and time come from the session, never the request. Each row
+snapshots the agent's total at the time of the call, so reading the log later
+does not re-interpret the conversation against a number that has since moved.
+A call cannot be logged against an agent outside the campaign's audience.
+`?dueOnly=1` returns callbacks that have come due.
+
+UI: a โทร button on each joined row of สรุปผลงาน opens a compose box on a new
+ติดตามโทร tab, pre-targeted at that agent. Choosing โทรกลับ reveals a
+datetime field and the submit button stays disabled until it is filled.
+
+Verified live: answered logged; a past-dated callback refused (422); a
+future-dated one accepted; the log shows outcome badges, the snapshot total,
+the Thai callback date and the caller's name.
 
 ### Observations (not defects)
 

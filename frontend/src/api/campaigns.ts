@@ -8,7 +8,7 @@
 // statement from "zero", so the types keep them nullable rather than
 // defaulting to 0.
 
-import { api, buildQuery, type Paginated } from './client'
+import { api, buildQuery, API_BASE_URL, getToken, type Paginated } from './client'
 
 export type CampaignMetric = 'cases' | 'premium'
 export type CampaignDateBasis = 'submitted' | 'coverage'
@@ -407,4 +407,78 @@ export const CAMPAIGN_STATUS_BADGE: Record<string, string> = {
   finalized: 'bg-teal-50 text-teal-700',
   closed: 'bg-slate-100 text-slate-500',
   terminated: 'bg-rose-50 text-rose-700',
+}
+
+// ── Call log (ประวัติการติดตาม) ─────────────────────────────────────────────
+
+export type CallOutcome = 'answered' | 'no_answer' | 'call_back'
+
+export const CALL_OUTCOMES: { value: CallOutcome; label: string }[] = [
+  { value: 'answered', label: 'รับสาย' },
+  { value: 'no_answer', label: 'ไม่รับ' },
+  { value: 'call_back', label: 'โทรกลับ' },
+]
+
+/** Spec §03: a โทรกลับ must carry a future datetime; the others must not. */
+export function callOutcomeNeedsTime(outcome: CallOutcome): boolean {
+  return outcome === 'call_back'
+}
+
+export const CALL_NOTE_MAX = 500
+
+export interface CallLogRow {
+  id: string
+  agentId: string
+  agentCode: string | null
+  agentName: string
+  outcome: CallOutcome
+  outcomeLabel: string
+  note: string | null
+  nextCallAt: string | null
+  /** The agent's total when the call happened — not their total now. */
+  actualAtCall: number | null
+  targetAtCall: number | null
+  callerName: string | null
+  createdAt: string | null
+}
+
+export function fetchCalls(id: string, params: { agentId?: string; dueOnly?: boolean } = {}) {
+  return api.get<{ data: CallLogRow[]; summary: { total: number; dueCallbacks: number } }>(
+    `campaigns/${id}/calls${buildQuery({ ...params })}`,
+  )
+}
+
+export function logCall(
+  id: string,
+  body: { agentId: string; outcome: CallOutcome; note?: string; nextCallAt?: string },
+) {
+  return api.post<{ id: string; outcome: CallOutcome; outcomeLabel: string; nextCallAt: string | null }>(
+    `campaigns/${id}/calls`,
+    body,
+  )
+}
+
+// ── Accounting export ──────────────────────────────────────────────────────
+
+/**
+ * Download the confirmed-rewards CSV. Goes through fetch rather than a plain
+ * link so the bearer token is sent and a 403 surfaces as an error instead of
+ * silently saving an HTML error page.
+ */
+export async function downloadAccountingExport(id: string, campaignCode: string): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/campaigns/${id}/accounting/export`, {
+    headers: { Authorization: `Bearer ${getToken() ?? ''}`, Accept: 'text/csv' },
+  })
+  if (!res.ok) {
+    throw new Error(res.status === 403 ? 'ไม่มีสิทธิ์ส่งออกข้อมูลรางวัล' : 'ส่งออกไม่สำเร็จ')
+  }
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `campaign-rewards-${campaignCode}.csv`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
 }

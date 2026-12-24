@@ -279,6 +279,164 @@ class CampaignApiTest extends TestCase
         $this->getJson(self::BASE."/campaigns/{$campaign->id}")->assertNotFound();
     }
 
+    // ── Call log (BUG-4) ─────────────────────────────────────────────────
+
+    public function test_logging_a_call_requires_calls_write(): void
+    {
+        $campaign = $this->liveCampaign();
+
+        Sanctum::actingAs($this->staff(['campaigns.calls.view']));
+        $this->postJson(self::BASE."/campaigns/{$campaign->id}/calls", [
+            'agentId' => $this->agent->id, 'outcome' => 'answered',
+        ])->assertForbidden();
+
+        Sanctum::actingAs($this->staff(['campaigns.calls.write']));
+        $this->postJson(self::BASE."/campaigns/{$campaign->id}/calls", [
+            'agentId' => $this->agent->id, 'outcome' => 'answered', 'note' => 'คุยแล้ว',
+        ])->assertCreated()->assertJsonPath('outcomeLabel', 'รับสาย');
+    }
+
+    public function test_reading_the_call_log_requires_calls_view(): void
+    {
+        $campaign = $this->liveCampaign();
+
+        Sanctum::actingAs($this->staff(['campaigns.calls.write']));
+        $this->getJson(self::BASE."/campaigns/{$campaign->id}/calls")->assertForbidden();
+
+        Sanctum::actingAs($this->staff(['campaigns.calls.view']));
+        $this->getJson(self::BASE."/campaigns/{$campaign->id}/calls")->assertOk();
+    }
+
+    /** Spec §03: โทรกลับ must carry a future datetime. */
+    public function test_call_back_requires_a_future_datetime(): void
+    {
+        $campaign = $this->liveCampaign();
+        Sanctum::actingAs($this->staff(['campaigns.calls.write']));
+        $url = self::BASE."/campaigns/{$campaign->id}/calls";
+
+        // Missing entirely.
+        $this->postJson($url, ['agentId' => $this->agent->id, 'outcome' => 'call_back'])
+            ->assertStatus(422)->assertJsonValidationErrors('nextCallAt');
+
+        // In the past.
+        $this->postJson($url, [
+            'agentId' => $this->agent->id, 'outcome' => 'call_back',
+            'nextCallAt' => now()->subDay()->toIso8601String(),
+        ])->assertStatus(422)->assertJsonValidationErrors('nextCallAt');
+
+        // Future — accepted.
+        $this->postJson($url, [
+            'agentId' => $this->agent->id, 'outcome' => 'call_back',
+            'nextCallAt' => now()->addDays(2)->toIso8601String(),
+        ])->assertCreated();
+
+        // The other outcomes do not need one.
+        $this->postJson($url, ['agentId' => $this->agent->id, 'outcome' => 'no_answer'])
+            ->assertCreated()->assertJsonPath('nextCallAt', null);
+    }
+
+    public function test_note_is_capped_at_500_characters(): void
+    {
+        $campaign = $this->liveCampaign();
+        Sanctum::actingAs($this->staff(['campaigns.calls.write']));
+
+        $this->postJson(self::BASE."/campaigns/{$campaign->id}/calls", [
+            'agentId' => $this->agent->id, 'outcome' => 'answered',
+            'note' => str_repeat('ก', 501),
+        ])->assertStatus(422)->assertJsonValidationErrors('note');
+    }
+
+    public function test_cannot_log_a_call_against_an_agent_outside_the_audience(): void
+    {
+        $campaign = $this->liveCampaign();
+        $outsider = Agent::create([
+            'tenant_id' => $this->tenant->id, 'agent_code' => 'OUT'.substr(uniqid(), -5),
+            'agent_type' => 'AG', 'first_name' => 'นอก',
+        ]);
+
+        Sanctum::actingAs($this->staff(['campaigns.calls.write']));
+        $this->postJson(self::BASE."/campaigns/{$campaign->id}/calls", [
+            'agentId' => $outsider->id, 'outcome' => 'answered',
+        ])->assertStatus(422)->assertJsonValidationErrors('agentId');
+    }
+
+    public function test_call_log_snapshots_the_figures_and_stamps_the_caller(): void
+    {
+        $campaign = $this->liveCampaign();
+        CampaignProgress::query()->create([
+            'tenant_id' => $this->tenant->id, 'campaign_id' => $campaign->id,
+            'agent_id' => $this->agent->id, 'actual' => 7, 'case_count' => 7,
+            'premium_satang' => 0, 'achieved' => true, 'recalculated_at' => now(),
+        ]);
+
+        $caller = $this->staff(['campaigns.calls.write', 'campaigns.calls.view']);
+        Sanctum::actingAs($caller);
+        $this->postJson(self::BASE."/campaigns/{$campaign->id}/calls", [
+            'agentId' => $this->agent->id, 'outcome' => 'answered', 'note' => 'ใกล้ถึงเป้าแล้ว',
+        ])->assertCreated();
+
+        $row = $this->getJson(self::BASE."/campaigns/{$campaign->id}/calls")->assertOk()->json('data.0');
+        $this->assertSame(7, $row['actualAtCall'], 'the total at the time of the call is kept');
+        $this->assertSame(1, $row['targetAtCall']);
+        $this->assertSame($caller->name, $row['callerName'], 'caller comes from the session');
+    }
+
+    // ── Accounting export (BUG-3) ────────────────────────────────────────
+
+    /** TC-27 — export is refused without the view tick as well. */
+    public function test_export_requires_both_accounting_ticks(): void
+    {
+        $campaign = $this->liveCampaign();
+        $url = self::BASE."/campaigns/{$campaign->id}/accounting/export";
+
+        Sanctum::actingAs($this->staff(['campaigns.accounting.export']));
+        $this->get($url)->assertForbidden();
+
+        Sanctum::actingAs($this->staff(['campaigns.accounting.view']));
+        $this->get($url)->assertForbidden();
+
+        Sanctum::actingAs($this->staff(['campaigns.accounting.view', 'campaigns.accounting.export']));
+        $this->get($url)->assertOk()->assertHeader('content-type', 'text/csv; charset=UTF-8');
+    }
+
+    /**
+     * The export carries CONFIRMED rewards only — a reserved request has not
+     * cleared settlement and must not reach finance.
+     */
+    public function test_export_contains_only_confirmed_rewards(): void
+    {
+        $campaign = $this->liveCampaign(['unlimited' => true, 'quota' => null]);
+        $redemptions = app(\App\Services\Campaign\CampaignRedemptionService::class);
+
+        // One reserved (must be excluded) and one verified (must appear).
+        $second = Agent::create([
+            'tenant_id' => $this->tenant->id, 'agent_code' => 'SEC'.substr(uniqid(), -5),
+            'agent_type' => 'AG', 'first_name' => 'สอง',
+        ]);
+        app(CampaignService::class)->addAudience($campaign, [$second->id], $this->staff(['campaigns.create'])->id);
+        app(CampaignService::class)->join($campaign->refresh(), $second->id);
+
+        foreach ([$this->agent->id, $second->id] as $agentId) {
+            CampaignProgress::query()->create([
+                'tenant_id' => $this->tenant->id, 'campaign_id' => $campaign->id,
+                'agent_id' => $agentId, 'actual' => 5, 'case_count' => 5, 'premium_satang' => 0,
+                'achieved' => true, 'first_achieved_at' => now(), 'recalculated_at' => now(),
+            ]);
+        }
+        $kept = $redemptions->redeem($campaign->refresh(), $this->agent->id);
+        $redemptions->redeem($campaign->refresh(), $second->id); // stays reserved
+        $redemptions->transition($kept, \App\Support\RedemptionStatus::VERIFIED, null);
+
+        Sanctum::actingAs($this->staff(['campaigns.accounting.view', 'campaigns.accounting.export']));
+        $csv = $this->get(self::BASE."/campaigns/{$campaign->id}/accounting/export")
+            ->assertOk()->streamedContent();
+
+        $this->assertStringContainsString($kept->request_no, $csv, 'the verified request is exported');
+        $this->assertStringContainsString('เลขคำขอ', $csv, 'Thai headers are present');
+        // Exactly one data row (plus the header).
+        $this->assertSame(2, count(array_filter(explode("\n", trim($csv)))));
+    }
+
     // ── Agent portal boundary ────────────────────────────────────────────
 
     /** TC-28 — an agent calling staff endpoints gets nothing. */

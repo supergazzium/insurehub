@@ -18,10 +18,12 @@ import {
   fetchAudience, addAudience, removeAudience,
   fetchPerformance, fetchCampaignJobs, recalculateCampaign,
   fetchRewards, rewardAction, settleCampaign, fetchCampaignEvents,
+  fetchCalls, logCall, downloadAccountingExport,
   formatSatang, CAMPAIGN_STATUS_BADGE, REDEMPTION_BADGE, JOB_REASON_LABELS,
+  CALL_OUTCOMES, CALL_NOTE_MAX, callOutcomeNeedsTime,
   type CampaignRow, type AudienceRow, type PerformanceRow, type PerformanceSummary,
   type PerformanceGroup, type CampaignJobRow, type RewardRow, type CampaignEventRow,
-  type CampaignAction, type RewardAction,
+  type CampaignAction, type RewardAction, type CallLogRow, type CallOutcome,
 } from '../../api/campaigns'
 import { fetchProductList, type ProductListRow } from '../../api/products'
 import { ApiError } from '../../api/client'
@@ -34,7 +36,7 @@ const router = useRouter()
 const auth = useAuthStore()
 const id = computed(() => route.params.id as string)
 
-type Tab = 'overview' | 'products' | 'audience' | 'performance' | 'jobs' | 'rewards' | 'events'
+type Tab = 'overview' | 'products' | 'audience' | 'performance' | 'jobs' | 'rewards' | 'calls' | 'events'
 const tab = ref<Tab>('overview')
 
 const campaign = ref<CampaignRow | null>(null)
@@ -321,6 +323,74 @@ async function runSettle(): Promise<void> {
   }
 }
 
+// ── Call log ───────────────────────────────────────────────────────────────
+
+const calls = ref<CallLogRow[]>([])
+const callSummary = ref({ total: 0, dueCallbacks: 0 })
+const callDueOnly = ref(false)
+/** The agent the compose box is aimed at, set by the โทร button on สรุปผลงาน. */
+const callTarget = ref<{ agentId: string; agentCode: string; agentName: string } | null>(null)
+const callForm = ref<{ outcome: CallOutcome; note: string; nextCallAt: string }>({
+  outcome: 'answered', note: '', nextCallAt: '',
+})
+
+async function loadCalls(): Promise<void> {
+  try {
+    const res = await fetchCalls(id.value, { dueOnly: callDueOnly.value || undefined })
+    calls.value = res.data
+    callSummary.value = res.summary
+  } catch (e) {
+    report(e, 'โหลดประวัติการติดตามไม่สำเร็จ')
+  }
+}
+
+/** Open the compose box for one agent (from the performance table). */
+function startCall(row: PerformanceRow): void {
+  callTarget.value = { agentId: row.agentId, agentCode: row.agentCode, agentName: row.agentName }
+  callForm.value = { outcome: 'answered', note: '', nextCallAt: '' }
+  tab.value = 'calls'
+  if (!loaded.value.has('calls')) { loaded.value.add('calls'); void loadCalls() }
+}
+
+async function submitCall(): Promise<void> {
+  if (!callTarget.value) return
+  busy.value = true
+  error.value = null
+  try {
+    await logCall(id.value, {
+      agentId: callTarget.value.agentId,
+      outcome: callForm.value.outcome,
+      note: callForm.value.note.trim() || undefined,
+      nextCallAt: callOutcomeNeedsTime(callForm.value.outcome)
+        ? new Date(callForm.value.nextCallAt).toISOString()
+        : undefined,
+    })
+    notice.value = 'บันทึกผลการโทรแล้ว'
+    callTarget.value = null
+    await loadCalls()
+  } catch (e) {
+    report(e, 'บันทึกผลการโทรไม่สำเร็จ')
+  } finally {
+    busy.value = false
+  }
+}
+
+// ── Accounting export ──────────────────────────────────────────────────────
+
+async function exportAccounting(): Promise<void> {
+  if (!campaign.value) return
+  busy.value = true
+  error.value = null
+  try {
+    await downloadAccountingExport(id.value, campaign.value.campaignCode)
+    notice.value = 'ส่งออกข้อมูลรางวัลแล้ว (เฉพาะรายการที่ยืนยันแล้ว)'
+  } catch (e) {
+    report(e, 'ส่งออกไม่สำเร็จ')
+  } finally {
+    busy.value = false
+  }
+}
+
 // ── Events ─────────────────────────────────────────────────────────────────
 
 const events = ref<CampaignEventRow[]>([])
@@ -346,6 +416,7 @@ watch(tab, async (t) => {
   if (t === 'performance') await loadPerformance()
   if (t === 'jobs') await loadJobs()
   if (t === 'rewards') await loadRewards()
+  if (t === 'calls') await loadCalls()
   if (t === 'events') await loadEvents()
 })
 
@@ -439,7 +510,8 @@ onMounted(load)
         <button
           v-for="t in ([
             ['overview','ภาพรวม'],['products','ผลิตภัณฑ์'],['audience','ผู้เห็นการ์ด'],
-            ['performance','สรุปผลงาน'],['jobs','รายการงาน'],['rewards','รางวัล'],['events','ประวัติ'],
+            ['performance','สรุปผลงาน'],['jobs','รายการงาน'],['rewards','รางวัล'],
+            ['calls','ติดตามโทร'],['events','ประวัติ'],
           ] as [Tab,string][])" :key="t[0]"
           class="px-3 py-2 text-sm whitespace-nowrap border-b-2 -mb-px"
           :class="tab === t[0] ? 'border-brand-600 text-brand-700 font-medium' : 'border-transparent text-slate-500 hover:text-slate-700'"
@@ -602,9 +674,15 @@ onMounted(load)
                   <span v-else-if="r.joined" class="text-xs text-slate-500">กำลังสะสม</span>
                   <span v-else class="text-xs text-slate-400">ยังไม่เข้าร่วม</span>
                 </td>
-                <td v-if="perfSummary?.contactVisible" class="px-3 py-2">
+                <td v-if="perfSummary?.contactVisible" class="px-3 py-2 whitespace-nowrap">
                   <a v-if="r.phone" :href="`tel:${r.phone}`" class="text-brand-600 hover:text-brand-700">{{ r.phone }}</a>
                   <span v-else class="text-slate-400">—</span>
+                  <button v-if="r.joined && can('calls.write')"
+                    class="ml-2 text-xs text-slate-500 hover:text-brand-700"
+                    title="บันทึกผลการโทร"
+                    @click="startCall(r)">
+                    <i class="pi pi-phone" />
+                  </button>
                 </td>
               </tr>
               <tr v-if="perfRows.length === 0"><td colspan="7" class="px-3 py-6 text-center text-slate-500">ไม่พบข้อมูล</td></tr>
@@ -661,9 +739,17 @@ onMounted(load)
             <span v-if="rewardSummary.unlimited">ไม่จำกัดสิทธิ์</span>
             <span v-else>คงเหลือ {{ rewardSummary.remainingQuota }} / {{ rewardSummary.quota }}</span>
           </p>
-          <button v-if="can('rewards.verify')"
-            class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
-            :disabled="busy" @click="runSettle">สรุปยอดและยืนยันสิทธิ์</button>
+          <div class="flex items-center gap-2">
+            <button v-if="can('accounting.view') && can('accounting.export')"
+              class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
+              :disabled="busy" title="ส่งออกเฉพาะรายการที่ยืนยันแล้ว"
+              @click="exportAccounting">
+              <i class="pi pi-download mr-1" />ส่งออกบัญชี
+            </button>
+            <button v-if="can('rewards.verify')"
+              class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
+              :disabled="busy" @click="runSettle">สรุปยอดและยืนยันสิทธิ์</button>
+          </div>
         </div>
         <div class="border border-slate-100 rounded-lg overflow-x-auto">
           <table class="w-full text-sm">
@@ -706,6 +792,102 @@ onMounted(load)
                 </td>
               </tr>
               <tr v-if="rewards.length === 0"><td colspan="7" class="px-3 py-6 text-center text-slate-500">ยังไม่มีคำขอแลกรางวัล</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ติดตามโทร -->
+      <section v-else-if="tab === 'calls'" class="card p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p class="text-xs text-slate-500">
+            บันทึก {{ callSummary.total }} รายการ
+            <span v-if="callSummary.dueCallbacks" class="ml-2 px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">
+              ถึงกำหนดโทรกลับ {{ callSummary.dueCallbacks }}
+            </span>
+          </p>
+          <label class="flex items-center gap-2 text-sm text-slate-600">
+            <input v-model="callDueOnly" type="checkbox" @change="loadCalls" />
+            เฉพาะที่ถึงกำหนดโทรกลับ
+          </label>
+        </div>
+
+        <!-- Compose box, opened by the โทร button on สรุปผลงาน. -->
+        <div v-if="callTarget" class="rounded-lg border border-brand-200 bg-brand-50/40 p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <div class="text-sm">
+              <span class="font-medium text-slate-900">{{ callTarget.agentCode }}</span>
+              <span class="text-slate-500 ml-2">{{ callTarget.agentName }}</span>
+            </div>
+            <button class="text-slate-400 hover:text-slate-700" @click="callTarget = null">
+              <i class="pi pi-times" />
+            </button>
+          </div>
+          <div class="flex flex-wrap gap-4 text-sm">
+            <label v-for="o in CALL_OUTCOMES" :key="o.value" class="flex items-center gap-2">
+              <input v-model="callForm.outcome" type="radio" :value="o.value" /> {{ o.label }}
+            </label>
+          </div>
+          <div v-if="callOutcomeNeedsTime(callForm.outcome)">
+            <label class="text-xs font-medium text-slate-500">วันเวลาที่จะโทรกลับ</label>
+            <input v-model="callForm.nextCallAt" type="datetime-local"
+              class="block w-full md:w-72 rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+            <p class="text-[10px] text-slate-400 mt-0.5">ต้องเป็นวันเวลาในอนาคต</p>
+          </div>
+          <div>
+            <label class="text-xs font-medium text-slate-500">หมายเหตุ</label>
+            <textarea v-model="callForm.note" rows="2" :maxlength="CALL_NOTE_MAX"
+              class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+            <p class="text-[10px] text-slate-400">{{ callForm.note.length }} / {{ CALL_NOTE_MAX }}</p>
+          </div>
+          <div class="flex justify-end">
+            <button
+              class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40"
+              :disabled="busy || (callOutcomeNeedsTime(callForm.outcome) && !callForm.nextCallAt)"
+              @click="submitCall">
+              <i v-if="busy" class="pi pi-spin pi-spinner mr-1" />บันทึกผลการโทร
+            </button>
+          </div>
+        </div>
+        <p v-else class="text-xs text-slate-400">
+          เลือก “โทร” จากแท็บสรุปผลงานเพื่อบันทึกผลการโทรของตัวแทนรายนั้น
+        </p>
+
+        <div class="border border-slate-100 rounded-lg overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="bg-slate-50 text-xs text-slate-500">
+              <tr>
+                <th class="px-3 py-2 text-left">เวลา</th><th class="px-3 py-2 text-left">ตัวแทน</th>
+                <th class="px-3 py-2 text-left">ผล</th><th class="px-3 py-2 text-left">ยอดขณะโทร</th>
+                <th class="px-3 py-2 text-left">นัดโทรกลับ</th><th class="px-3 py-2 text-left">หมายเหตุ</th>
+                <th class="px-3 py-2 text-left">ผู้โทร</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="c in calls" :key="c.id" class="border-t border-slate-100">
+                <td class="px-3 py-2 text-xs text-slate-500">{{ thaiDayTime(c.createdAt) }}</td>
+                <td class="px-3 py-2">
+                  <div class="text-slate-900">{{ c.agentCode }}</div>
+                  <div class="text-xs text-slate-500">{{ c.agentName }}</div>
+                </td>
+                <td class="px-3 py-2">
+                  <span class="text-xs px-1.5 py-0.5 rounded"
+                    :class="c.outcome === 'answered' ? 'bg-emerald-50 text-emerald-700'
+                      : c.outcome === 'call_back' ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-600'">
+                    {{ c.outcomeLabel }}
+                  </span>
+                </td>
+                <td class="px-3 py-2 text-slate-600">
+                  <span v-if="c.actualAtCall !== null">{{ c.actualAtCall }} / {{ c.targetAtCall }}</span>
+                  <span v-else class="text-slate-400">—</span>
+                </td>
+                <td class="px-3 py-2 text-xs text-slate-600">{{ thaiDateTime(c.nextCallAt) }}</td>
+                <td class="px-3 py-2 text-slate-700 max-w-xs truncate" :title="c.note ?? ''">{{ c.note ?? '—' }}</td>
+                <td class="px-3 py-2 text-xs text-slate-500">{{ c.callerName ?? '—' }}</td>
+              </tr>
+              <tr v-if="calls.length === 0">
+                <td colspan="7" class="px-3 py-6 text-center text-slate-500">ยังไม่มีบันทึกการโทร</td>
+              </tr>
             </tbody>
           </table>
         </div>
