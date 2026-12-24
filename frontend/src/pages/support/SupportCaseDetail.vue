@@ -199,6 +199,25 @@ const draft = ref({
 })
 const draftCarrierIds = ref<string[]>([])
 const carriers = ref<CarrierListRow[]>([])
+/** Carrier codes are opaque abbreviations (AET, AIO, IND…), so the picker is
+ *  searchable by full name as well — nobody remembers 33 of them. */
+const carrierSearch = ref('')
+
+const filteredCarriers = computed(() => {
+  const q = carrierSearch.value.trim().toLowerCase()
+  const rows = carriers.value
+  if (!q) {
+    // No query: show selected + locked first so the current set is obvious.
+    return [...rows].sort((a, b) => {
+      const aOn = draftCarrierIds.value.includes(a.id) || carrierLocked(a.id) ? 0 : 1
+      const bOn = draftCarrierIds.value.includes(b.id) || carrierLocked(b.id) ? 0 : 1
+      return aOn - bOn || a.code.localeCompare(b.code)
+    })
+  }
+  return rows.filter((c) =>
+    [c.code, c.name, c.nameEn, c.nicknameTh].some((v) => (v ?? '').toLowerCase().includes(q)),
+  )
+})
 
 async function loadCarriers(): Promise<void> {
   if (carriers.value.length) return
@@ -222,6 +241,7 @@ async function openEdit(card: Exclude<EditCard, null>): Promise<void> {
     requirements: r.requirements ?? '',
   }
   draftCarrierIds.value = (r.insurers ?? []).map((i) => i.carrierId)
+  carrierSearch.value = ''
   editCard.value = card
   if (card === 'insurers') await loadCarriers()
 }
@@ -356,6 +376,24 @@ function eventSummary(ev: SupportCaseEventRow): string {
               <span :class="['h-1.5 w-1.5 rounded-full', STATUS_DOT[row.status]]" />
               {{ row.statusLabel || STATUS_LABELS[row.status] }}
             </span>
+
+            <!-- Owner belongs in the header: in a shared queue, "whose is
+                 this?" must be answerable at a glance to avoid two people
+                 working the same case. -->
+            <span
+              v-if="row.ownerName"
+              class="inline-flex items-center gap-1.5 text-xs text-slate-500"
+              :title="`ผู้รับผิดชอบ: ${row.ownerName}`"
+            >
+              <span class="flex h-5 w-5 items-center justify-center rounded-full bg-slate-200 text-[10px] font-medium text-slate-600">
+                {{ row.ownerName.trim().charAt(0) }}
+              </span>
+              {{ row.ownerName }}
+            </span>
+            <span
+              v-else
+              class="rounded bg-amber-50 px-1.5 py-0.5 text-xs text-amber-700"
+            >ยังไม่มอบหมาย</span>
           </div>
           <p class="mt-1 text-sm text-slate-500">
             {{ row.customerName }} · {{ row.productNote }}
@@ -717,26 +755,54 @@ function eventSummary(ev: SupportCaseEventRow): string {
               <p class="mb-2 text-xs text-slate-500">
                 เลือกบริษัทที่จะขอราคา — บริษัทที่ส่งอีเมลไปแล้วจะถอดออกไม่ได้ (ประวัติอีเมลผูกกับเคสนี้)
               </p>
-              <div v-if="carriers.length" class="flex flex-wrap gap-2" data-testid="insurer-picker">
+              <!-- Searchable: the code alone (AET, AIO, IND…) is meaningless
+                   to most staff, so match on full Thai/English name too. -->
+              <div class="relative mb-2">
+                <i class="pi pi-search pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400" />
+                <input
+                  v-model="carrierSearch"
+                  type="search"
+                  placeholder="ค้นหาบริษัท (ชื่อย่อ หรือชื่อเต็ม)"
+                  class="w-full rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-sm focus:border-brand-400 focus:outline-none"
+                  data-testid="carrier-search"
+                />
+              </div>
+
+              <div
+                v-if="carriers.length"
+                class="max-h-64 space-y-1 overflow-y-auto"
+                data-testid="insurer-picker"
+              >
                 <button
-                  v-for="c in carriers"
+                  v-for="c in filteredCarriers"
                   :key="c.id"
                   type="button"
                   :disabled="carrierLocked(c.id)"
-                  :title="carrierLocked(c.id) ? 'ส่งอีเมลไปแล้ว — ถอดออกไม่ได้' : ''"
-                  :class="['rounded-full border px-3 py-1 text-xs transition',
+                  :title="carrierLocked(c.id) ? `${c.name} — ส่งอีเมลไปแล้ว ถอดออกไม่ได้` : c.name"
+                  :class="['flex w-full items-center gap-2 rounded-lg border px-3 py-1.5 text-left text-sm transition',
                     carrierLocked(c.id)
-                      ? 'cursor-not-allowed border-emerald-200 bg-emerald-50 text-emerald-700'
+                      ? 'cursor-not-allowed border-emerald-200 bg-emerald-50'
                       : draftCarrierIds.includes(c.id)
-                        ? 'border-brand-500 bg-brand-50 text-brand-700'
-                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50']"
+                        ? 'border-brand-500 bg-brand-50'
+                        : 'border-slate-200 bg-white hover:bg-slate-50']"
                   :data-testid="`pick-carrier-${c.code}`"
                   @click="toggleDraftCarrier(c.id)"
                 >
-                  <i v-if="carrierLocked(c.id)" class="pi pi-lock mr-1 text-[10px]" />
-                  <i v-else-if="draftCarrierIds.includes(c.id)" class="pi pi-check mr-1 text-[10px]" />
-                  {{ c.code }}
+                  <i
+                    v-if="carrierLocked(c.id)"
+                    class="pi pi-lock text-[11px] text-emerald-600"
+                  />
+                  <i
+                    v-else-if="draftCarrierIds.includes(c.id)"
+                    class="pi pi-check-circle text-[11px] text-brand-600"
+                  />
+                  <span v-else class="h-3 w-3 rounded-full border border-slate-300" />
+                  <span class="w-12 shrink-0 font-mono text-xs text-slate-500">{{ c.code }}</span>
+                  <span class="min-w-0 flex-1 truncate text-slate-800">{{ c.name }}</span>
                 </button>
+                <p v-if="!filteredCarriers.length" class="py-3 text-center text-xs text-slate-400">
+                  ไม่พบบริษัทที่ค้นหา
+                </p>
               </div>
               <p v-else class="text-sm text-slate-400">กำลังโหลดรายชื่อบริษัท…</p>
               <div class="mt-3 flex gap-2">
@@ -793,7 +859,7 @@ function eventSummary(ev: SupportCaseEventRow): string {
               <textarea
                 v-model="noteDraft"
                 rows="2"
-                placeholder="เพิ่มบันทึก…"
+                placeholder="บันทึกภายใน — ลูกค้าและบริษัทประกันไม่เห็นข้อความนี้"
                 class="w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
                 data-testid="note-input"
               />
@@ -809,13 +875,36 @@ function eventSummary(ev: SupportCaseEventRow): string {
             </div>
 
             <ol class="divide-y divide-slate-100">
-              <li v-for="ev in timeline" :key="ev.id" class="flex gap-3 px-4 py-3">
-                <div class="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs text-slate-500">
+              <!-- Internal notes are visually unmistakable from anything the
+                   carrier or agent received. Blurring that line is the classic
+                   shared-inbox leak, so a note gets an amber rail + tag while
+                   mail stays plain. -->
+              <li
+                v-for="ev in timeline"
+                :key="ev.id"
+                :class="['flex gap-3 px-4 py-3',
+                  ev.type === 'note' ? 'border-l-4 border-amber-400 bg-amber-50/40' : '']"
+              >
+                <div
+                  :class="['mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs',
+                    ev.type === 'note' ? 'bg-amber-100 text-amber-700'
+                    : ev.type === 'email_received' ? 'bg-emerald-50 text-emerald-700'
+                    : ev.type === 'email_sent' || ev.type === 'pdf_forwarded' ? 'bg-blue-50 text-blue-700'
+                    : 'bg-slate-100 text-slate-500']"
+                >
                   <i :class="EVENT_ICONS[ev.type] ?? 'pi pi-circle'" />
                 </div>
                 <div class="min-w-0 flex-1">
                   <div class="flex flex-wrap items-baseline gap-x-2">
                     <span class="text-sm font-medium text-slate-800">{{ eventSummary(ev) }}</span>
+                    <span
+                      v-if="ev.type === 'note'"
+                      class="rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-medium text-amber-900"
+                    >ภายใน · ลูกค้าไม่เห็น</span>
+                    <span
+                      v-else-if="ev.type === 'email_sent' || ev.type === 'pdf_forwarded'"
+                      class="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] text-blue-800"
+                    >ส่งออกแล้ว</span>
                     <span class="text-xs text-slate-400">{{ formatThaiDateTime(ev.at) }}</span>
                   </div>
                   <p v-if="ev.body" class="mt-0.5 whitespace-pre-wrap text-sm text-slate-600">{{ ev.body }}</p>

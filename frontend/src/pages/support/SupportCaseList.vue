@@ -310,10 +310,13 @@ const hasFilters = computed(
               </td>
               <td class="px-4 py-3">
                 <div v-if="row.insurers?.length" class="flex flex-wrap gap-1">
+                  <!-- Codes are opaque abbreviations; the full name is only
+                       a hover away rather than bloating the column. -->
                   <span
                     v-for="ins in row.insurers"
                     :key="ins.id"
-                    class="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600"
+                    class="cursor-help rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600"
+                    :title="ins.carrierName"
                   >{{ ins.carrierCode }}</span>
                 </div>
                 <span v-else class="text-xs text-slate-300">—</span>

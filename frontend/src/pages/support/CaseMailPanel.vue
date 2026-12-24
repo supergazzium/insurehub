@@ -93,6 +93,12 @@ const reattaching = ref<string | null>(null)
 /** ISO datetime to schedule the send, or '' to send now (#6). */
 const sendAt = ref('')
 const showSchedule = ref(false)
+/** Progressive disclosure: the composer defaults to recipients + subject +
+ *  body. Template, CC, attachments and scheduling are one click away rather
+ *  than competing with the message itself. */
+const showTemplatePicker = ref(false)
+const showCc = ref(false)
+const showAttachments = ref(false)
 const askTemplateId = ref<string>('')
 /** Insurers selected for THIS send. Multi-carrier is the point of the desk —
  *  shopping one quotation across several companies. */
@@ -199,6 +205,9 @@ function openAsk(insurer: SupportCaseInsurerRow | null): void {
   askFiles.value = []
   sendAt.value = ''
   showSchedule.value = false
+  showTemplatePicker.value = false
+  showCc.value = false
+  showAttachments.value = false
   error.value = null
 
   const targets = insurer
@@ -668,7 +677,7 @@ const canForward = computed(() => forwardable.value.length > 0)
         class="flex flex-wrap items-center gap-2 px-4 py-3"
       >
         <div class="min-w-0 flex-1">
-          <span class="font-medium text-slate-800">{{ ins.carrierCode }}</span>
+          <span class="cursor-help font-medium text-slate-800" :title="ins.carrierName">{{ ins.carrierCode }}</span>
           <span class="ml-1 text-xs text-slate-400">{{ ins.carrierName }}</span>
         </div>
         <button
@@ -699,9 +708,11 @@ const canForward = computed(() => forwardable.value.length > 0)
           class="border-b border-slate-100 last:border-b-0"
         >
           <header class="flex flex-wrap items-baseline gap-2 bg-slate-50/60 px-4 py-2">
-            <span v-if="t.carrierCode" class="rounded bg-slate-200 px-1.5 py-0.5 text-xs text-slate-700">
-              {{ t.carrierCode }}
-            </span>
+            <span
+              v-if="t.carrierCode"
+              class="cursor-help rounded bg-slate-200 px-1.5 py-0.5 text-xs text-slate-700"
+              :title="t.carrierName ?? t.carrierCode"
+            >{{ t.carrierCode }}</span>
             <span class="min-w-0 flex-1 truncate text-xs text-slate-600">{{ t.subject }}</span>
             <span class="text-xs text-slate-400">{{ fmtWhen(t.lastMessageAt) }}</span>
           </header>
@@ -791,9 +802,10 @@ const canForward = computed(() => forwardable.value.length > 0)
           การตอบกลับจะเข้าเคสนี้อัตโนมัติ พร้อมไฟล์แนบที่บริษัทส่งมา
         </p>
 
-        <!-- Template picker — bodies come from the DB (email_templates) with
-             {{variables}} interpolated from the case. -->
-        <label class="mt-4 block text-xs font-medium text-slate-500">แม่แบบอีเมล</label>
+        <!-- Template picker — opt-in, since the right template is usually
+             already applied on open. -->
+        <div v-if="showTemplatePicker || !askTemplateId" class="mt-4">
+        <label class="block text-xs font-medium text-slate-500">แม่แบบอีเมล</label>
         <select
           :value="askTemplateId"
           class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
@@ -823,6 +835,20 @@ const canForward = computed(() => forwardable.value.length > 0)
             ยังไม่มีแม่แบบในระบบ
           </span>
         </div>
+        </div>
+        <!-- Collapsed state: name the active template, offer to change it. -->
+        <div v-if="!showTemplatePicker && askTemplateId" class="mt-4 flex items-center gap-2 text-xs">
+          <i class="pi pi-file text-slate-400" />
+          <span class="text-slate-600">
+            {{ templatesStore.templates.find((t) => t.id === askTemplateId)?.label ?? 'แม่แบบ' }}
+          </span>
+          <button
+            type="button"
+            class="text-brand-600 hover:underline"
+            data-testid="change-template"
+            @click="showTemplatePicker = true"
+          >เปลี่ยน</button>
+        </div>
 
         <!-- One block per insurer: tick the carriers to ask, then tick which of
              THEIR contact groups receive it. Each carrier gets its own thread. -->
@@ -843,7 +869,7 @@ const canForward = computed(() => forwardable.value.length > 0)
                 :data-testid="`ask-insurer-${ins.carrierCode}`"
                 @change="toggleAskInsurer(ins.id)"
               />
-              <span class="font-medium text-slate-800">{{ ins.carrierCode }}</span>
+              <span class="cursor-help font-medium text-slate-800" :title="ins.carrierName">{{ ins.carrierCode }}</span>
               <span class="text-xs text-slate-400">{{ ins.carrierName }}</span>
               <span v-if="ins.askedAt" class="ml-auto rounded bg-slate-100 px-1.5 text-[10px] text-slate-500">
                 เคยส่งแล้ว
@@ -955,12 +981,15 @@ const canForward = computed(() => forwardable.value.length > 0)
           จะส่ง {{ chosenInsurers.length }} ฉบับ ถึง {{ totalRecipientCount }} อีเมล
         </p>
 
-        <label class="mt-3 block text-xs font-medium text-slate-500">สำเนาถึง (CC)</label>
-        <input
-          v-model="askForm.cc"
-          type="text"
-          class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
-        />
+        <div v-if="showCc">
+          <label class="mt-3 block text-xs font-medium text-slate-500">สำเนาถึง (CC)</label>
+          <input
+            v-model="askForm.cc"
+            type="text"
+            class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+            data-testid="ask-cc"
+          />
+        </div>
 
         <label class="mt-3 block text-xs font-medium text-slate-500">
           หัวข้อ <span class="text-rose-500">*</span>
@@ -978,9 +1007,36 @@ const canForward = computed(() => forwardable.value.length > 0)
           class="mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs focus:border-brand-400 focus:outline-none"
         />
 
-        <div class="mt-3">
-          <label class="block text-xs font-medium text-slate-500">ไฟล์แนบ</label>
+        <!-- Secondary controls: one icon row instead of four open panels.
+             Research on inbox composers is explicit that scheduling and
+             formatting belong behind icons, not beside the message. -->
+        <div class="mt-2 flex flex-wrap items-center gap-1 border-t border-slate-200 pt-2">
+          <button
+            type="button"
+            :class="['rounded px-2 py-1 text-xs', showAttachments ? 'bg-slate-200 text-slate-800' : 'text-slate-500 hover:bg-slate-100']"
+            data-testid="toggle-attachments"
+            @click="showAttachments = !showAttachments"
+          >
+            <i class="pi pi-paperclip mr-1 text-[10px]" />ไฟล์แนบ
+            <span v-if="askFiles.length" class="ml-0.5 font-medium">({{ askFiles.length }})</span>
+          </button>
+          <button
+            type="button"
+            :class="['rounded px-2 py-1 text-xs', showCc ? 'bg-slate-200 text-slate-800' : 'text-slate-500 hover:bg-slate-100']"
+            data-testid="toggle-cc"
+            @click="showCc = !showCc"
+          ><i class="pi pi-users mr-1 text-[10px]" />CC</button>
+          <button
+            type="button"
+            :class="['rounded px-2 py-1 text-xs', sendAt ? 'bg-amber-100 text-amber-800' : 'text-slate-500 hover:bg-slate-100']"
+            data-testid="toggle-schedule"
+            @click="showSchedule = !showSchedule"
+          >
+            <i class="pi pi-clock mr-1 text-[10px]" />{{ sendAt ? scheduleLabel : 'ตั้งเวลา' }}
+          </button>
+        </div>
 
+        <div v-if="showAttachments" class="mt-2">
           <!-- Re-attach a file already on the case, instead of re-uploading. -->
           <div v-if="caseFiles.length" class="mt-1 flex flex-wrap gap-1" data-testid="case-files">
             <button
@@ -1022,7 +1078,7 @@ const canForward = computed(() => forwardable.value.length > 0)
 
         <!-- Scheduled send (#6). Zoho owns the timer, so this survives a
              reload — unlike the old page's in-browser setTimeout. -->
-        <div class="mt-3">
+        <div v-if="showSchedule || sendAt" class="mt-2 rounded-lg bg-white p-2 ring-1 ring-slate-200">
           <div class="flex flex-wrap items-center gap-2">
             <label class="text-xs font-medium text-slate-500">เวลาส่ง</label>
             <button
@@ -1050,7 +1106,6 @@ const canForward = computed(() => forwardable.value.length > 0)
             >กำหนดเอง</button>
           </div>
           <input
-            v-if="showSchedule"
             v-model="sendAt"
             type="datetime-local"
             class="mt-1.5 rounded-lg border border-slate-200 px-2 py-1 text-xs focus:border-brand-400 focus:outline-none"
