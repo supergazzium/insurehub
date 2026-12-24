@@ -43,6 +43,15 @@ Schedule::command('premium:anniversary-reminders')
     ->timezone('Asia/Bangkok')
     ->withoutOverlapping();
 
+// ติดตามงาน — flag support cases that have gone stale (insurer silent, agent
+// silent, quotation held). The queue computes this on read, so this only adds
+// the durable "went quiet on this date" mark on the case timeline. 00:25,
+// after the policy transitions so status-derived ageing is accurate.
+Schedule::command('support:age-cases')
+    ->dailyAt('00:25')
+    ->timezone('Asia/Bangkok')
+    ->withoutOverlapping();
+
 // C-17 — daily shim-soak report. Sends a JSON line to the app log at
 // 00:30 so any monitoring/alerting can pick up "risk shim silent for
 // N days" as the ops signal for scheduling C-18's drop-columns

@@ -66,6 +66,11 @@ class SupportCase extends Model
         return $this->hasMany(SupportCaseEvent::class);
     }
 
+    public function chases(): HasMany
+    {
+        return $this->hasMany(SupportCaseChase::class);
+    }
+
     public function threads(): HasMany
     {
         return $this->hasMany(MailThread::class, 'support_case_id');

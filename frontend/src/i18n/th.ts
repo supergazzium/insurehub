@@ -65,7 +65,7 @@ export default {
       description: 'จัดการบัญชีผู้ใช้ บทบาท การเข้าสู่ระบบ และการเชิญสมาชิก',
     },
     tenantSettings: {
-      name: 'ตั้งค่าตัวแทน',
+      name: 'ตั้งค่าบริษัท',
       short: 'ตั้งค่าหน่วยงาน',
       description: 'โปรไฟล์หน่วยงาน รูปแบบค่าคอมมิชชั่น รอบจ่ายเงิน และบันทึกการตรวจสอบ',
     },
@@ -225,7 +225,7 @@ export default {
       forgot: 'ลืมรหัสผ่าน?',
       submit: 'เข้าสู่ระบบ',
       noAccount: 'ยังไม่มีบัญชี?',
-      register: 'ลงทะเบียนหน่วยงาน',
+      register: 'สมัครตัวแทน',
       orContinueWith: 'หรือเข้าสู่ระบบด้วย',
       mfaTitle: 'ยืนยันตัวตน 2 ขั้นตอน',
       mfaSubtitle: 'กรอกรหัส 6 หลักจากแอปยืนยันตัวตน',
@@ -251,6 +251,30 @@ export default {
       goStaff: 'เข้าสู่ระบบพนักงาน',
       areAgent: 'เป็นตัวแทน?',
       goAgent: 'เข้าสู่ระบบตัวแทน',
+      // Brand panel (AuthLayout). `staff` = internal IHOS copy; `agent` keeps
+      // the recruitment-focused copy.
+      brand: {
+        staff: {
+          title: 'IHOS · INSUREHUB OPERATING SYSTEM',
+          subtitle: 'One System. Every Connection.',
+          lead: 'แพลตฟอร์มกลางของ InsureHub เชื่อมต่อทีมงาน จัดการงาน และรวบรวมข้อมูลองค์กร เพื่อขับเคลื่อนทุกวันทำงานอย่างเป็นระบบ',
+          highlights: [
+            { title: 'Connected Workspace — เชื่อมทุกการทำงาน', desc: 'รวมงานจากทุกฝ่าย ให้ทีมทำงานร่วมกันได้ในพื้นที่เดียว' },
+            { title: 'Centralized Data — รวมข้อมูลไว้ที่เดียว', desc: 'จัดเก็บและเข้าถึงข้อมูลที่ใช้ทำงานอย่างเป็นระบบ' },
+            { title: 'Business Overview — เห็นภาพรวมองค์กร', desc: 'ติดตามงานและผลการดำเนินงาน เพื่อประกอบการตัดสินใจ' },
+          ],
+        },
+        agent: {
+          title: 'ยกระดับการบริหารหน่วยงานประกันภัยของคุณ',
+          subtitle: '',
+          lead: 'ระบบจัดการตัวแทน ลูกค้า กรมธรรม์ และค่าคอมมิชชั่นแบบครบวงจรในที่เดียว',
+          highlights: [
+            { title: 'รองรับโครงสร้าง MLM', desc: 'สายงานตัวแทนหลายชั้น คำนวณค่าคอมฯ แบบ differential override' },
+            { title: 'ปลอดภัยและตรวจสอบได้', desc: 'แยกข้อมูลรายหน่วยงาน บันทึกการตรวจสอบทุกการดำเนินการ' },
+            { title: 'รายงานครบวงจร', desc: 'ยอดขาย ค่าคอมฯ การจ่ายเงิน และผลการแนะนำ' },
+          ],
+        },
+      },
     },
     register: {
       title: 'ลงทะเบียนหน่วยงาน',

@@ -1,0 +1,383 @@
+# Campaign Module — Field Mapping (spec → real IHOS)
+
+Deliverable for step 2 of `04_AI_Implementation.md`: *"ทำตารางจับคู่ field จริงพร้อมชื่อไฟล์ต้นทาง … ใช้ข้อมูลเดิม ห้ามสร้าง master data ใหม่หรือสมมติค่าสถานะจริง"*.
+
+Every row below is verified against the live local database (`insurehub`, 21,820 policies / 707 agents / 941 products, dump of 2026-12-23) **and** the migration or service that owns the column. Counts are the evidence — where a spec field has no usable column, that is stated rather than guessed.
+
+Source spec files: `IHOS_Campaign_Spec_V2.docx`, `02_Technical_Spec.md`, `03_Test_Cases.xlsx`, `04_AI_Implementation.md` (in `~/Desktop/insurehub-feedback/Campaign Creator Function - Ihos/`).
+
+---
+
+## 0. Summary of decisions
+
+| # | Question | Decision | Why |
+|---|---|---|---|
+| D1 | Job dedupe key | **`policies.id`** | `job_no` present on 19/21,820 rows (0.09%) |
+| D2 | Premium metric (เบี้ยรวมภาษีอากร) | **`policies.total_premium_paid`**, fallback `annual_premium` | documented as authoritative gross = net+VAT+อากร; payment-level `net_amount` only 3.7% populated |
+| D3 | "ชำระแล้ว" (paid) | **`PremiumDue::forPolicy()` → status ∈ {`paid`,`overpaid`,`legacy_settled`}** | no stored payment status exists; must not use `amount > 0` |
+| D4 | "อนุมัติแล้ว" (approved) | **`status` ∈ approved-or-later, timing from `approved_date` (date only)** | `underwritingApproved` event exists in code but **0 rows** in live data |
+| D5 | Agent Level filter | **`agents.level`** (not `rank_id`) | `level` 707/707 populated; `rank_id` 4/707 |
+| D6 | Product match | **`policies.product_id` OR `policy_riders.product_id`** | 1,593 policies carry ฿44.9M rider premium |
+| D7 | Timezone | **explicit `'Asia/Bangkok'` per call** | `config/app.php` is `UTC`; house pattern already does this |
+| D8 | Selling agent | **`policies.writing_agent_id`** | 21,820/21,820 populated |
+| **D9** | **วันที่แจ้งงาน (submitted date)** | **`policies.create_date` — NOT `app_date`** | **`app_date == approved_date` on 21,013/21,014 rows; it is an approval date** |
+
+---
+
+## 1. Campaign → policy (งาน) field mapping
+
+The qualification engine needs seven facts about a policy. This is where each comes from.
+
+| Spec concept | Real column / call | Source | Coverage | Notes |
+|---|---|---|---|---|
+| เลขที่งาน (job identity) | **`policies.id`** | — | 100% | See D1. `job_no` is display-only. |
+| display job number | `policies.job_no` → fallback `policy_no` → `application_no` | `2027_02_20_000100_add_job_no_to_policies.php` | 19 / 18,872 / 21,820 | render first non-null |
+| รหัสตัวแทน (credited agent) | `policies.writing_agent_id` → `agents.agent_code` | `2026_06_30_000500_create_policies.php:28` | 21,820 (100%) | D8. Nullable since `2027_02_15_000400` **only** so wizard autosave can persist a partial draft before the agent picker; drafts are excluded by §3 anyway, so no qualifying policy can have a null agent. Engine should still guard. |
+| วันที่แจ้งงาน (submitted date) | **`policies.create_date`** (date) | `2027_01_01_000100:29` | **21,806 (99.9%)** | the `date_basis='submitted'` field. **NOT `app_date`** — see §1.1 |
+| วันที่เริ่มคุ้มครอง (coverage start) | `policies.effective_date` (date) | `:35` (Access `Coverage_start`) | 21,494 (98.5%) | the `date_basis='coverage'` field |
+| สถานะอนุมัติ | `policies.status` + `approved_date` | `:81`, `2027_03_14_000100` | 21,017 have `approved_date` | D4. `app_date` is a legacy **alias of this**, not a submission date |
+| สถานะชำระ | `PremiumDue::forPolicy($policy)` | `app/Services/Policy/PremiumDue.php:118` | derived | D3 |
+| ยอดรวมภาษีอากร | `policies.total_premium_paid` | `:54` | 21,612 (99.0%) | D2 |
+| สถานะยกเลิก | `policies.status='cancelled'` + `cancel_status` | `:108` | 856 cancelled | `cancel_status` ∈ {`Cancel` 660, `Reject` 3} |
+| ผลิตภัณฑ์ | `policies.product_id` + `policy_riders.product_id` | `:27`, `policy_riders` | 100% / 2,471 riders | D6 |
+
+### 1.1 ⚠️ `app_date` is NOT the submission date — it is the approval date
+
+The most dangerous trap in this mapping. The name suggests "application date"; the semantics are the opposite.
+
+`2027_03_31_000300_backfill_approved_date_from_app_date.php` documents the source-system meaning verbatim:
+
+> *"The Source Access DB uses two business dates on an application:*
+> *`Create_date` = the date the application was created → **วันที่สมัคร***
+> *`App_date` = the date the policy was approved → **วันที่อนุมัติ***
+> *… but the APP read the wrong columns: it showed `app_date` as วันที่สมัคร. The UI fix now binds วันที่สมัคร → `create_date` and วันที่อนุมัติ → `approved_date`."*
+
+The frontend already agrees — `frontend/src/api/policies.ts:48`: *"วันที่สมัคร = create_date (Access Create_date)"*, `:50`: *"วันที่อนุมัติ = approved_date"*.
+
+Live data confirms it beyond doubt:
+
+| check | result |
+|---|---|
+| `app_date = approved_date` | **21,013 / 21,014 rows** |
+| `create_date` populated | 21,806 (99.9%) |
+| `app_date` populated | 21,014 (96.3%) |
+| `create_date = app_date` | only 11,788 (54%) |
+
+So `app_date` is effectively a legacy duplicate of `approved_date`. **Using it as วันที่แจ้งงาน would make the campaign's "submitted date" basis silently identical to its approval date**, collapsing the distinction the spec's radio button exists to express, and breaking TC-15 / TC-30 / TC-32.
+
+**Decision: `date_basis='submitted'` → `policies.create_date`.** Note `i18n/th.ts:1892` still labels the key `appDate: 'วันที่สมัคร'` — a stale label, not a contradiction of the column semantics.
+
+### Columns the spec asked for that DO NOT exist
+
+| Spec field | Reality | Consequence |
+|---|---|---|
+| `paid_at` (timestamp) | no such column. Payment timing = `policy_payments.payment_date` (**date**) or `policy_events.occurred_at` where `type='premiumPaid'` (**datetime**, 809 rows, 0 at midnight → real time-of-day) | `cutoff_at` must compare `MIN(payment_date)` as a date, or join `policy_events` for datetime precision. See §4. |
+| `approved_at` (timestamp) | `approved_date` is a **DATE**. `underwritingApproved` **is** still a live transition verb (`PolicyEventController.php:48`, `submitted→approved`) and writes a `policy_events` row with a true datetime `occurred_at` — but **0 such rows exist in live data** (all 21,801 legacy policies were backfilled via `approved_date`/`app_date`, never via the event). `approvalUpdated` (3 rows) is a separate column-change audit written by `PolicyObserver`. | For policies approved **through the UI from now on**, datetime precision is available via `policy_events`. For all historical data it is not. **Engine must use `approved_date` (date) as the portable rule**, optionally refining with the event when present. TC-33 therefore enforces at date granularity for approvals. |
+| policy-level "paid" flag | none — `policies.status` has no `paid` value (verified: `draft, quotation, submitted, approved, issued, active, expired, cancelled`) | must call the service, D3 |
+
+---
+
+## 2. D2 — the premium metric (the money decision)
+
+**Chosen: `policies.total_premium_paid`.**
+
+`PremiumDue::due()` documents this column verbatim (`PremiumDue.php:76-78`):
+
+> *"total_premium_paid, when present, is the AUTHORITATIVE gross of the bill — it is net + VAT + อากรแสตมป์ as saved by the wizard (and by the legacy import). It must be used as-is; the อากร is already baked in."*
+
+That is exactly TC-10 (net 10,000 + tax/duty 750 → accumulate 10,750, never re-add tax). Verified arithmetically on live data:
+
+```
+rows with total_premium_paid > 0 .................. 21,612
+  |total − (net+vat+duty)| ≤ ฿1.00 ................ 21,131  (97.8%)
+  |total − annual_premium| ≤ ฿1.00 ................ 21,105  (97.7%)
+```
+
+### Why NOT `annual_premium`
+
+507 policies have `annual_premium` materially larger than `total_premium_paid` — on these `annual_premium == main_premium` while `total_premium_paid == net+vat+duty`:
+
+| id | annual_premium | main_premium | net_premium | vat | duty | total_premium_paid |
+|---|---|---|---|---|---|---|
+| 18817 | 4,078,666 | 4,078,666 | 2,878,125 | 0 | 11,513 | 2,889,638 |
+| 12339 | 2,307,224 | 2,307,224 | 1,574,660 | 0 | 40 | 1,574,700 |
+| 12772 | 672,300 | 672,300 | 241,080 | 0 | 20 | 241,100 |
+
+Total absolute divergence **฿8,464,302** (max single row ฿1,189,028). Using `annual_premium` would overstate campaign totals on these rows. Note this repo already fixed a defect of exactly this family (`bug-annual-premium-ui-create`, PR #71/#77).
+
+### Why NOT `policy_payments.net_amount`
+
+| | rows |
+|---|---|
+| `policy_payments` total | 21,513 |
+| with `net_amount` | **799 (3.7%)** |
+| with `vat_amount` | 818 |
+| with `duty_amount` | 704 |
+
+A payment-sum metric reads ฿0 for 96% of history. It is also the wrong semantic: the campaign target is "sell this much", not "collect this much" — and `net_amount` deliberately *excludes* VAT/duty (`PolicyPaymentService.php:93-97`: อากร + VAT "are recorded for the receipt only and never enter commission"), which contradicts the spec's *รวมภาษีและอากรแล้ว*.
+
+### Resolution rule
+
+```
+gross_satang = round(100 * COALESCE(
+    NULLIF(policies.total_premium_paid, 0),
+    policies.annual_premium,
+    0
+))
+```
+
+Store in satang (integer) per `02_Technical_Spec.md` §1. Riders need no separate addition — verified `annual_premium = main_premium + Σ rider.premium`:
+
+| policy | annual_premium | main_premium | Σ rider premium |
+|---|---|---|---|
+| 86 | 29,360 | 5,420 | 23,940 |
+| 1312 | 25,611 | 786 | 24,825 |
+| 1357 | 46,583 | 1,676 | 44,907 |
+
+**Open for confirmation:** 208 policies have neither `total_premium_paid` nor a usable `annual_premium`. Proposal: treat as `gross_satang = 0` and mark `campaign_jobs.reason = 'no_premium_figure'` so they are auditable rather than silently dropped.
+
+---
+
+## 3. D3 — definition of "ชำระแล้ว"
+
+There is **no stored payment status**. `PolicyPaymentService::paymentStatus()` (`app/Services/Policy/PolicyPaymentService.php:34-50`) derives it from the state built by `PremiumDue::forPolicy()`:
+
+| returned status | condition | counts as paid for a campaign? |
+|---|---|---|
+| `legacy_settled` | `imported_from_legacy` AND zero payment rows | **YES** — see below |
+| `unknown` | `due ≤ 0 AND paid ≤ 0` | no |
+| `overpaid` | `outstanding < −1.0` | **YES** |
+| `paid` | `outstanding ≤ 1.0` | **YES** |
+| `partial` | `paid > 0 AND outstanding > 1.0` | **NO** ← this is the state `04` step 3 warns about |
+| `unpaid` | `paid = 0` | no |
+
+`partial` is real and reachable — this is precisely why *"ห้ามตีความว่ายอดรับชำระมากกว่า 0 เท่ากับชำระแล้ว"*. Tolerance is ±฿1.00.
+
+### legacy_settled
+
+21,801 of 21,820 policies are legacy imports. `PremiumDue::legacySettled()` (`:108`) treats a legacy policy with **zero** payment rows as fully paid (`paid := due`). For campaigns this is harmless in practice — those policies all predate any campaign and will fail the `joined_at ≤ create_date` gate anyway — but the engine must still accept the status rather than crash on it.
+
+### Installments
+
+`policy_installments.status` ∈ {`pending`,`partial`,`paid`} **is** stored (`2027_03_11_000100:38`). Only 2 installment policies exist today.
+**Open decision:** for a ผ่อน policy, does "ชำระแล้ว" mean first งวด collected, or schedule fully settled? Recommendation: **fully settled** (`PremiumDue` status `paid`), consistent with the non-installment rule and with the spec's "ชำระเงินแล้ว" wording. Low data impact now, but it must be written down before the engine ships.
+
+### Exclusions (spec: ตัดงานร่าง ถูกปฏิเสธ หรือยกเลิก)
+
+```
+status NOT IN ('draft','quotation','submitted','cancelled','rejected')
+AND policies.deleted_at IS NULL
+```
+Live: 83 draft, 5 quotation, 59 submitted, 856 cancelled. `Policy::DEAD_STATUSES = ['cancelled','rejected']` already exists — reuse it.
+
+Voided payments are excluded automatically: `PremiumDue::PAID_TOTAL_SQL` filters `voided_at IS NULL`, and endorsement-adjustment rows are tracked on a separate track.
+
+---
+
+## 4. D4/D7 — time semantics
+
+`config/app.php:68` is **`'timezone' => 'UTC'`**, but the spec requires every boundary in Asia/Bangkok (ใช้เวลาไทย). A 7-hour error would break TC-24, TC-33 and TC-34.
+
+The house pattern already in use (`CommissionPayoutService.php:136-139`) is exactly right and should be copied:
+
+```php
+CarbonImmutable::parse($from, 'Asia/Bangkok')->startOfDay()          // inclusive start
+CarbonImmutable::parse($to,   'Asia/Bangkok')->addDay()->startOfDay() // end_exclusive
+```
+
+| Spec term | Computation |
+|---|---|
+| campaign window | `[start_date 00:00 ICT, end_date+1 00:00 ICT)` |
+| `end_exclusive` | `end_date->addDay()->startOfDay()` in ICT |
+| `cutoff_at` | `end_exclusive + 30 calendar days` — **not** +30 then +30 again |
+| join gate | `joined_at ≤ submitted_at < end_exclusive` |
+
+Worked example from the spec (ends 31 Jan 2027): wait window 1 Feb – 2 Mar, settlement begins 3 Mar 00:00 ICT. Redeem at 2 Mar 23:59 ICT is valid (TC-34).
+
+### Date-precision caveat
+
+`create_date`, `effective_date`, `approved_date` and `payment_date` are **DATE** columns — no time-of-day. Consequences:
+
+- `joined_at ≤ create_date` compares a timestamp to a date. Rule: cast `create_date` to **start of that day in ICT**. A policy filed on the same calendar day the agent joined therefore counts (satisfies TC-31 "แจ้งตรงเวลา Join → นับ 1 ครั้ง"; a stricter reading would reject it — **flagging as an open decision**, as same-day is the ambiguous case).
+- TC-33 (approve/pay at exactly 00:00 on day 31) is enforceable at **date** granularity for approvals: `approved_date < cutoff_date`. Datetime precision exists only for payments, via `policy_events.occurred_at` where `type='premiumPaid'` (809 rows, all with real time-of-day).
+
+### The UTC/ICT storage split (verified)
+
+Two different storage conventions coexist, and mixing them is the subtle bug:
+
+| kind | columns | stored as |
+|---|---|---|
+| business dates | `create_date`, `effective_date`, `approved_date`, `payment_date`, `expiry_date` | **timezone-free DATE**, holding the Thai business date as entered |
+| audit timestamps | `policy_events.occurred_at`, `created_at`, `settled_at`, `voided_at` | **UTC** (written with bare `now()`) |
+
+A payment recorded 00:00–07:00 Bangkok lands on the **previous UTC date**. Any comparison of a Bangkok-derived date string against a UTC timestamp column mis-buckets a ~7-hour band every day. Always convert first:
+`CarbonImmutable::parse($date, 'Asia/Bangkok')->startOfDay()` → absolute instant, then compare.
+
+Also note `App\Support\ThaiDate` calls `Carbon::parse()` with **no timezone argument** — safe for DATE columns, but it will render the wrong Thai day if handed a UTC timestamp. Use it only for the date columns.
+
+---
+
+## 5. D5 — Agent Level (reverses the obvious choice)
+
+The spec: *"Agent Level — ดึงค่าจากข้อมูลระดับตัวแทนใน IHOS, เลือกหลายระดับ"*. Two columns exist.
+
+| column | populated | values |
+|---|---|---|
+| `agents.level` varchar(4) | **707 / 707 (100%)** | `l1`=704, `l2`=1, `l4`=1, `l5`=1 |
+| `agents.rank_id` → `ranks` | **4 / 707 (0.6%)** | 10 ranks seeded (`Lv1`–`Lv10`) |
+
+`2027_02_01_000300`'s comment says `rank_id` is the MGM/commission source of truth and `level` is legacy — **but the backfill never populated it**. Filtering on `rank_id` today would return almost no agents.
+
+**Decision: filter on `agents.level`**, display the label from `ranks` where `ranks.code = UPPER(level)` when a match exists. Revisit if/when `rank_id` gets backfilled. Note the real-world consequence: with 704/707 agents at `l1`, the Level filter is nearly inert today and **agent-code search is the primary audience tool**.
+
+Other audience fields (all on `agents`, `2026_06_30_000400`):
+
+| Spec | Column | Coverage |
+|---|---|---|
+| รหัสตัวแทน | `agent_code` varchar(16), unique per tenant | 100% |
+| ชื่อ | `name` | 100% |
+| เบอร์โทร (gated by `campaign.contact.view`) | `phone` varchar(32), also `tel_phone` | 683 / 707 (96.6%) |
+| active | `active` | 707 all active |
+
+Partial-code search must preserve leading zeros and trim — `agent_code` is a string (`AG200000` format), so `LIKE '%code%'` is safe.
+
+---
+
+## 6. D6 — product matching
+
+Campaign stores a product set; a policy qualifies if **any** of its products is in that set.
+
+| Source | Column | Coverage |
+|---|---|---|
+| main product | `policies.product_id` → `products` | 21,820 (100%) |
+| rider products | `policy_riders.product_id` (nullable) | 2,471 / 2,483 rider rows, across 1,593 policies |
+
+Riders carry their own `premium` (฿44.9M total) and that premium is **already inside** `annual_premium`/`total_premium_paid` (§2). So:
+
+- **Match** on `product_id ∈ campaign_products` OR `EXISTS(rider WHERE rider.product_id ∈ campaign_products AND rider.deleted_at IS NULL)`.
+- **Do not** sum rider premium separately — it would double-count.
+- **Open decision:** if a campaign targets only a rider's product, should the *whole* policy gross count, or only the rider's share? Recommendation: **whole policy gross** (simpler, matches "งานเดียวนับเบี้ยรวมครั้งเดียว" in §04 of the Word spec). Worth confirming — it is the one place where a campaign could over-credit.
+
+Product filter dropdown (spec: "เลือกประเภทเพื่อกรอง"):
+
+| Field | Column | Coverage |
+|---|---|---|
+| canonical type | `products.product_type_id` → `product_types` (28 rows) | **940 / 941 (99.9%)** |
+| legacy strings | `products.type`, `category`, `sub_category`, `sub_category_2`, `main_rider` | `type` 941 |
+
+Use `product_type_id`. 941 active products, so Select-All-across-pages (spec requirement) must be a server-side "select all matching filter", not a client-side page loop.
+
+---
+
+## 7. Tenancy
+
+Every table involved carries `tenant_id` (`policies:19`, `agents:17`, `products:62`). One tenant exists today (id 1).
+
+**Critical: `EnsureTenant` does not scope anything.** It is purely a gate (`app/Http/Middleware/EnsureTenant.php:17-28` — 401 if unauthenticated, 403 if `tenant_id` is null and not super_admin). Its own docblock says *"controllers scope by `$user->tenant_id` directly."* There is **no `BelongsToTenant` trait and no global tenant scope anywhere** — the only `addGlobalScope` in the app filters `voided_at`, not tenant.
+
+Scoping is manual, via `ApiController`:
+- `ApiController.php:14` `tenantId(Request)` → `(int) $request->user()->tenant_id`
+- `ApiController.php:20` `scopeTenant(Builder, Request)` → `->where('tenant_id', …)`
+- plus a per-controller `authorizeTenant()` on every single-resource route (~10 controllers each carry their own copy, e.g. `PolicyController.php:1003`)
+
+**Forget the `where` and you leak cross-tenant data.** Every campaign list query must call `scopeTenant()`; every `{campaign}` route must call `authorizeTenant()`.
+
+Note `ranks` has **no `tenant_id`** — it is global reference data shared across tenants. Policy child tables (`policy_riders`, `policy_events`, `policy_payments`) also have none; they scope through `policy_id → policies.tenant_id`.
+
+All nine campaign tables must carry `tenant_id` with cascade delete, and every uniqueness constraint from `02_Technical_Spec.md` §2 must be **tenant-scoped**:
+
+| Spec constraint | Must become |
+|---|---|
+| `campaigns` code | `unique(tenant_id, campaign_code)` |
+| `unique(campaign_id, product_id)` | as-is (campaign_id already implies tenant) |
+| `unique(campaign_id, agent_id)` | as-is — on `campaign_audiences`, `campaign_participants`, `campaign_progress`, `campaign_redemptions` |
+| `unique(campaign_id, job_id)` | **`unique(campaign_id, policy_id)`** per D1 |
+
+---
+
+## 8. Agent-portal binding
+
+| Need | Reality |
+|---|---|
+| agent login | same `users` table + `auth:sanctum`; `users.agent_id` FK. **679 / 687 users linked to an agent** |
+| agent identity on request | `auth()->user()->agent_id` — **never** from request body (spec: "ใช้รหัสตัวแทนจาก session เท่านั้น") |
+| route prefix | `me/campaigns` (house style), not the spec's `/agent/campaigns` |
+| authorization model | ownership-based, **no** `campaign.*` permissions — mirrors `MeSupportCaseController` (`routes/api.php:102-104`: *"agents hold none of the staff support_cases.* permissions by design"*) |
+| frontend route name | **must** be `portal-*` — `router/index.ts:291-298` hard-locks agents to `portal-*` routes |
+
+This directly satisfies TC-28 (agent calling an admin API must be refused with no data).
+
+---
+
+## 9. Reusable primitives (no new master data)
+
+| Campaign need | Existing asset |
+|---|---|
+| 24 permission codes | `app/Rbac/PermissionCatalog.php` + `RbacPermissionSeeder` (grant by `where('module','campaigns')`) + `AccessControl.vue` matrix |
+| permission check | `Gate::authorize('campaigns.x')` first line of each controller method |
+| state machine | clone `app/Support/SupportCaseStatus.php` (const states + `TRANSITIONS` + `canTransition`) |
+| per-entity audit trail | clone `support_case_events` pattern → `campaign_events` (service writes a row on every mutation) |
+| campaign code allocator | clone `app/Support/SupportCaseNumbering.php`; for collision-safety use the `Tenant::lockForUpdate()` mutex from `RenewalNoticeController.php:70` |
+| quota reservation | **nothing to reuse — new build.** Needs `SELECT … FOR UPDATE` on the campaign row + `reserved_count` increment in one transaction |
+| follow-up / call log | clone `renewal_followups` (`channel`, `result`, `note`, `next_followup_at` + index) |
+| CSV export | `streamDownload` + `fputcsv` + UTF-8 BOM — `CommissionPayoutController.php:583` |
+| Thai dates | `App\Support\ThaiDate` (Buddhist-era display), `App\Services\Format\BahtText` |
+
+---
+
+## 10. Open decisions requiring sign-off
+
+Ordered by money-risk.
+
+1. **Rider-only product match** (§6) — whole policy gross vs rider share. Recommendation: whole gross.
+2. **ผ่อน "paid" definition** (§3) — first งวด vs fully settled. Recommendation: fully settled.
+3. **Same-day join** (§4) — policy filed on the join date: count or not. Recommendation: count (start-of-day ICT), matches TC-31.
+4. **TC-33 approval precision** (§4) — approvals have date-only granularity; accept date-level enforcement, or add an `approved_at` datetime column.
+5. **Policies with no premium figure** (§2, 208 rows) — `gross_satang = 0` + audit reason, vs hard-exclude. Recommendation: the former.
+6. **`overpaid` / `legacy_settled` count as paid** (§3) — recommendation: yes for both.
+
+---
+
+## 11. Verification queries
+
+Re-runnable against any environment to re-measure coverage before building:
+
+```sql
+-- D1: job_no is unusable as a key
+SELECT COUNT(*) total, SUM(job_no IS NOT NULL) has_job_no FROM policies;
+
+-- D2: gross identity holds
+SELECT SUM(ABS(total_premium_paid-(COALESCE(net_premium,0)+COALESCE(vat,0)+COALESCE(duty_stamp,0)))<=1.00) ok,
+       COUNT(*) rows_with_total FROM policies WHERE total_premium_paid>0;
+
+-- D2: annual_premium divergence (would overstate totals)
+SELECT COUNT(*) n, ROUND(SUM(ABS(total_premium_paid-annual_premium)),2) abs_diff
+FROM policies WHERE total_premium_paid>0 AND ABS(total_premium_paid-COALESCE(annual_premium,0))>1.00;
+
+-- D2: payment-level tax split is mostly empty
+SELECT COUNT(*) n, SUM(net_amount IS NOT NULL) has_net FROM policy_payments;
+
+-- D5: level vs rank_id
+SELECT COUNT(*) n, SUM(rank_id IS NOT NULL) has_rank, SUM(level IS NOT NULL) has_level FROM agents;
+
+-- D6: riders carry products and premium
+SELECT COUNT(*) rider_rows, COUNT(DISTINCT policy_id) policies,
+       SUM(product_id IS NOT NULL) with_product, ROUND(SUM(premium),2) premium_total
+FROM policy_riders WHERE deleted_at IS NULL;
+
+-- §1: no 'paid' status exists on policies
+SELECT status, COUNT(*) n FROM policies GROUP BY status ORDER BY n DESC;
+
+-- D9: app_date is an APPROVAL date, not a submission date
+SELECT COUNT(*) total,
+       SUM(create_date IS NOT NULL) has_create,
+       SUM(app_date IS NOT NULL)    has_app,
+       SUM(app_date = approved_date) app_eq_approved,   -- expect ≈ has_app
+       SUM(create_date = app_date)   create_eq_app      -- expect ≈ half
+FROM policies;
+
+-- D4: no approval events exist in live data
+SELECT COUNT(*) FROM policy_events WHERE type='underwritingApproved';  -- 0
+```
+
+Measured 2026-12-24 against local `insurehub` (dump 2026-12-23).

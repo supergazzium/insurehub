@@ -117,6 +117,12 @@ class SupportCaseMailService
 
         $this->linkAttachments($case, $message, $attachments);
 
+        // Snapshot BEFORE the update: a first ask is not a chase.
+        $wasAlreadyAsked = (string) $insurer->state === 'asked' && $insurer->asked_at !== null;
+        $daysWaited = $insurer->asked_at !== null
+            ? (int) $insurer->asked_at->copy()->startOfDay()->diffInDays(now()->startOfDay())
+            : null;
+
         $insurer->update([
             'state' => 'asked',
             'asked_at' => now(),
@@ -140,12 +146,19 @@ class SupportCaseMailService
                 $userId,
                 'ส่งอีเมลขอใบเสนอราคาถึงบริษัทประกันแล้ว',
             );
-        } elseif ((string) $case->status === SupportCaseStatus::REQUESTING) {
-            // Already requesting — re-chasing an insurer restarts the clock so
-            // the case doesn't keep showing as overdue for a chase we just did.
-            $case->loadMissing('tenant');
-            $this->cases->applyDefaultNextAction($case);
-            $case->save();
+        } elseif ((string) $case->status === SupportCaseStatus::REQUESTING && $wasAlreadyAsked) {
+            // Re-sending to an insurer we already asked IS a chase — log it so
+            // "ทวง N ครั้ง" counts email alongside phone/LINE. recordChase also
+            // restarts the follow-up clock.
+            $this->cases->recordChase(
+                $case,
+                'insurer',
+                'email',
+                'ส่งอีเมลติดตามซ้ำ: '.$subject,
+                (int) $insurer->carrier_id,
+                $userId,
+                $daysWaited,
+            );
         }
 
         return $message;

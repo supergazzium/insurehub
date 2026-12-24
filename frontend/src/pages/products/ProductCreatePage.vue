@@ -610,7 +610,7 @@ function cancel(): void {
             </label>
           </div>
         </FormField>
-        <FormField label="Carrier" required class="col-span-2" error-key="carrierId" :errors="fieldErrors"
+        <FormField label="บริษัทประกัน" required class="col-span-2" error-key="carrierId" :errors="fieldErrors"
           :hint="form.insureType === '' ? 'Pick an insurance type first.' : (form.carrierId && form.code ? `Product code will be ${form.code}` : undefined)">
           <select v-model="form.carrierId" :disabled="form.insureType === ''"
             class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:border-brand-400 disabled:bg-slate-50 disabled:text-slate-400">

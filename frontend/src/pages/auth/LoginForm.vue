@@ -248,15 +248,11 @@ onMounted(async () => {
         {{ t('auth.login.noAccount') }}
         <RouterLink to="/register-agent" class="text-brand-600 hover:text-brand-700 font-medium ml-1">{{ t('auth.login.register') }}</RouterLink>
       </p>
-      <p class="text-center text-xs text-slate-400 mt-4">
-        <template v-if="variant === 'agent'">
-          {{ t('auth.login.notAgent') }}
-          <RouterLink to="/login" class="text-brand-600 hover:text-brand-700 ml-1">{{ t('auth.login.goStaff') }}</RouterLink>
-        </template>
-        <template v-else>
-          {{ t('auth.login.areAgent') }}
-          <RouterLink to="/agent/login" class="text-brand-600 hover:text-brand-700 ml-1">{{ t('auth.login.goAgent') }}</RouterLink>
-        </template>
+      <!-- Staff page cross-links to the agent login; the agent page does NOT
+           surface a link to the internal login (internal is link-only). -->
+      <p v-if="variant === 'staff'" class="text-center text-xs text-slate-400 mt-4">
+        {{ t('auth.login.areAgent') }}
+        <RouterLink to="/agent/login" class="text-brand-600 hover:text-brand-700 ml-1">{{ t('auth.login.goAgent') }}</RouterLink>
       </p>
     </div>
 

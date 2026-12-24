@@ -267,6 +267,146 @@ class SupportCaseFollowUpTest extends TestCase
         $this->assertNotNull($sent->id);
     }
 
+    // ── P3: the chase log (ทวง) ──────────────────────────────────────────
+
+    public function test_a_phone_chase_is_logged_and_counted(): void
+    {
+        $case = $this->makeCase(['owner_user_id' => $this->user->id]);
+
+        $res = $this->postJson("/api/v1/support-cases/{$case->id}/chases", [
+            'target' => 'insurer',
+            'channel' => 'phone',
+            'note' => 'โทรตามแล้ว',
+        ])->assertOk();
+
+        // Phone/LINE chases were invisible before — only email left a trace.
+        $this->assertSame(1, $res->json('data.chaseCount'));
+        $this->assertNotNull($res->json('data.lastChasedAt'));
+        $this->assertSame('phone', $res->json('data.chases.0.channel'));
+        $this->assertDatabaseHas('support_case_events', [
+            'support_case_id' => $case->id, 'type' => 'chased',
+        ]);
+    }
+
+    public function test_chasing_restarts_the_follow_up_clock(): void
+    {
+        $case = $this->makeCase([
+            'status' => SupportCaseStatus::SENT_TO_AGENT,
+            'owner_user_id' => $this->user->id,
+            'status_changed_at' => now()->subDays(9),
+            'next_action_due' => now()->subDays(4)->toDateString(),
+        ]);
+
+        $res = $this->postJson("/api/v1/support-cases/{$case->id}/chases", [
+            'target' => 'agent', 'channel' => 'line', 'note' => 'ทักไลน์แล้ว',
+        ])->assertOk();
+
+        // The due date must move forward; otherwise the queue keeps nagging
+        // for a chase that was just done.
+        $this->assertGreaterThanOrEqual(
+            now()->toDateString(),
+            (string) $res->json('data.nextActionDue'),
+        );
+        // The snapshot records how long we had waited at the time.
+        $this->assertSame(9, $res->json('data.chases.0.daysWaiting'));
+    }
+
+    public function test_an_unknown_channel_is_rejected(): void
+    {
+        $case = $this->makeCase();
+
+        $this->postJson("/api/v1/support-cases/{$case->id}/chases", [
+            'target' => 'insurer', 'channel' => 'telepathy',
+        ])->assertStatus(422)->assertJsonValidationErrors('channel');
+    }
+
+    // ── P4: งานของฉันวันนี้ ───────────────────────────────────────────────
+
+    public function test_my_work_buckets_by_urgency(): void
+    {
+        // Mine + stale → overdue.
+        $this->makeCase([
+            'status' => SupportCaseStatus::SENT_TO_AGENT,
+            'owner_user_id' => $this->user->id,
+            'status_changed_at' => now()->subDays(9),
+        ]);
+        // Mine + due today.
+        $this->makeCase([
+            'status' => SupportCaseStatus::REQUESTING,
+            'owner_user_id' => $this->user->id,
+            'next_action_due' => now()->toDateString(),
+        ]);
+
+        $res = $this->getJson('/api/v1/support-cases/my-work')->assertOk();
+        $this->assertSame(1, $res->json('meta.counts.overdue'));
+        $this->assertSame(1, $res->json('meta.counts.today'));
+        $this->assertSame((string) $this->user->id, $res->json('meta.ownerUserId'));
+    }
+
+    public function test_my_work_includes_unassigned_but_excludes_other_owners(): void
+    {
+        $other = User::query()->create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'คนอื่น',
+            'email' => 'other-'.uniqid().'@insurehub.test',
+            'password' => bcrypt('secret'),
+            'role' => 'sales_support',
+            'role_id' => Role::query()->where('key', 'sales_support')->value('id'),
+        ]);
+        $this->makeCase(['customer_name' => 'ไม่มีเจ้าของ']);               // unassigned
+        $this->makeCase(['customer_name' => 'ของคนอื่น', 'owner_user_id' => $other->id]);
+
+        $res = $this->getJson('/api/v1/support-cases/my-work')->assertOk();
+        $names = [];
+        foreach ($res->json('data') as $bucket) {
+            foreach ($bucket as $row) {
+                $names[] = $row['customerName'];
+            }
+        }
+        // Unassigned work belongs to nobody yet, so it must be visible.
+        $this->assertContains('ไม่มีเจ้าของ', $names);
+        $this->assertNotContains('ของคนอื่น', $names);
+    }
+
+    public function test_my_work_excludes_terminal_cases(): void
+    {
+        $this->makeCase(['status' => SupportCaseStatus::WON, 'owner_user_id' => $this->user->id]);
+        $this->makeCase(['status' => SupportCaseStatus::LOST, 'owner_user_id' => $this->user->id]);
+
+        $res = $this->getJson('/api/v1/support-cases/my-work')->assertOk();
+        $this->assertSame(0, array_sum($res->json('meta.counts')));
+    }
+
+    // ── P5: the ageing sweep ─────────────────────────────────────────────
+
+    public function test_the_ageing_command_marks_a_stale_case_once_per_day(): void
+    {
+        $case = $this->makeCase([
+            'status' => SupportCaseStatus::SENT_TO_AGENT,
+            'owner_user_id' => $this->user->id,
+            'status_changed_at' => now()->subDays(9),
+        ]);
+
+        $this->artisan('support:age-cases')->assertSuccessful();
+        $this->assertSame(1, $case->events()->where('type', 'aged')->count());
+
+        // Re-running must not spam the timeline.
+        $this->artisan('support:age-cases')->assertSuccessful();
+        $this->assertSame(1, $case->events()->where('type', 'aged')->count());
+    }
+
+    public function test_the_ageing_command_ignores_healthy_cases(): void
+    {
+        $case = $this->makeCase([
+            'status' => SupportCaseStatus::REQUESTING,
+            'owner_user_id' => $this->user->id,
+            'next_action_due' => now()->addDays(3)->toDateString(),
+        ]);
+
+        $this->artisan('support:age-cases')->assertSuccessful();
+        $this->assertSame(0, $case->events()->where('type', 'aged')->count());
+    }
+
     // ── P2: the next action is set automatically ─────────────────────────
 
     public function test_creating_a_case_seeds_the_next_action(): void

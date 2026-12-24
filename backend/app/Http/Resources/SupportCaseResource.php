@@ -77,6 +77,13 @@ class SupportCaseResource extends JsonResource
             // ติดตามงาน — derived server-side so the queue can flag a case that
             // has gone quiet even when nobody typed a due date (spec §12).
             ...$this->followUp(),
+            // ทวง N ครั้ง · ล่าสุด … — mirrors the Collections display.
+            'chaseCount' => $this->whenLoaded('chases', fn () => $this->chases->count()),
+            'lastChasedAt' => $this->whenLoaded(
+                'chases',
+                fn () => $this->chases->max('created_at')?->toIso8601String(),
+            ),
+            'chases' => SupportCaseChaseResource::collection($this->whenLoaded('chases')),
             'statusChangedAt' => $this->status_changed_at?->toIso8601String(),
             'createdAt' => $this->created_at?->toIso8601String(),
             'updatedAt' => $this->updated_at?->toIso8601String(),

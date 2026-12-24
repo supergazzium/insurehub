@@ -444,14 +444,16 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     // machine is always consulted (never a plain field on PATCH).
     Route::get('support-cases', [SupportCaseController::class, 'index']);
     Route::post('support-cases', [SupportCaseController::class, 'store']);
-    // MUST precede {supportCase} so "assignable-users" isn't read as an id.
+    // MUST precede {supportCase} so these literals aren't read as ids.
     Route::get('support-cases/assignable-users', [SupportCaseController::class, 'assignableUsers']);
+    Route::get('support-cases/my-work', [SupportCaseController::class, 'myWork']);
     Route::get('support-cases/{supportCase}', [SupportCaseController::class, 'show']);
     Route::patch('support-cases/{supportCase}', [SupportCaseController::class, 'update']);
     Route::delete('support-cases/{supportCase}', [SupportCaseController::class, 'destroy']);
     Route::post('support-cases/{supportCase}/assign', [SupportCaseController::class, 'assign']);
     Route::post('support-cases/{supportCase}/transition', [SupportCaseController::class, 'transition']);
     Route::post('support-cases/{supportCase}/notes', [SupportCaseController::class, 'addNote']);
+    Route::post('support-cases/{supportCase}/chases', [SupportCaseController::class, 'addChase']);
     // Case mail: ask insurers, forward the PDF they send back, read the thread.
     Route::get('support-cases/{supportCase}/mail', [SupportCaseController::class, 'mail']);
     Route::post('support-cases/{supportCase}/insurers/{insurer}/request-quote', [SupportCaseController::class, 'requestQuote']);

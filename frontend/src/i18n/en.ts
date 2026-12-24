@@ -24,7 +24,7 @@ export default {
       forgot: 'Forgot password?',
       submit: 'Sign in',
       noAccount: 'No account yet?',
-      register: 'Register an agency',
+      register: 'Sign up as an agent',
       orContinueWith: 'Or continue with',
       backToLogin: 'Back to sign-in',
       invalidCreds: 'Invalid email or password.',
@@ -40,6 +40,28 @@ export default {
       agentSubtitle: 'Portal for insurance agents',
       useStaffLogin: 'This is an internal-staff account — please use the staff login.',
       useAgentLogin: 'This is an agent account — please use the agent login.',
+      brand: {
+        staff: {
+          title: 'IHOS · INSUREHUB OPERATING SYSTEM',
+          subtitle: 'One System. Every Connection.',
+          lead: "InsureHub's central platform — connect your team, manage work, and bring company data together to run every working day as one system.",
+          highlights: [
+            { title: 'Connected Workspace', desc: 'Bring work from every function together so the team collaborates in one place.' },
+            { title: 'Centralized Data', desc: 'Store and access the data you work with in an organized way.' },
+            { title: 'Business Overview', desc: 'Track work and performance to support decision-making.' },
+          ],
+        },
+        agent: {
+          title: 'Elevate the way you run your insurance agency',
+          subtitle: '',
+          lead: 'End-to-end management of agents, customers, policies and commissions in one place.',
+          highlights: [
+            { title: 'Supports MLM structures', desc: 'Multi-level agent hierarchies with differential-override commission.' },
+            { title: 'Secure and auditable', desc: 'Per-agency data isolation with an audit trail on every action.' },
+            { title: 'End-to-end reporting', desc: 'Sales, commissions, payouts and referral performance.' },
+          ],
+        },
+      },
       notAgent: 'Internal staff?',
       goStaff: 'Staff login',
       areAgent: 'Are you an agent?',

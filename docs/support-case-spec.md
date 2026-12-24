@@ -514,9 +514,23 @@ transition, assignment, and re-chasing an insurer all seed
 transition clears the clock instead of leaving a stale date nagging. An
 explicitly-supplied value always wins.
 
-**Still open (P3-P5 from the review):** a chase log (`ทวง N ครั้ง`, mirroring
-`payment_reminders`), a cross-case "งานของฉันวันนี้" queue, and a scheduled
-ageing/escalation command.
+**P3 — chase log** (`support_case_chases`, mirroring `payment_reminders`).
+Phone/LINE chases were invisible: only email left a trace, so there was no way
+to see how hard a silent insurer had already been pushed. `target`
+(insurer/agent/customer) + `channel` + a `days_waiting` snapshot, surfaced as
+`chaseCount` / `lastChasedAt`. Logging a chase restarts the follow-up clock,
+and re-sending a quotation request to an insurer already asked auto-logs an
+`email` chase.
+
+**P4 — `GET /support-cases/my-work`**, the cross-case "งานของฉันวันนี้" queue,
+bucketed overdue / today / thisWeek / later and defaulting to the caller.
+Unassigned work appears for everyone so it cannot sit unclaimed; terminal
+cases are excluded.
+
+**P5 — `support:age-cases`**, scheduled daily at 00:25. The verdict is computed
+on read, so the queue is current without it; what this adds is the durable
+"went quiet on this date" mark on the timeline. Idempotent — one `aged` event
+per case per day.
 
 Fixed in passing: `diffInDays` returns a float in Carbon 3, which blew up the
 label builder; and the assign-advances-next-action guard originally keyed on

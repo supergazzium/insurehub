@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Support;
 
 use App\Models\SupportCase;
+use App\Models\SupportCaseChase;
 use App\Models\SupportCaseEvent;
 use App\Support\SupportCaseFollowUp;
 use App\Support\SupportCaseStatus;
@@ -129,6 +130,47 @@ class SupportCaseService
         ]);
 
         return $case->refresh();
+    }
+
+    /**
+     * Log a chase (ทวง) — P3 of the follow-up work.
+     *
+     * `days_waiting` is snapshotted so the history still reads correctly once
+     * the case moves on and the live counter resets.
+     */
+    public function recordChase(
+        SupportCase $case,
+        string $target,
+        string $channel,
+        ?string $note,
+        ?int $carrierId,
+        ?int $userId,
+        ?int $daysWaiting = null,
+    ): SupportCaseChase {
+        $chase = SupportCaseChase::create([
+            'tenant_id' => $case->tenant_id,
+            'support_case_id' => $case->id,
+            'target' => $target,
+            'carrier_id' => $carrierId,
+            'channel' => $channel,
+            'note' => $note,
+            'days_waiting' => $daysWaiting,
+            'created_by_user_id' => $userId,
+        ]);
+
+        // Chasing is work — it belongs on the timeline, and it restarts the
+        // follow-up clock so the queue doesn't keep nagging for a chase just done.
+        $this->recordEvent($case, 'chased', $userId, $note, [
+            'target' => $target,
+            'channel' => $channel,
+            'carrier_id' => $carrierId,
+            'chase_id' => $chase->id,
+        ]);
+        $case->loadMissing('tenant');
+        $this->applyDefaultNextAction($case);
+        $case->save();
+
+        return $chase;
     }
 
     /**

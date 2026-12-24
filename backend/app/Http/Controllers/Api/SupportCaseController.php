@@ -142,7 +142,7 @@ class SupportCaseController extends ApiController
     {
         Gate::authorize('support_cases.view');
         $this->assertTenant($request, $supportCase);
-        $supportCase->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user']);
+        $supportCase->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user', 'chases.carrier', 'chases.createdBy']);
 
         return new SupportCaseResource($supportCase);
     }
@@ -202,7 +202,7 @@ class SupportCaseController extends ApiController
             return $case;
         });
 
-        $case->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user']);
+        $case->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user', 'chases.carrier', 'chases.createdBy']);
 
         return (new SupportCaseResource($case))->response()->setStatusCode(201);
     }
@@ -250,7 +250,7 @@ class SupportCaseController extends ApiController
             $this->syncInsurers($supportCase, $data['carrierIds'], $request);
         }
 
-        $supportCase->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user']);
+        $supportCase->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user', 'chases.carrier', 'chases.createdBy']);
 
         return new SupportCaseResource($supportCase);
     }
@@ -270,7 +270,7 @@ class SupportCaseController extends ApiController
             (int) $request->user()->id,
         );
 
-        $supportCase->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user']);
+        $supportCase->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user', 'chases.carrier', 'chases.createdBy']);
 
         return new SupportCaseResource($supportCase);
     }
@@ -308,7 +308,7 @@ class SupportCaseController extends ApiController
             $extra,
         );
 
-        $supportCase->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user']);
+        $supportCase->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user', 'chases.carrier', 'chases.createdBy']);
 
         return new SupportCaseResource($supportCase);
     }
@@ -327,9 +327,46 @@ class SupportCaseController extends ApiController
             $data['body'],
         );
 
-        $supportCase->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user']);
+        $supportCase->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user', 'chases.carrier', 'chases.createdBy']);
 
         return new SupportCaseResource($supportCase);
+    }
+
+    /**
+     * POST /support-cases/{case}/chases — log a chase (ทวง).
+     *
+     * Phone/LINE chases were previously invisible: only emails left a trace,
+     * so there was no way to see how hard a silent insurer had been pushed.
+     */
+    public function addChase(Request $request, SupportCase $supportCase): SupportCaseResource
+    {
+        Gate::authorize('support_cases.update');
+        $this->assertTenant($request, $supportCase);
+
+        $data = $request->validate([
+            'target' => ['required', Rule::in(['insurer', 'agent', 'customer'])],
+            'channel' => ['required', Rule::in(['phone', 'line', 'email', 'sms', 'inperson', 'other'])],
+            'note' => ['nullable', 'string', 'max:1000'],
+            'carrierId' => ['nullable', 'integer', 'exists:carriers,id'],
+        ]);
+
+        $supportCase->loadMissing(['tenant', 'insurers']);
+        $verdict = SupportCaseFollowUp::evaluate(
+            $supportCase,
+            SupportCaseFollowUp::thresholds($supportCase->tenant),
+        );
+
+        $this->service->recordChase(
+            $supportCase,
+            $data['target'],
+            $data['channel'],
+            $data['note'] ?? null,
+            isset($data['carrierId']) ? (int) $data['carrierId'] : null,
+            (int) $request->user()->id,
+            $verdict['daysWaiting'],
+        );
+
+        return $this->fresh($supportCase);
     }
 
     /**
@@ -495,6 +532,66 @@ class SupportCaseController extends ApiController
     }
 
     /**
+     * GET /support-cases/my-work — P4, the cross-case "งานของฉันวันนี้" queue.
+     *
+     * Answers "what do I owe today?", which the per-case view cannot. Grouped
+     * by urgency rather than by case, and defaulting to the caller so the
+     * common question needs no filter.
+     *
+     * @return array<string,mixed>
+     */
+    public function myWork(Request $request): array
+    {
+        Gate::authorize('support_cases.view');
+
+        $ownerId = $request->filled('ownerUserId')
+            ? (int) $request->input('ownerUserId')
+            : (int) $request->user()->id;
+
+        $cases = $this->scopeTenant(SupportCase::query(), $request)
+            ->whereNotIn('status', [SupportCaseStatus::WON, SupportCaseStatus::LOST])
+            ->where(function ($q) use ($ownerId): void {
+                // Unassigned work is nobody's yet — surface it to everyone so
+                // it cannot sit unclaimed.
+                $q->where('owner_user_id', $ownerId)->orWhereNull('owner_user_id');
+            })
+            ->with(['tenant', 'owner', 'agent', 'insurers.carrier'])
+            ->get();
+
+        $sla = SupportCaseFollowUp::thresholds($cases->first()?->tenant);
+        $today = now()->startOfDay();
+        $buckets = ['overdue' => [], 'today' => [], 'thisWeek' => [], 'later' => []];
+
+        foreach ($cases as $case) {
+            $verdict = SupportCaseFollowUp::evaluate($case, $sla);
+            $due = $case->next_action_due;
+
+            if ($verdict['needsFollowUp']) {
+                $buckets['overdue'][] = $case;
+            } elseif ($due === null) {
+                $buckets['later'][] = $case;
+            } elseif ($due->startOfDay()->eq($today)) {
+                $buckets['today'][] = $case;
+            } elseif ($due->startOfDay()->lte($today->copy()->addDays(7))) {
+                $buckets['thisWeek'][] = $case;
+            } else {
+                $buckets['later'][] = $case;
+            }
+        }
+
+        return [
+            'data' => array_map(
+                static fn (array $rows) => SupportCaseResource::collection(collect($rows)),
+                $buckets,
+            ),
+            'meta' => [
+                'ownerUserId' => (string) $ownerId,
+                'counts' => array_map('count', $buckets),
+            ],
+        ];
+    }
+
+    /**
      * GET /support-cases/{case}/policy-draft
      *
      * Prefill values for the policy wizard, mirroring how
@@ -652,7 +749,7 @@ class SupportCaseController extends ApiController
     {
         // refresh() BEFORE load() — refreshing afterwards would discard the
         // eager-loaded relations and the response would ship empty arrays.
-        $case->refresh()->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user']);
+        $case->refresh()->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user', 'chases.carrier', 'chases.createdBy']);
 
         return new SupportCaseResource($case);
     }

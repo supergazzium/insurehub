@@ -1,9 +1,24 @@
 <script setup lang="ts">
-const highlights = [
-  { icon: 'pi pi-sitemap', title: 'รองรับโครงสร้าง MLM', desc: 'สายงานตัวแทนหลายชั้น คำนวณค่าคอมฯ แบบ differential override' },
-  { icon: 'pi pi-shield', title: 'ปลอดภัยและตรวจสอบได้', desc: 'แยกข้อมูลรายหน่วยงาน บันทึกการตรวจสอบทุกการดำเนินการ' },
-  { icon: 'pi pi-chart-line', title: 'รายงานครบวงจร', desc: 'ยอดขาย ค่าคอมฯ การจ่ายเงิน และผลการแนะนำ' },
-]
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+
+const route = useRoute()
+const { t, tm, rt } = useI18n()
+
+// The agent login (/agent/login) keeps the recruitment-focused panel; every
+// other auth page (staff login, forgot/reset…) shows the internal IHOS copy.
+const variant = computed(() => (route.name === 'agent-login' ? 'agent' : 'staff'))
+const base = computed(() => `auth.login.brand.${variant.value}`)
+
+const icons = ['pi pi-sitemap', 'pi pi-shield', 'pi pi-chart-line']
+const highlights = computed(() =>
+  (tm(`${base.value}.highlights`) as { title: string; desc: string }[]).map((h, i) => ({
+    icon: icons[i] ?? 'pi pi-check',
+    title: rt(h.title),
+    desc: rt(h.desc),
+  })),
+)
 </script>
 
 <template>
@@ -19,10 +34,13 @@ const highlights = [
 
         <div class="my-auto py-16">
           <h2 class="text-3xl xl:text-4xl font-semibold leading-snug">
-            ยกระดับการบริหารหน่วยงาน<br />ประกันภัยของคุณ
+            {{ t(`${base}.title`) }}
           </h2>
+          <p v-if="t(`${base}.subtitle`)" class="text-brand-50 mt-2 text-lg font-medium">
+            {{ t(`${base}.subtitle`) }}
+          </p>
           <p class="text-brand-100 mt-3 max-w-md">
-            ระบบจัดการตัวแทน ลูกค้า กรมธรรม์ และค่าคอมมิชชั่นแบบครบวงจรในที่เดียว
+            {{ t(`${base}.lead`) }}
           </p>
 
           <ul class="mt-10 space-y-5">
