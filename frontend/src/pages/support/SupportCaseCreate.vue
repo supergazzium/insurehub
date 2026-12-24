@@ -11,6 +11,7 @@ import { useRouter } from 'vue-router'
 import AgentPicker from '../../components/AgentPicker.vue'
 import DateInput from '../../components/DateInput.vue'
 import EntityPicker from '../../components/EntityPicker.vue'
+import CarrierChipPicker from '../../components/CarrierChipPicker.vue'
 import CustomerCreateModal from '../customers/CustomerCreateModal.vue'
 import { fetchCustomerList, type CustomerListRow } from '../../api/customers'
 import { splitCustomerQuery } from '../../utils/genderFromTitle'
@@ -88,32 +89,6 @@ function onCustomerCreated(raw: Record<string, unknown>): void {
   const row = raw as unknown as CustomerListRow
   form.value.customerId = String(row.id ?? '')
   onCustomerPicked(row)
-}
-
-/** Carrier codes are opaque (AET, AIO, IND…) and there are 40 of them, so the
- *  picker matches the full Thai/English name too — same as the case page. */
-const carrierSearch = ref('')
-
-const filteredCarriers = computed(() => {
-  const q = carrierSearch.value.trim().toLowerCase()
-  const rows = carriers.value
-  if (!q) {
-    // Selected first, so the current set is obvious at a glance.
-    return [...rows].sort((a, b) => {
-      const aOn = carrierIds.value.includes(a.id) ? 0 : 1
-      const bOn = carrierIds.value.includes(b.id) ? 0 : 1
-      return aOn - bOn || a.code.localeCompare(b.code)
-    })
-  }
-  return rows.filter((c) =>
-    [c.code, c.name, c.nameEn, c.nicknameTh].some((v) => (v ?? '').toLowerCase().includes(q)),
-  )
-})
-
-function toggleCarrier(id: string): void {
-  carrierIds.value = carrierIds.value.includes(id)
-    ? carrierIds.value.filter((x) => x !== id)
-    : [...carrierIds.value, id]
 }
 
 const valid = computed(
@@ -296,42 +271,18 @@ async function submit(): Promise<void> {
 
       <!-- Insurers to shop -->
       <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-        <h2 class="mb-1 text-xs font-medium uppercase tracking-wider text-slate-400">บริษัทประกันที่จะขอราคา</h2>
+        <div class="mb-1 flex items-baseline justify-between">
+          <h2 class="text-xs font-medium uppercase tracking-wider text-slate-400">บริษัทประกันที่จะขอราคา</h2>
+          <span v-if="carrierIds.length" class="text-xs font-medium text-brand-700">
+            เลือกแล้ว {{ carrierIds.length }} บริษัท
+          </span>
+        </div>
         <p class="mb-3 text-xs text-slate-400">เลือกเฉพาะบริษัทที่จะส่งอีเมล — เพิ่ม/ลดภายหลังได้</p>
-        <template v-if="carriers.length">
-          <div class="relative mb-2">
-            <i class="pi pi-search pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400" />
-            <input
-              v-model="carrierSearch"
-              type="search"
-              placeholder="ค้นหาบริษัท (ชื่อย่อ หรือชื่อเต็ม)"
-              class="w-full rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-sm focus:border-brand-400 focus:outline-none"
-              data-testid="carrier-search"
-            />
-          </div>
-          <div class="max-h-64 space-y-1 overflow-y-auto" data-testid="carrier-picker">
-            <button
-              v-for="c in filteredCarriers"
-              :key="c.id"
-              type="button"
-              :title="c.name"
-              :class="['flex w-full items-center gap-2 rounded-lg border px-3 py-1.5 text-left text-sm transition',
-                carrierIds.includes(c.id)
-                  ? 'border-brand-500 bg-brand-50'
-                  : 'border-slate-200 bg-white hover:bg-slate-50']"
-              :data-testid="`pick-carrier-${c.code}`"
-              @click="toggleCarrier(c.id)"
-            >
-              <i v-if="carrierIds.includes(c.id)" class="pi pi-check-circle text-[11px] text-brand-600" />
-              <span v-else class="h-3 w-3 rounded-full border border-slate-300" />
-              <span class="w-12 shrink-0 font-mono text-xs text-slate-500">{{ c.code }}</span>
-              <span class="min-w-0 flex-1 truncate text-slate-800">{{ c.name }}</span>
-            </button>
-            <p v-if="!filteredCarriers.length" class="py-3 text-center text-xs text-slate-400">
-              ไม่พบบริษัทที่ค้นหา
-            </p>
-          </div>
-        </template>
+        <CarrierChipPicker
+          v-if="carriers.length"
+          v-model="carrierIds"
+          :carriers="carriers"
+        />
         <p v-else class="text-sm text-slate-400">ยังไม่มีบริษัทประกันในระบบ</p>
       </section>
 

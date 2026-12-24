@@ -11,6 +11,7 @@ import { useRoute, useRouter } from 'vue-router'
 import DateInput from '../../components/DateInput.vue'
 import CaseMailPanel from './CaseMailPanel.vue'
 import AgentPicker from '../../components/AgentPicker.vue'
+import CarrierChipPicker from '../../components/CarrierChipPicker.vue'
 import { fetchCarrierList, type CarrierListRow } from '../../api/carriers'
 import {
   fetchSupportCase,
@@ -199,26 +200,6 @@ const draft = ref({
 })
 const draftCarrierIds = ref<string[]>([])
 const carriers = ref<CarrierListRow[]>([])
-/** Carrier codes are opaque abbreviations (AET, AIO, IND…), so the picker is
- *  searchable by full name as well — nobody remembers 33 of them. */
-const carrierSearch = ref('')
-
-const filteredCarriers = computed(() => {
-  const q = carrierSearch.value.trim().toLowerCase()
-  const rows = carriers.value
-  if (!q) {
-    // No query: show selected + locked first so the current set is obvious.
-    return [...rows].sort((a, b) => {
-      const aOn = draftCarrierIds.value.includes(a.id) || carrierLocked(a.id) ? 0 : 1
-      const bOn = draftCarrierIds.value.includes(b.id) || carrierLocked(b.id) ? 0 : 1
-      return aOn - bOn || a.code.localeCompare(b.code)
-    })
-  }
-  return rows.filter((c) =>
-    [c.code, c.name, c.nameEn, c.nicknameTh].some((v) => (v ?? '').toLowerCase().includes(q)),
-  )
-})
-
 async function loadCarriers(): Promise<void> {
   if (carriers.value.length) return
   try {
@@ -241,23 +222,14 @@ async function openEdit(card: Exclude<EditCard, null>): Promise<void> {
     requirements: r.requirements ?? '',
   }
   draftCarrierIds.value = (r.insurers ?? []).map((i) => i.carrierId)
-  carrierSearch.value = ''
   editCard.value = card
   if (card === 'insurers') await loadCarriers()
 }
 
-function toggleDraftCarrier(id: string): void {
-  draftCarrierIds.value = draftCarrierIds.value.includes(id)
-    ? draftCarrierIds.value.filter((x) => x !== id)
-    : [...draftCarrierIds.value, id]
-}
-
-/** A carrier already asked can't be dropped — its thread and reply history
- *  belong to this case, and removing the row would orphan them. */
-function carrierLocked(carrierId: string): boolean {
-  const ins = (row.value?.insurers ?? []).find((i) => i.carrierId === carrierId)
-  return ins !== undefined && ins.state !== 'pending'
-}
+/** Ids of carriers already emailed — the chip picker renders these locked. */
+const lockedCarrierIds = computed(() =>
+  (row.value?.insurers ?? []).filter((i) => i.state !== 'pending').map((i) => i.carrierId),
+)
 
 async function saveCard(): Promise<void> {
   if (!row.value || !editCard.value) return
@@ -757,55 +729,13 @@ function eventSummary(ev: SupportCaseEventRow): string {
               <p class="mb-2 text-xs text-slate-500">
                 เลือกบริษัทที่จะขอราคา — บริษัทที่ส่งอีเมลไปแล้วจะถอดออกไม่ได้ (ประวัติอีเมลผูกกับเคสนี้)
               </p>
-              <!-- Searchable: the code alone (AET, AIO, IND…) is meaningless
-                   to most staff, so match on full Thai/English name too. -->
-              <div class="relative mb-2">
-                <i class="pi pi-search pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400" />
-                <input
-                  v-model="carrierSearch"
-                  type="search"
-                  placeholder="ค้นหาบริษัท (ชื่อย่อ หรือชื่อเต็ม)"
-                  class="w-full rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-sm focus:border-brand-400 focus:outline-none"
-                  data-testid="carrier-search"
-                />
-              </div>
-
-              <div
+              <CarrierChipPicker
                 v-if="carriers.length"
-                class="max-h-64 space-y-1 overflow-y-auto"
-                data-testid="insurer-picker"
-              >
-                <button
-                  v-for="c in filteredCarriers"
-                  :key="c.id"
-                  type="button"
-                  :disabled="carrierLocked(c.id)"
-                  :title="carrierLocked(c.id) ? `${c.name} — ส่งอีเมลไปแล้ว ถอดออกไม่ได้` : c.name"
-                  :class="['flex w-full items-center gap-2 rounded-lg border px-3 py-1.5 text-left text-sm transition',
-                    carrierLocked(c.id)
-                      ? 'cursor-not-allowed border-emerald-200 bg-emerald-50'
-                      : draftCarrierIds.includes(c.id)
-                        ? 'border-brand-500 bg-brand-50'
-                        : 'border-slate-200 bg-white hover:bg-slate-50']"
-                  :data-testid="`pick-carrier-${c.code}`"
-                  @click="toggleDraftCarrier(c.id)"
-                >
-                  <i
-                    v-if="carrierLocked(c.id)"
-                    class="pi pi-lock text-[11px] text-emerald-600"
-                  />
-                  <i
-                    v-else-if="draftCarrierIds.includes(c.id)"
-                    class="pi pi-check-circle text-[11px] text-brand-600"
-                  />
-                  <span v-else class="h-3 w-3 rounded-full border border-slate-300" />
-                  <span class="w-12 shrink-0 font-mono text-xs text-slate-500">{{ c.code }}</span>
-                  <span class="min-w-0 flex-1 truncate text-slate-800">{{ c.name }}</span>
-                </button>
-                <p v-if="!filteredCarriers.length" class="py-3 text-center text-xs text-slate-400">
-                  ไม่พบบริษัทที่ค้นหา
-                </p>
-              </div>
+                v-model="draftCarrierIds"
+                :carriers="carriers"
+                :locked-ids="lockedCarrierIds"
+                locked-reason="ส่งอีเมลไปแล้ว — ถอดออกไม่ได้"
+              />
               <p v-else class="text-sm text-slate-400">กำลังโหลดรายชื่อบริษัท…</p>
               <div class="mt-3 flex gap-2">
                 <button type="button" :disabled="busy"
