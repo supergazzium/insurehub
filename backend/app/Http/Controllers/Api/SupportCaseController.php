@@ -414,6 +414,88 @@ class SupportCaseController extends ApiController
     }
 
     /**
+     * POST /support-cases/{case}/request-quotes — ask SEVERAL insurers at once.
+     *
+     * The whole point of the desk is shopping a quotation across carriers, so
+     * asking them one at a time was busywork. Each insurer still gets its OWN
+     * thread and its own recipient list (their contact groups differ), which is
+     * what keeps a reply routable back to the right carrier.
+     *
+     * Failures are isolated per insurer: one carrier's bad address must not
+     * abort the others. The response reports what went out and what didn't.
+     *
+     * @return array<string,mixed>
+     */
+    public function requestQuotes(Request $request, SupportCase $supportCase): array
+    {
+        Gate::authorize('support_cases.update');
+        $this->assertTenant($request, $supportCase);
+
+        $data = $request->validate([
+            'sends' => ['required', 'array', 'min:1'],
+            'sends.*.insurerId' => ['required', 'integer'],
+            'sends.*.to' => ['required', 'string', 'max:2000'],
+            'sends.*.cc' => ['nullable', 'string', 'max:2000'],
+            'sends.*.subject' => ['required', 'string', 'max:900'],
+            'sends.*.body' => ['required', 'string'],
+            'attachments' => ['nullable', 'array'],
+            'attachments.*.storeName' => ['required_with:attachments', 'string'],
+            'attachments.*.attachmentName' => ['required_with:attachments', 'string'],
+            'attachments.*.attachmentPath' => ['required_with:attachments', 'string'],
+        ]);
+
+        $userId = (int) $request->user()->id;
+        $attachments = $data['attachments'] ?? [];
+        $sent = [];
+        $failed = [];
+
+        foreach ($data['sends'] as $send) {
+            $insurer = SupportCaseInsurer::query()
+                ->where('support_case_id', $supportCase->id)
+                ->find((int) $send['insurerId']);
+            if ($insurer === null) {
+                $failed[] = ['insurerId' => (string) $send['insurerId'], 'error' => 'ไม่พบบริษัทประกันในเคสนี้'];
+
+                continue;
+            }
+
+            try {
+                $this->mail->requestQuote(
+                    $supportCase,
+                    $insurer,
+                    $send['to'],
+                    $send['cc'] ?? '',
+                    $send['subject'],
+                    $send['body'],
+                    $attachments,
+                    $userId,
+                );
+                $sent[] = ['insurerId' => (string) $insurer->id, 'carrierCode' => $insurer->carrier?->code];
+            } catch (\Throwable $e) {
+                $failed[] = [
+                    'insurerId' => (string) $insurer->id,
+                    'carrierCode' => $insurer->carrier?->code,
+                    'error' => $e->getMessage(),
+                ];
+            }
+        }
+
+        // Every send failing is a real failure, not a partial success.
+        if ($sent === [] && $failed !== []) {
+            throw ValidationException::withMessages([
+                'sends' => $failed[0]['error'] ?? 'ส่งอีเมลไม่สำเร็จทั้งหมด',
+            ]);
+        }
+
+        $supportCase->refresh()->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user', 'chases.carrier', 'chases.createdBy']);
+
+        return [
+            'data' => (new SupportCaseResource($supportCase))->toArray($request),
+            'meta' => ['sent' => $sent, 'failed' => $failed],
+        ];
+    }
+
+    /**
      * POST /support-cases/{case}/forward-quote
      *
      * Forward stored insurer PDFs to the agent/customer, byte-for-byte.

@@ -539,3 +539,37 @@ export function customerLabel(c: PickerCustomer): string {
   const person = `${c.firstName ?? ''} ${c.lastName ?? ''}`.trim()
   return person || c.juristicName || c.customerCode || '—'
 }
+
+// ── Multi-carrier send ─────────────────────────────────────────────────────
+
+export interface QuoteSend {
+  insurerId: string
+  to: string
+  cc?: string | null
+  subject: string
+  body: string
+}
+
+export interface BatchSendResult {
+  data: SupportCaseRow
+  meta: {
+    sent: Array<{ insurerId: string; carrierCode: string | null }>
+    failed: Array<{ insurerId: string; carrierCode?: string | null; error: string }>
+  }
+}
+
+/**
+ * Ask SEVERAL insurers in one action. Each gets its own recipient list and its
+ * own thread, so replies still route back to the right carrier. Failures are
+ * isolated per insurer — `meta.failed` reports which didn't go out.
+ */
+export function requestQuotes(
+  caseId: string,
+  sends: QuoteSend[],
+  attachments?: ZohoAttachmentRef[],
+) {
+  return api.post<BatchSendResult>(`support-cases/${caseId}/request-quotes`, {
+    sends,
+    attachments: attachments?.length ? attachments : undefined,
+  })
+}

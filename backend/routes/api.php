@@ -460,6 +460,8 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     // Case mail: ask insurers, forward the PDF they send back, read the thread.
     Route::get('support-cases/{supportCase}/mail', [SupportCaseController::class, 'mail']);
     Route::post('support-cases/{supportCase}/insurers/{insurer}/request-quote', [SupportCaseController::class, 'requestQuote']);
+    // Ask several insurers in one action — each still gets its own thread.
+    Route::post('support-cases/{supportCase}/request-quotes', [SupportCaseController::class, 'requestQuotes']);
     Route::post('support-cases/{supportCase}/forward-quote', [SupportCaseController::class, 'forwardQuote']);
     Route::get('support-cases/{supportCase}/attachments/{attachment}', [SupportCaseController::class, 'downloadAttachment']);
     // Handoff to the policy wizard — mirrors policies/{policy}/renewal-draft.
