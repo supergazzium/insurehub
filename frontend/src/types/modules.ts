@@ -386,9 +386,9 @@ export const MODULES: ModuleDef[] = [
     ],
   },
   // ── Campaign module (แคมเปญกระตุ้นยอด) ─────────────────────────────────
-  // Shipped behind navHidden while the engine is built — the route and the
-  // dashboard grid still resolve, so deep links keep working. Remove
-  // navHidden once the qualification engine + redeem flow land.
+  // navHidden lifted now the staff screens are real: list, create/edit form,
+  // and the detail page (products / audience / performance / jobs / rewards /
+  // history). Gated on campaigns.view, so staff without the tick never see it.
   {
     key: 'campaigns',
     number: 16,
@@ -400,7 +400,6 @@ export const MODULES: ModuleDef[] = [
     i18nKey: 'campaigns',
     group: 'business',
     permission: 'campaigns.view',
-    navHidden: true,
     functions: [
       'สร้างแคมเปญแบบจำนวนเคสหรือเบี้ยรวมภาษีอากร พร้อมเป้าหมายต่อรหัสตัวแทน',
       'เลือกผลิตภัณฑ์ที่ร่วมรายการและกำหนดผู้เห็นการ์ด (ตัวแทนกดเข้าร่วมเอง)',

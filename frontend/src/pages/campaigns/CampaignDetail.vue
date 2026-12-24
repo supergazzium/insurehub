@@ -1,0 +1,741 @@
+<script setup lang="ts">
+/**
+ * รายละเอียดแคมเปญ — the staff detail page.
+ *
+ * Tabs mirror the spec's own grouping: ภาพรวม (status + actions),
+ * ผลิตภัณฑ์, ผู้เห็นการ์ด, สรุปผลงาน (incl. the call list), รายการงาน,
+ * รางวัล, ประวัติ.
+ *
+ * Every button here is permission-gated client-side AND server-side. The
+ * client gate only hides what the user cannot do; the server is what refuses
+ * it. `allowedTransitions` comes from the API so the action buttons reflect
+ * the real state machine rather than a second copy of it.
+ */
+import { ref, computed, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  fetchCampaign, campaignAction, setCampaignProducts,
+  fetchAudience, addAudience, removeAudience,
+  fetchPerformance, fetchCampaignJobs, recalculateCampaign,
+  fetchRewards, rewardAction, settleCampaign, fetchCampaignEvents,
+  formatSatang, CAMPAIGN_STATUS_BADGE, REDEMPTION_BADGE, JOB_REASON_LABELS,
+  type CampaignRow, type AudienceRow, type PerformanceRow, type PerformanceSummary,
+  type PerformanceGroup, type CampaignJobRow, type RewardRow, type CampaignEventRow,
+  type CampaignAction, type RewardAction,
+} from '../../api/campaigns'
+import { fetchProductList, type ProductListRow } from '../../api/products'
+import { ApiError } from '../../api/client'
+import { useAuthStore } from '../../stores/auth'
+import CampaignAudiencePicker from '../../components/CampaignAudiencePicker.vue'
+
+const route = useRoute()
+const router = useRouter()
+const auth = useAuthStore()
+const id = computed(() => route.params.id as string)
+
+type Tab = 'overview' | 'products' | 'audience' | 'performance' | 'jobs' | 'rewards' | 'events'
+const tab = ref<Tab>('overview')
+
+const campaign = ref<CampaignRow | null>(null)
+const loading = ref(true)
+const error = ref<string | null>(null)
+const notice = ref<string | null>(null)
+const busy = ref(false)
+
+const can = (key: string): boolean => auth.hasPermission(`campaigns.${key}`)
+
+function report(e: unknown, fallback: string): void {
+  if (e instanceof ApiError) {
+    const errs = e.body?.errors
+    if (errs) {
+      for (const k of Object.keys(errs)) {
+        if (k !== 'code' && errs[k]?.[0]) { error.value = errs[k][0]; return }
+      }
+    }
+    error.value = e.message || fallback
+    return
+  }
+  error.value = e instanceof Error ? e.message : fallback
+}
+
+async function load(): Promise<void> {
+  loading.value = true
+  error.value = null
+  try {
+    campaign.value = await fetchCampaign(id.value)
+  } catch (e) {
+    report(e, 'โหลดข้อมูลไม่สำเร็จ')
+  } finally {
+    loading.value = false
+  }
+}
+
+// ── Overview actions ───────────────────────────────────────────────────────
+
+const ACTION_LABELS: Record<CampaignAction, string> = {
+  submit: 'ส่งขออนุมัติ',
+  return: 'ส่งกลับให้แก้ไข',
+  approve: 'อนุมัติ',
+  publish: 'เผยแพร่',
+  terminate: 'ยุติก่อนกำหนด',
+}
+const ACTION_PERMISSION: Record<CampaignAction, string> = {
+  submit: 'submit', return: 'return', approve: 'approve', publish: 'publish', terminate: 'terminate',
+}
+
+/** Which buttons to offer, derived from the server's own transition list. */
+const availableActions = computed<CampaignAction[]>(() => {
+  const c = campaign.value
+  if (!c) return []
+  const allowed = c.allowedTransitions
+  const out: CampaignAction[] = []
+  if (allowed.includes('pending_approval')) out.push('submit')
+  if (c.status === 'pending_approval' && allowed.includes('draft')) out.push('return')
+  if (allowed.includes('approved')) out.push('approve')
+  if (allowed.includes('scheduled') || allowed.includes('active')) out.push('publish')
+  if (allowed.includes('terminated')) out.push('terminate')
+  return out.filter((a) => can(ACTION_PERMISSION[a]))
+})
+
+async function runAction(action: CampaignAction): Promise<void> {
+  let reason: string | undefined
+  if (action === 'terminate' || action === 'return') {
+    const input = window.prompt(action === 'terminate' ? 'เหตุผลที่ยุติแคมเปญ' : 'เหตุผลที่ส่งกลับ')
+    if (input === null) return
+    reason = input
+  }
+  busy.value = true
+  error.value = null
+  notice.value = null
+  try {
+    campaign.value = await campaignAction(id.value, action, reason)
+    notice.value = `${ACTION_LABELS[action]}เรียบร้อยแล้ว`
+  } catch (e) {
+    report(e, 'ดำเนินการไม่สำเร็จ')
+  } finally {
+    busy.value = false
+  }
+}
+
+// ── Products ───────────────────────────────────────────────────────────────
+
+const productSearch = ref('')
+const productRows = ref<ProductListRow[]>([])
+const productsLoading = ref(false)
+const pickedProducts = ref<Set<string>>(new Set())
+
+async function loadProducts(): Promise<void> {
+  productsLoading.value = true
+  try {
+    const res = await fetchProductList({ q: productSearch.value.trim() || undefined, perPage: 50 })
+    productRows.value = res.data
+  } catch (e) {
+    report(e, 'โหลดผลิตภัณฑ์ไม่สำเร็จ')
+  } finally {
+    productsLoading.value = false
+  }
+}
+
+function toggleProduct(p: ProductListRow): void {
+  const next = new Set(pickedProducts.value)
+  if (next.has(p.id)) next.delete(p.id)
+  else next.add(p.id)
+  pickedProducts.value = next
+}
+
+async function saveProducts(): Promise<void> {
+  busy.value = true
+  error.value = null
+  try {
+    campaign.value = await setCampaignProducts(id.value, Array.from(pickedProducts.value).map(Number))
+    notice.value = 'บันทึกผลิตภัณฑ์แล้ว'
+  } catch (e) {
+    report(e, 'บันทึกไม่สำเร็จ')
+  } finally {
+    busy.value = false
+  }
+}
+
+// ── Audience ───────────────────────────────────────────────────────────────
+
+const audience = ref<AudienceRow[]>([])
+const audienceSummary = ref({ visible: 0, joined: 0, notJoined: 0 })
+const pickerOpen = ref(false)
+
+async function loadAudience(): Promise<void> {
+  try {
+    const res = await fetchAudience(id.value)
+    audience.value = res.data
+    audienceSummary.value = res.summary
+  } catch (e) {
+    report(e, 'โหลดรายชื่อไม่สำเร็จ')
+  }
+}
+
+async function onAddAudience(agentIds: number[]): Promise<void> {
+  busy.value = true
+  error.value = null
+  try {
+    const res = await addAudience(id.value, agentIds)
+    notice.value = `เพิ่ม ${res.added} รหัส (ข้ามซ้ำ ${res.skipped}) รวม ${res.total} รหัส`
+    pickerOpen.value = false
+    await Promise.all([loadAudience(), load()])
+  } catch (e) {
+    report(e, 'เพิ่มผู้เห็นการ์ดไม่สำเร็จ')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function onRemoveAudience(row: AudienceRow): Promise<void> {
+  busy.value = true
+  try {
+    await removeAudience(id.value, row.agentId)
+    await Promise.all([loadAudience(), load()])
+  } catch (e) {
+    report(e, 'ลบไม่สำเร็จ')
+  } finally {
+    busy.value = false
+  }
+}
+
+// ── Performance ────────────────────────────────────────────────────────────
+
+const perfRows = ref<PerformanceRow[]>([])
+const perfSummary = ref<PerformanceSummary | null>(null)
+const perfGroup = ref<PerformanceGroup>('all')
+const perfSearch = ref('')
+const perfUpdatedAt = ref<string | null>(null)
+
+const PERF_GROUPS: { value: PerformanceGroup; label: string }[] = [
+  { value: 'all', label: 'ทั้งหมด' },
+  { value: 'joined', label: 'เข้าร่วมแล้ว' },
+  { value: 'not_joined', label: 'ยังไม่เข้าร่วม' },
+  { value: 'near', label: 'ใกล้ถึงเป้า' },
+  { value: 'achieved', label: 'ถึงเป้าแล้ว' },
+  { value: 'redeemed', label: 'แลกแล้ว' },
+]
+
+async function loadPerformance(): Promise<void> {
+  try {
+    const res = await fetchPerformance(id.value, {
+      group: perfGroup.value,
+      search: perfSearch.value.trim() || undefined,
+    })
+    perfRows.value = res.data
+    perfSummary.value = res.summary
+    perfUpdatedAt.value = res.updatedAt
+  } catch (e) {
+    report(e, 'โหลดสรุปผลงานไม่สำเร็จ')
+  }
+}
+
+async function recalc(): Promise<void> {
+  busy.value = true
+  try {
+    const res = await recalculateCampaign(id.value)
+    notice.value = `คำนวณใหม่แล้ว (${res.jobs} งาน / ${res.agents} รหัส)`
+    await loadPerformance()
+  } catch (e) {
+    report(e, 'คำนวณใหม่ไม่สำเร็จ')
+  } finally {
+    busy.value = false
+  }
+}
+
+/** Figures are in the metric's own unit — satang for premium campaigns. */
+function unitValue(v: number | null): string {
+  if (v === null) return '–'
+  return perfSummary.value?.metric === 'premium' ? formatSatang(v) : String(v)
+}
+
+// ── Jobs ───────────────────────────────────────────────────────────────────
+
+const jobs = ref<CampaignJobRow[]>([])
+const jobsTotal = ref(0)
+const jobFilter = ref<'' | 'true' | 'false'>('')
+
+async function loadJobs(): Promise<void> {
+  try {
+    const res = await fetchCampaignJobs(id.value, {
+      eligible: jobFilter.value === '' ? undefined : jobFilter.value === 'true',
+    })
+    jobs.value = res.data
+    jobsTotal.value = res.meta.total
+  } catch (e) {
+    report(e, 'โหลดรายการงานไม่สำเร็จ')
+  }
+}
+
+// ── Rewards ────────────────────────────────────────────────────────────────
+
+const rewards = ref<RewardRow[]>([])
+const rewardSummary = ref<{ total: number; quota: number | null; unlimited: boolean; remainingQuota: number | null } | null>(null)
+
+async function loadRewards(): Promise<void> {
+  try {
+    const res = await fetchRewards(id.value)
+    rewards.value = res.data
+    rewardSummary.value = res.summary
+  } catch (e) {
+    report(e, 'โหลดรายการรางวัลไม่สำเร็จ')
+  }
+}
+
+async function runRewardAction(row: RewardRow, action: RewardAction): Promise<void> {
+  const body: { reason?: string; trackingNo?: string } = {}
+  if (action === 'hold' || action === 'reject') {
+    const input = window.prompt(action === 'hold' ? 'เหตุผลที่พักการจัดส่ง' : 'เหตุผลที่ไม่ผ่าน')
+    if (input === null) return
+    body.reason = input
+  }
+  if (action === 'deliver') {
+    const input = window.prompt('เลขติดตามพัสดุ (ถ้ามี)')
+    if (input === null) return
+    if (input.trim()) body.trackingNo = input.trim()
+  }
+  busy.value = true
+  error.value = null
+  try {
+    await rewardAction(id.value, row.id, action, body)
+    await Promise.all([loadRewards(), load()])
+    notice.value = 'อัปเดตสถานะรางวัลแล้ว'
+  } catch (e) {
+    report(e, 'อัปเดตไม่สำเร็จ')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function runSettle(): Promise<void> {
+  busy.value = true
+  try {
+    const res = await settleCampaign(id.value)
+    notice.value = `สรุปยอดแล้ว — ยืนยัน ${res.verified} / พักไว้ ${res.held}`
+    await Promise.all([loadRewards(), loadPerformance()])
+  } catch (e) {
+    report(e, 'สรุปยอดไม่สำเร็จ')
+  } finally {
+    busy.value = false
+  }
+}
+
+// ── Events ─────────────────────────────────────────────────────────────────
+
+const events = ref<CampaignEventRow[]>([])
+
+async function loadEvents(): Promise<void> {
+  try {
+    events.value = (await fetchCampaignEvents(id.value)).data
+  } catch (e) {
+    report(e, 'โหลดประวัติไม่สำเร็จ')
+  }
+}
+
+// Lazy-load each tab's data the first time it is opened.
+const loaded = ref<Set<Tab>>(new Set(['overview']))
+watch(tab, async (t) => {
+  if (loaded.value.has(t)) return
+  loaded.value.add(t)
+  if (t === 'products') {
+    pickedProducts.value = new Set((campaign.value?.products ?? []).map((p) => p.id))
+    await loadProducts()
+  }
+  if (t === 'audience') await loadAudience()
+  if (t === 'performance') await loadPerformance()
+  if (t === 'jobs') await loadJobs()
+  if (t === 'rewards') await loadRewards()
+  if (t === 'events') await loadEvents()
+})
+
+onMounted(load)
+</script>
+
+<template>
+  <div class="space-y-4">
+    <button class="text-sm text-slate-500 hover:text-slate-700" @click="router.push({ name: 'campaigns' })">
+      <i class="pi pi-arrow-left mr-1" />รายการแคมเปญ
+    </button>
+
+    <div v-if="loading" class="card p-8 text-center text-slate-400">
+      <i class="pi pi-spin pi-spinner text-2xl" />
+    </div>
+
+    <template v-else-if="campaign">
+      <header class="card p-5">
+        <div class="flex items-start justify-between gap-4">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 text-xs text-slate-400">
+              <span>{{ campaign.campaignCode }}</span>
+              <span class="px-2 py-0.5 rounded" :class="CAMPAIGN_STATUS_BADGE[campaign.status] ?? 'bg-slate-100'">
+                {{ campaign.statusLabel }}
+              </span>
+            </div>
+            <h1 class="text-2xl font-semibold text-slate-900 mt-1">{{ campaign.name ?? '—' }}</h1>
+            <p class="text-sm text-slate-500 mt-0.5">
+              <i class="pi pi-gift mr-1" />{{ campaign.rewardName ?? '—' }}
+              <span v-if="campaign.piecesPerSlot > 1"> · {{ campaign.piecesPerSlot }} ชิ้นต่อสิทธิ์</span>
+            </p>
+          </div>
+          <button
+            v-if="campaign.isEditable && can('edit')"
+            class="shrink-0 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"
+            @click="router.push({ name: 'campaign-edit', params: { id: campaign.id } })">
+            <i class="pi pi-pencil mr-1" />แก้ไข
+          </button>
+        </div>
+
+        <dl class="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4 text-sm">
+          <div>
+            <dt class="text-xs text-slate-400">ช่วงเวลา</dt>
+            <dd class="text-slate-700">{{ campaign.startDate ?? '—' }} → {{ campaign.endDate ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt class="text-xs text-slate-400">เกณฑ์วันที่</dt>
+            <dd class="text-slate-700">{{ campaign.dateBasisLabel }}</dd>
+          </div>
+          <div>
+            <dt class="text-xs text-slate-400">เป้าหมายต่อรหัส</dt>
+            <dd class="text-slate-900 font-medium">
+              <span v-if="campaign.metric === 'premium'">{{ formatSatang(campaign.targetPremiumSatang ?? 0) }} บาท</span>
+              <span v-else-if="campaign.metric === 'cases'">{{ campaign.targetCases ?? 0 }} เคส</span>
+              <span v-else>—</span>
+            </dd>
+          </div>
+          <div>
+            <dt class="text-xs text-slate-400">สิทธิ์คงเหลือ</dt>
+            <dd class="text-slate-700">
+              <span v-if="campaign.unlimited" class="text-xs px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">
+                ไม่จำกัด
+              </span>
+              <span v-else>{{ campaign.remainingQuota }} / {{ campaign.quota }}</span>
+            </dd>
+          </div>
+        </dl>
+
+        <div v-if="availableActions.length" class="flex flex-wrap gap-2 mt-4 pt-4 border-t border-slate-100">
+          <button
+            v-for="a in availableActions" :key="a"
+            class="rounded-lg px-3 py-2 text-sm font-medium"
+            :class="a === 'terminate'
+              ? 'border border-rose-200 text-rose-700 hover:bg-rose-50'
+              : 'bg-brand-600 text-white hover:bg-brand-700'"
+            :disabled="busy"
+            @click="runAction(a)">
+            {{ ACTION_LABELS[a] }}
+          </button>
+        </div>
+        <p v-if="campaign.terminateReason" class="text-xs text-rose-700 mt-3">
+          เหตุผลที่ยุติ: {{ campaign.terminateReason }}
+        </p>
+      </header>
+
+      <p v-if="notice" class="card p-3 bg-emerald-50 border-emerald-200 text-emerald-800 text-sm">{{ notice }}</p>
+      <p v-if="error" class="card p-3 bg-rose-50 border-rose-200 text-rose-800 text-sm">{{ error }}</p>
+
+      <!-- Tabs -->
+      <div class="flex gap-1 border-b border-slate-200 overflow-x-auto">
+        <button
+          v-for="t in ([
+            ['overview','ภาพรวม'],['products','ผลิตภัณฑ์'],['audience','ผู้เห็นการ์ด'],
+            ['performance','สรุปผลงาน'],['jobs','รายการงาน'],['rewards','รางวัล'],['events','ประวัติ'],
+          ] as [Tab,string][])" :key="t[0]"
+          class="px-3 py-2 text-sm whitespace-nowrap border-b-2 -mb-px"
+          :class="tab === t[0] ? 'border-brand-600 text-brand-700 font-medium' : 'border-transparent text-slate-500 hover:text-slate-700'"
+          @click="tab = t[0]">
+          {{ t[1] }}
+        </button>
+      </div>
+
+      <!-- ภาพรวม -->
+      <section v-if="tab === 'overview'" class="card p-5 space-y-3 text-sm">
+        <div>
+          <h3 class="text-xs font-semibold text-slate-500 mb-1">รายละเอียด</h3>
+          <p class="text-slate-700 whitespace-pre-line">{{ campaign.description || '—' }}</p>
+        </div>
+        <dl class="grid grid-cols-2 md:grid-cols-3 gap-4 pt-3 border-t border-slate-100">
+          <div><dt class="text-xs text-slate-400">ผู้เห็นการ์ด</dt><dd>{{ campaign.audienceCount ?? '—' }}</dd></div>
+          <div><dt class="text-xs text-slate-400">เข้าร่วมแล้ว</dt><dd>{{ campaign.participantCount ?? '—' }}</dd></div>
+          <div><dt class="text-xs text-slate-400">ผลิตภัณฑ์</dt><dd>{{ campaign.productCount ?? '—' }}</dd></div>
+          <div><dt class="text-xs text-slate-400">อนุมัติเมื่อ</dt><dd>{{ campaign.approvedAt ?? '—' }}</dd></div>
+          <div><dt class="text-xs text-slate-400">เผยแพร่เมื่อ</dt><dd>{{ campaign.publishedAt ?? '—' }}</dd></div>
+          <div><dt class="text-xs text-slate-400">กำหนดสรุปยอด</dt><dd>{{ campaign.cutoffAt ?? '—' }}</dd></div>
+        </dl>
+      </section>
+
+      <!-- ผลิตภัณฑ์ -->
+      <section v-else-if="tab === 'products'" class="card p-5 space-y-3">
+        <div v-if="!campaign.isEditable" class="text-sm text-slate-500">
+          แก้ไขผลิตภัณฑ์ได้เฉพาะแบบร่าง — ปัจจุบันเลือกไว้ {{ campaign.productCount ?? 0 }} รายการ
+          <ul class="mt-2 space-y-1">
+            <li v-for="p in campaign.products ?? []" :key="p.id" class="text-slate-700">
+              <span class="text-xs text-slate-400 mr-1">{{ p.code }}</span>{{ p.name }}
+            </li>
+          </ul>
+        </div>
+        <template v-else>
+          <div class="flex items-end gap-2">
+            <div class="flex-1">
+              <label class="text-xs font-medium text-slate-500">ค้นหาผลิตภัณฑ์</label>
+              <input v-model="productSearch" class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                placeholder="ชื่อหรือรหัสผลิตภัณฑ์" @keyup.enter="loadProducts" />
+            </div>
+            <button class="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"
+              @click="loadProducts">ค้นหา</button>
+          </div>
+          <p class="text-xs text-slate-500">เลือกแล้ว {{ pickedProducts.size }} รายการ</p>
+          <div v-if="productsLoading" class="py-6 text-center text-slate-400"><i class="pi pi-spin pi-spinner" /></div>
+          <div v-else class="border border-slate-100 rounded-lg max-h-72 overflow-y-auto">
+            <label v-for="p in productRows" :key="p.id"
+              class="flex items-center gap-2 px-3 py-2 border-b border-slate-50 text-sm hover:bg-slate-50 cursor-pointer">
+              <input type="checkbox" :checked="pickedProducts.has(p.id)" @change="toggleProduct(p)" />
+              <span class="text-xs text-slate-400">{{ p.code }}</span>
+              <span class="text-slate-800">{{ p.name }}</span>
+            </label>
+          </div>
+          <div class="flex justify-end">
+            <button
+              class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40"
+              :disabled="busy || pickedProducts.size === 0 || !can('products.select')"
+              @click="saveProducts">บันทึกผลิตภัณฑ์</button>
+          </div>
+        </template>
+      </section>
+
+      <!-- ผู้เห็นการ์ด -->
+      <section v-else-if="tab === 'audience'" class="card p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <div class="text-sm text-slate-600">
+            เห็นการ์ด {{ audienceSummary.visible }} · เข้าร่วมแล้ว {{ audienceSummary.joined }} ·
+            ยังไม่เข้าร่วม {{ audienceSummary.notJoined }}
+          </div>
+          <button
+            v-if="can('audience.edit') || can('audience.add')"
+            class="rounded-lg bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-700"
+            @click="pickerOpen = true">
+            <i class="pi pi-plus mr-1" />เพิ่มตัวแทน
+          </button>
+        </div>
+        <p class="text-xs text-slate-400">
+          การเพิ่มรายชื่อให้สิทธิ์ “เห็นการ์ด” เท่านั้น ตัวแทนต้องกดเข้าร่วมเอง
+        </p>
+        <div class="border border-slate-100 rounded-lg overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="bg-slate-50 text-xs text-slate-500">
+              <tr>
+                <th class="px-3 py-2 text-left">รหัส</th><th class="px-3 py-2 text-left">ชื่อ</th>
+                <th class="px-3 py-2 text-left">Level</th><th class="px-3 py-2 text-left">สถานะ</th>
+                <th class="px-3 py-2"></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in audience" :key="r.agentId" class="border-t border-slate-100">
+                <td class="px-3 py-2 font-medium text-slate-900">{{ r.agentCode }}</td>
+                <td class="px-3 py-2 text-slate-700">{{ r.agentName }}</td>
+                <td class="px-3 py-2 text-slate-500">{{ (r.level ?? '').toUpperCase() }}</td>
+                <td class="px-3 py-2">
+                  <span v-if="r.joined" class="text-xs px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">เข้าร่วมแล้ว</span>
+                  <span v-else class="text-xs px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">ยังไม่เข้าร่วม</span>
+                </td>
+                <td class="px-3 py-2 text-right">
+                  <button v-if="campaign.isEditable && can('audience.edit')"
+                    class="text-xs text-rose-600 hover:text-rose-700" :disabled="busy"
+                    @click="onRemoveAudience(r)">ลบ</button>
+                </td>
+              </tr>
+              <tr v-if="audience.length === 0"><td colspan="5" class="px-3 py-6 text-center text-slate-500">ยังไม่มีรายชื่อ</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- สรุปผลงาน -->
+      <section v-else-if="tab === 'performance'" class="card p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap gap-1">
+            <button v-for="g in PERF_GROUPS" :key="g.value"
+              class="px-2 py-1 rounded text-xs border"
+              :class="perfGroup === g.value ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'"
+              @click="perfGroup = g.value; loadPerformance()">{{ g.label }}</button>
+          </div>
+          <div class="flex items-center gap-2">
+            <input v-model="perfSearch" class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+              placeholder="ชื่อหรือรหัส" @keyup.enter="loadPerformance" />
+            <button class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
+              :disabled="busy" @click="recalc">คำนวณใหม่</button>
+          </div>
+        </div>
+        <p v-if="perfSummary" class="text-xs text-slate-500">
+          เห็นการ์ด {{ perfSummary.visible }} · เข้าร่วม {{ perfSummary.joined }} ·
+          ถึงเป้า {{ perfSummary.achieved }} · แลกแล้ว {{ perfSummary.redeemed }}
+          <span v-if="perfUpdatedAt"> · อัปเดต {{ perfUpdatedAt }}</span>
+        </p>
+        <div class="border border-slate-100 rounded-lg overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="bg-slate-50 text-xs text-slate-500">
+              <tr>
+                <th class="px-3 py-2 text-left">อันดับ</th><th class="px-3 py-2 text-left">รหัส / ชื่อ</th>
+                <th class="px-3 py-2 text-right">ยอด / เป้า</th><th class="px-3 py-2 text-right">ขาด</th>
+                <th class="px-3 py-2 text-left">ถึงเป้าครั้งแรก</th><th class="px-3 py-2 text-left">สถานะ</th>
+                <th v-if="perfSummary?.contactVisible" class="px-3 py-2 text-left">เบอร์โทร</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in perfRows" :key="r.agentId" class="border-t border-slate-100">
+                <td class="px-3 py-2 text-slate-500">{{ r.rank ?? '–' }}</td>
+                <td class="px-3 py-2">
+                  <div class="font-medium text-slate-900">{{ r.agentCode }}</div>
+                  <div class="text-xs text-slate-500">{{ r.agentName }}</div>
+                </td>
+                <td class="px-3 py-2 text-right text-slate-700">
+                  {{ unitValue(r.actual) }}<span v-if="perfSummary"> / {{ unitValue(perfSummary.target) }}</span>
+                  <div v-if="r.progressPercent !== null" class="text-xs text-slate-400">{{ r.progressPercent }}%</div>
+                </td>
+                <td class="px-3 py-2 text-right text-slate-700">{{ unitValue(r.remaining) }}</td>
+                <td class="px-3 py-2 text-xs text-slate-500">{{ r.firstAchievedAt ?? '—' }}</td>
+                <td class="px-3 py-2">
+                  <span v-if="r.redemptionStatus" class="text-xs px-1.5 py-0.5 rounded" :class="REDEMPTION_BADGE[r.redemptionStatus]">
+                    {{ r.requestNo }}
+                  </span>
+                  <span v-else-if="r.achieved" class="text-xs text-emerald-700">ถึงเป้า ยังไม่แลก</span>
+                  <span v-else-if="r.joined" class="text-xs text-slate-500">กำลังสะสม</span>
+                  <span v-else class="text-xs text-slate-400">ยังไม่เข้าร่วม</span>
+                </td>
+                <td v-if="perfSummary?.contactVisible" class="px-3 py-2">
+                  <a v-if="r.phone" :href="`tel:${r.phone}`" class="text-brand-600 hover:text-brand-700">{{ r.phone }}</a>
+                  <span v-else class="text-slate-400">—</span>
+                </td>
+              </tr>
+              <tr v-if="perfRows.length === 0"><td colspan="7" class="px-3 py-6 text-center text-slate-500">ไม่พบข้อมูล</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- รายการงาน -->
+      <section v-else-if="tab === 'jobs'" class="card p-5 space-y-3">
+        <div class="flex items-center gap-2">
+          <select v-model="jobFilter" class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm" @change="loadJobs">
+            <option value="">ทั้งหมด</option>
+            <option value="true">นับยอด</option>
+            <option value="false">ไม่นับยอด</option>
+          </select>
+          <span class="text-xs text-slate-500">ทั้งหมด {{ jobsTotal }} รายการ</span>
+        </div>
+        <div class="border border-slate-100 rounded-lg overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="bg-slate-50 text-xs text-slate-500">
+              <tr>
+                <th class="px-3 py-2 text-left">เลขที่งาน</th><th class="px-3 py-2 text-left">รหัสตัวแทน</th>
+                <th class="px-3 py-2 text-left">วันที่ตามเกณฑ์</th><th class="px-3 py-2 text-right">เบี้ยรวม</th>
+                <th class="px-3 py-2 text-left">ผล</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="j in jobs" :key="j.id" class="border-t border-slate-100">
+                <td class="px-3 py-2 text-slate-900">{{ j.jobNo ?? j.policyId }}</td>
+                <td class="px-3 py-2 text-slate-700">{{ j.agentCode ?? '—' }}</td>
+                <td class="px-3 py-2 text-slate-600">{{ j.basisDate ?? '—' }}</td>
+                <td class="px-3 py-2 text-right text-slate-700">{{ formatSatang(j.grossSatang) }}</td>
+                <td class="px-3 py-2">
+                  <span v-if="j.eligible" class="text-xs px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">นับยอด</span>
+                  <span v-else class="text-xs px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                    {{ j.reason ? (JOB_REASON_LABELS[j.reason] ?? j.reason) : 'ไม่นับ' }}
+                  </span>
+                </td>
+              </tr>
+              <tr v-if="jobs.length === 0"><td colspan="5" class="px-3 py-6 text-center text-slate-500">
+                ยังไม่มีรายการ — กด “คำนวณใหม่” ในแท็บสรุปผลงาน
+              </td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- รางวัล -->
+      <section v-else-if="tab === 'rewards'" class="card p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <p v-if="rewardSummary" class="text-xs text-slate-500">
+            คำขอ {{ rewardSummary.total }} รายการ ·
+            <span v-if="rewardSummary.unlimited">ไม่จำกัดสิทธิ์</span>
+            <span v-else>คงเหลือ {{ rewardSummary.remainingQuota }} / {{ rewardSummary.quota }}</span>
+          </p>
+          <button v-if="can('rewards.verify')"
+            class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
+            :disabled="busy" @click="runSettle">สรุปยอดและยืนยันสิทธิ์</button>
+        </div>
+        <div class="border border-slate-100 rounded-lg overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="bg-slate-50 text-xs text-slate-500">
+              <tr>
+                <th class="px-3 py-2 text-left">ลำดับ</th><th class="px-3 py-2 text-left">เลขคำขอ</th>
+                <th class="px-3 py-2 text-left">ตัวแทน</th><th class="px-3 py-2 text-right">ชิ้น</th>
+                <th class="px-3 py-2 text-left">สถานะ</th><th class="px-3 py-2 text-left">เลขติดตาม</th>
+                <th class="px-3 py-2"></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in rewards" :key="r.id" class="border-t border-slate-100">
+                <td class="px-3 py-2 text-slate-500">{{ r.queueNo }}</td>
+                <td class="px-3 py-2 text-slate-900">{{ r.requestNo }}</td>
+                <td class="px-3 py-2">
+                  <div class="text-slate-900">{{ r.agentCode }}</div>
+                  <div class="text-xs text-slate-500">{{ r.agentName }}</div>
+                </td>
+                <td class="px-3 py-2 text-right text-slate-700">{{ r.pieces }}</td>
+                <td class="px-3 py-2">
+                  <span class="text-xs px-1.5 py-0.5 rounded" :class="REDEMPTION_BADGE[r.status]">{{ r.statusLabel }}</span>
+                  <div v-if="r.holdReason" class="text-xs text-orange-700 mt-1">{{ r.holdReason }}</div>
+                  <div v-if="r.rejectReason" class="text-xs text-rose-700 mt-1">{{ r.rejectReason }}</div>
+                </td>
+                <td class="px-3 py-2 text-slate-600">{{ r.trackingNo ?? '—' }}</td>
+                <td class="px-3 py-2 text-right whitespace-nowrap">
+                  <button v-if="r.allowedTransitions.includes('verified') && can('rewards.verify')"
+                    class="text-xs text-sky-700 hover:underline mr-2" :disabled="busy"
+                    @click="runRewardAction(r, 'verify')">ยืนยัน</button>
+                  <button v-if="r.allowedTransitions.includes('held') && can('rewards.hold')"
+                    class="text-xs text-orange-700 hover:underline mr-2" :disabled="busy"
+                    @click="runRewardAction(r, 'hold')">พักไว้</button>
+                  <button v-if="r.allowedTransitions.includes('delivered') && can('rewards.deliver')"
+                    class="text-xs text-emerald-700 hover:underline mr-2" :disabled="busy"
+                    @click="runRewardAction(r, 'deliver')">ส่งมอบ</button>
+                  <button v-if="r.allowedTransitions.includes('rejected') && can('rewards.hold')"
+                    class="text-xs text-rose-600 hover:underline" :disabled="busy"
+                    @click="runRewardAction(r, 'reject')">ไม่ผ่าน</button>
+                </td>
+              </tr>
+              <tr v-if="rewards.length === 0"><td colspan="7" class="px-3 py-6 text-center text-slate-500">ยังไม่มีคำขอแลกรางวัล</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ประวัติ -->
+      <section v-else-if="tab === 'events'" class="card p-5">
+        <ol class="space-y-3">
+          <li v-for="e in events" :key="e.id" class="flex gap-3 text-sm">
+            <div class="w-2 h-2 rounded-full bg-slate-300 mt-1.5 shrink-0" />
+            <div class="min-w-0">
+              <div class="text-slate-800">
+                {{ e.type }}
+                <span v-if="e.fromStatus && e.toStatus" class="text-xs text-slate-500">
+                  ({{ e.fromStatus }} → {{ e.toStatus }})
+                </span>
+              </div>
+              <div v-if="e.body" class="text-xs text-slate-600">{{ e.body }}</div>
+              <div class="text-xs text-slate-400">{{ e.userName ?? 'ระบบ' }} · {{ e.createdAt }}</div>
+            </div>
+          </li>
+          <li v-if="events.length === 0" class="text-sm text-slate-500 text-center py-6">ยังไม่มีประวัติ</li>
+        </ol>
+      </section>
+
+      <CampaignAudiencePicker
+        v-if="pickerOpen"
+        :existing-ids="audience.map((a) => a.agentId)"
+        :busy="busy"
+        @add="onAddAudience"
+        @close="pickerOpen = false" />
+    </template>
+  </div>
+</template>

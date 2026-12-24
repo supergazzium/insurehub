@@ -1,73 +1,181 @@
 <script setup lang="ts">
 /**
- * แคมเปญกระตุ้นยอด — staff campaign list (module shell).
+ * รายการแคมเปญ — the staff campaign queue.
  *
- * Step 2 of the Campaign build: permissions + module registration only. The
- * campaign tables, qualification engine and redeem flow are not built yet, so
- * this page deliberately renders nothing but a status notice — it must not
- * imply working functionality that isn't there.
- *
- * Field mapping and the open data decisions: docs/campaign-field-mapping.md
- * Spec: ~/Desktop/insurehub-feedback/Campaign Creator Function - Ihos/
+ * Shows name, period, status, and the audience/participant counts the spec
+ * asks for. Creating opens the form; clicking a row opens the detail page.
  */
+import { ref, computed, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
+import {
+  fetchCampaigns,
+  formatSatang,
+  CAMPAIGN_STATUS_BADGE,
+  type CampaignRow,
+} from '../../api/campaigns'
 import { useAuthStore } from '../../stores/auth'
 
+const router = useRouter()
 const auth = useAuthStore()
 
-const stages = [
-  { done: true, label: 'สิทธิ์การใช้งาน 24 ข้อ และการลงทะเบียนโมดูล' },
-  { done: false, label: 'สร้าง/อนุมัติ/เผยแพร่แคมเปญ (สถานะและประวัติการเปลี่ยนแปลง)' },
-  { done: false, label: 'กำหนดผู้เห็นการ์ด และการกดเข้าร่วมของตัวแทน' },
-  { done: false, label: 'ชุดคำนวณยอดกลาง (การ์ด / รายงาน / อันดับ / สิทธิ์แลก)' },
-  { done: false, label: 'การแลกรางวัลและการจองสิทธิ์แบบกันกดซ้ำ' },
-  { done: false, label: 'สรุปยอด 30 วัน การส่งมอบรางวัล และส่งออกข้อมูลบัญชี' },
+const rows = ref<CampaignRow[]>([])
+const loading = ref(true)
+const error = ref<string | null>(null)
+const statusFilter = ref('')
+const search = ref('')
+
+const STATUSES = [
+  { value: '', label: 'ทุกสถานะ' },
+  { value: 'draft', label: 'แบบร่าง' },
+  { value: 'pending_approval', label: 'รออนุมัติ' },
+  { value: 'approved', label: 'อนุมัติแล้ว' },
+  { value: 'scheduled', label: 'รอเริ่มแคมเปญ' },
+  { value: 'active', label: 'กำลังดำเนินการ' },
+  { value: 'settling', label: 'รอสรุปยอด' },
+  { value: 'finalized', label: 'สรุปยอดแล้ว' },
+  { value: 'terminated', label: 'ยุติก่อนกำหนด' },
 ]
+
+const canCreate = computed(() => auth.hasPermission('campaigns.create'))
+
+async function load(): Promise<void> {
+  loading.value = true
+  error.value = null
+  try {
+    const res = await fetchCampaigns({
+      status: statusFilter.value || undefined,
+      search: search.value.trim() || undefined,
+    })
+    rows.value = res.data
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'โหลดข้อมูลไม่สำเร็จ'
+  } finally {
+    loading.value = false
+  }
+}
+
+function targetLabel(row: CampaignRow): string {
+  if (row.metric === 'premium') {
+    return `${formatSatang(row.targetPremiumSatang ?? 0)} บาท`
+  }
+  if (row.metric === 'cases') {
+    return `${row.targetCases ?? 0} เคส`
+  }
+  return '—'
+}
+
+function periodLabel(row: CampaignRow): string {
+  if (!row.startDate || !row.endDate) return '—'
+  return `${row.startDate} → ${row.endDate}`
+}
+
+function open(row: CampaignRow): void {
+  void router.push({ name: 'campaign-detail', params: { id: row.id } })
+}
+
+onMounted(load)
 </script>
 
 <template>
-  <div class="space-y-6">
-    <header class="card p-6">
-      <div class="flex items-start gap-4">
-        <div class="w-12 h-12 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center text-2xl">
-          <i class="pi pi-megaphone" />
-        </div>
-        <div class="flex-1">
-          <div class="flex items-center gap-3 text-xs text-slate-500 mb-1">
-            <span class="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-100 rounded-md">โมดูล 16</span>
-            <span class="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 text-amber-700 rounded-md">
-              <i class="pi pi-clock text-[10px]" />
-              กำลังพัฒนา
-            </span>
-          </div>
-          <h1 class="text-2xl font-semibold text-slate-900">แคมเปญกระตุ้นยอด</h1>
-          <p class="text-slate-500 mt-1">
-            สร้างแคมเปญเป้าหมายต่อรหัสตัวแทน ติดตามผลงานและอันดับ และจัดการการแลกรางวัล
-          </p>
-        </div>
+  <div class="space-y-4">
+    <header class="flex items-start justify-between gap-4">
+      <div>
+        <h1 class="text-2xl font-semibold text-slate-900">แคมเปญกระตุ้นยอด</h1>
+        <p class="text-sm text-slate-500 mt-1">
+          สร้างแคมเปญเป้าหมายต่อรหัสตัวแทน ติดตามผลงาน และจัดการการแลกรางวัล
+        </p>
       </div>
+      <button
+        v-if="canCreate"
+        class="shrink-0 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
+        @click="router.push({ name: 'campaign-new' })">
+        <i class="pi pi-plus mr-1" />สร้างแคมเปญ
+      </button>
     </header>
 
-    <section class="card p-6">
-      <h2 class="text-sm font-semibold text-slate-900 mb-4">ความคืบหน้าการพัฒนา</h2>
-      <ul class="space-y-2">
-        <li v-for="s in stages" :key="s.label" class="flex items-start gap-3 text-sm">
-          <i
-            :class="s.done ? 'pi pi-check-circle text-emerald-600' : 'pi pi-circle text-slate-300'"
-            class="mt-0.5"
-          />
-          <span :class="s.done ? 'text-slate-900' : 'text-slate-500'">{{ s.label }}</span>
-        </li>
-      </ul>
-      <p class="text-xs text-slate-400 mt-4">
-        ขั้นตอนนี้ลงทะเบียนสิทธิ์และโมดูลไว้ก่อน จึงยังไม่มีข้อมูลแคมเปญให้แสดง
-      </p>
+    <div class="card p-4 flex flex-wrap items-end gap-3">
+      <div>
+        <label class="text-xs font-medium text-slate-500">สถานะ</label>
+        <select
+          v-model="statusFilter"
+          class="block rounded-lg border border-slate-200 px-3 py-2 text-sm"
+          @change="load">
+          <option v-for="s in STATUSES" :key="s.value" :value="s.value">{{ s.label }}</option>
+        </select>
+      </div>
+      <div class="flex-1 min-w-[12rem]">
+        <label class="text-xs font-medium text-slate-500">ค้นหา</label>
+        <input
+          v-model="search"
+          class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+          placeholder="ชื่อแคมเปญหรือรหัส"
+          @keyup.enter="load" />
+      </div>
+      <button
+        class="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"
+        @click="load">
+        ค้นหา
+      </button>
+    </div>
+
+    <p v-if="error" class="card p-3 bg-rose-50 border-rose-200 text-rose-800 text-sm">{{ error }}</p>
+
+    <div v-if="loading" class="card p-8 text-center text-slate-400">
+      <i class="pi pi-spin pi-spinner text-2xl" />
+    </div>
+
+    <section v-else-if="rows.length === 0" class="card p-8 text-center">
+      <div class="w-14 h-14 mx-auto rounded-full bg-slate-100 text-slate-400 flex items-center justify-center text-2xl">
+        <i class="pi pi-megaphone" />
+      </div>
+      <h2 class="text-base font-semibold text-slate-900 mt-4">ยังไม่มีแคมเปญ</h2>
+      <p class="text-sm text-slate-500 mt-1">กด “สร้างแคมเปญ” เพื่อเริ่มต้น</p>
     </section>
 
-    <section v-if="auth.hasPermission('campaigns.create')" class="card p-6">
-      <h2 class="text-sm font-semibold text-slate-900 mb-2">สิทธิ์ของคุณ</h2>
-      <p class="text-sm text-slate-500">
-        คุณมีสิทธิ์สร้างแคมเปญแล้ว — ปุ่มสร้างจะเปิดใช้งานเมื่อหน้าจัดทำแคมเปญพร้อมใช้
-      </p>
-    </section>
+    <div v-else class="card overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead class="bg-slate-50 text-xs text-slate-500">
+          <tr>
+            <th class="px-4 py-2 text-left">รหัส / ชื่อ</th>
+            <th class="px-4 py-2 text-left">ช่วงเวลา</th>
+            <th class="px-4 py-2 text-left">เป้าหมาย</th>
+            <th class="px-4 py-2 text-right">เห็นการ์ด</th>
+            <th class="px-4 py-2 text-right">เข้าร่วม</th>
+            <th class="px-4 py-2 text-right">สิทธิ์คงเหลือ</th>
+            <th class="px-4 py-2 text-left">สถานะ</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="row in rows" :key="row.id"
+            class="border-t border-slate-100 hover:bg-slate-50 cursor-pointer"
+            @click="open(row)">
+            <td class="px-4 py-2.5">
+              <div class="text-xs text-slate-400">{{ row.campaignCode }}</div>
+              <div class="font-medium text-slate-900">{{ row.name ?? '—' }}</div>
+              <div class="text-xs text-slate-500">{{ row.rewardName ?? '—' }}</div>
+            </td>
+            <td class="px-4 py-2.5 text-slate-600">
+              {{ periodLabel(row) }}
+              <div class="text-xs text-slate-400">{{ row.dateBasisLabel }}</div>
+            </td>
+            <td class="px-4 py-2.5 text-slate-700">{{ targetLabel(row) }}</td>
+            <td class="px-4 py-2.5 text-right text-slate-700">{{ row.audienceCount ?? '—' }}</td>
+            <td class="px-4 py-2.5 text-right text-slate-700">{{ row.participantCount ?? '—' }}</td>
+            <td class="px-4 py-2.5 text-right text-slate-700">
+              <span v-if="row.unlimited" class="text-xs px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">
+                ไม่จำกัด
+              </span>
+              <span v-else>{{ row.remainingQuota }}</span>
+            </td>
+            <td class="px-4 py-2.5">
+              <span class="px-2 py-0.5 rounded text-xs" :class="CAMPAIGN_STATUS_BADGE[row.status] ?? 'bg-slate-100 text-slate-600'">
+                {{ row.statusLabel }}
+              </span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 </template>

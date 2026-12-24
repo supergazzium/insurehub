@@ -191,7 +191,11 @@ const routes: RouteRecordRaw[] = [
       { path: 'support/:id', name: 'support-case-detail', component: () => import('../pages/support/SupportCaseDetail.vue'), meta: { moduleKey: 'agent-support' } },
       // Campaigns — module shell (step 2). Engine not built yet; the list page
       // renders a build-status notice rather than fake data.
+      // Campaigns. `new` MUST precede `:id` so it isn't captured as an id.
       { path: 'campaigns', name: 'campaigns', component: () => import('../pages/campaigns/CampaignList.vue'), meta: { moduleKey: 'campaigns' } },
+      { path: 'campaigns/new', name: 'campaign-new', component: () => import('../pages/campaigns/CampaignForm.vue'), meta: { moduleKey: 'campaigns' } },
+      { path: 'campaigns/:id/edit', name: 'campaign-edit', component: () => import('../pages/campaigns/CampaignForm.vue'), meta: { moduleKey: 'campaigns' } },
+      { path: 'campaigns/:id', name: 'campaign-detail', component: () => import('../pages/campaigns/CampaignDetail.vue'), meta: { moduleKey: 'campaigns' } },
       // /ops duplicated the real, API-backed /agents/approvals using mock
       // data whose approve/reject only mutated a local array. Redirect so any
       // bookmark lands on the page that actually works (spec §7).
