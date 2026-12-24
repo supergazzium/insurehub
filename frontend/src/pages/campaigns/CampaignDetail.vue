@@ -27,6 +27,7 @@ import { fetchProductList, type ProductListRow } from '../../api/products'
 import { ApiError } from '../../api/client'
 import { useAuthStore } from '../../stores/auth'
 import CampaignAudiencePicker from '../../components/CampaignAudiencePicker.vue'
+import { thaiDate, thaiDateTime, thaiDayTime } from '../../utils/thaiDate'
 
 const route = useRoute()
 const router = useRouter()
@@ -388,7 +389,7 @@ onMounted(load)
         <dl class="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4 text-sm">
           <div>
             <dt class="text-xs text-slate-400">ช่วงเวลา</dt>
-            <dd class="text-slate-700">{{ campaign.startDate ?? '—' }} → {{ campaign.endDate ?? '—' }}</dd>
+            <dd class="text-slate-700">{{ thaiDate(campaign.startDate) }} → {{ thaiDate(campaign.endDate) }}</dd>
           </div>
           <div>
             <dt class="text-xs text-slate-400">เกณฑ์วันที่</dt>
@@ -457,9 +458,9 @@ onMounted(load)
           <div><dt class="text-xs text-slate-400">ผู้เห็นการ์ด</dt><dd>{{ campaign.audienceCount ?? '—' }}</dd></div>
           <div><dt class="text-xs text-slate-400">เข้าร่วมแล้ว</dt><dd>{{ campaign.participantCount ?? '—' }}</dd></div>
           <div><dt class="text-xs text-slate-400">ผลิตภัณฑ์</dt><dd>{{ campaign.productCount ?? '—' }}</dd></div>
-          <div><dt class="text-xs text-slate-400">อนุมัติเมื่อ</dt><dd>{{ campaign.approvedAt ?? '—' }}</dd></div>
-          <div><dt class="text-xs text-slate-400">เผยแพร่เมื่อ</dt><dd>{{ campaign.publishedAt ?? '—' }}</dd></div>
-          <div><dt class="text-xs text-slate-400">กำหนดสรุปยอด</dt><dd>{{ campaign.cutoffAt ?? '—' }}</dd></div>
+          <div><dt class="text-xs text-slate-400">อนุมัติเมื่อ</dt><dd>{{ thaiDateTime(campaign.approvedAt) }}</dd></div>
+          <div><dt class="text-xs text-slate-400">เผยแพร่เมื่อ</dt><dd>{{ thaiDateTime(campaign.publishedAt) }}</dd></div>
+          <div><dt class="text-xs text-slate-400">กำหนดสรุปยอด</dt><dd>{{ thaiDateTime(campaign.cutoffAt) }}</dd></div>
         </dl>
       </section>
 
@@ -568,7 +569,7 @@ onMounted(load)
         <p v-if="perfSummary" class="text-xs text-slate-500">
           เห็นการ์ด {{ perfSummary.visible }} · เข้าร่วม {{ perfSummary.joined }} ·
           ถึงเป้า {{ perfSummary.achieved }} · แลกแล้ว {{ perfSummary.redeemed }}
-          <span v-if="perfUpdatedAt"> · อัปเดต {{ perfUpdatedAt }}</span>
+          <span v-if="perfUpdatedAt"> · อัปเดต {{ thaiDateTime(perfUpdatedAt) }}</span>
         </p>
         <div class="border border-slate-100 rounded-lg overflow-x-auto">
           <table class="w-full text-sm">
@@ -592,7 +593,7 @@ onMounted(load)
                   <div v-if="r.progressPercent !== null" class="text-xs text-slate-400">{{ r.progressPercent }}%</div>
                 </td>
                 <td class="px-3 py-2 text-right text-slate-700">{{ unitValue(r.remaining) }}</td>
-                <td class="px-3 py-2 text-xs text-slate-500">{{ r.firstAchievedAt ?? '—' }}</td>
+                <td class="px-3 py-2 text-xs text-slate-500">{{ thaiDayTime(r.firstAchievedAt) }}</td>
                 <td class="px-3 py-2">
                   <span v-if="r.redemptionStatus" class="text-xs px-1.5 py-0.5 rounded" :class="REDEMPTION_BADGE[r.redemptionStatus]">
                     {{ r.requestNo }}
@@ -635,7 +636,7 @@ onMounted(load)
               <tr v-for="j in jobs" :key="j.id" class="border-t border-slate-100">
                 <td class="px-3 py-2 text-slate-900">{{ j.jobNo ?? j.policyId }}</td>
                 <td class="px-3 py-2 text-slate-700">{{ j.agentCode ?? '—' }}</td>
-                <td class="px-3 py-2 text-slate-600">{{ j.basisDate ?? '—' }}</td>
+                <td class="px-3 py-2 text-slate-600">{{ thaiDate(j.basisDate) }}</td>
                 <td class="px-3 py-2 text-right text-slate-700">{{ formatSatang(j.grossSatang) }}</td>
                 <td class="px-3 py-2">
                   <span v-if="j.eligible" class="text-xs px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">นับยอด</span>
@@ -723,7 +724,7 @@ onMounted(load)
                 </span>
               </div>
               <div v-if="e.body" class="text-xs text-slate-600">{{ e.body }}</div>
-              <div class="text-xs text-slate-400">{{ e.userName ?? 'ระบบ' }} · {{ e.createdAt }}</div>
+              <div class="text-xs text-slate-400">{{ e.userName ?? 'ระบบ' }} · {{ thaiDateTime(e.createdAt) }}</div>
             </div>
           </li>
           <li v-if="events.length === 0" class="text-sm text-slate-500 text-center py-6">ยังไม่มีประวัติ</li>

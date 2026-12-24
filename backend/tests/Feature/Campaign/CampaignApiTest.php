@@ -196,6 +196,45 @@ class CampaignApiTest extends TestCase
         $this->assertSame('0812345678', $with->json('data.0.phone'));
     }
 
+    /**
+     * Regression (E2E BUG-1): the performance rows must come back ORDERED BY
+     * RANK — "อันดับปัจจุบันเรียงตามยอดจริงจากมากไปน้อย". They were returned in
+     * audience order, so the ranking table rendered 2,1,3.
+     */
+    public function test_performance_rows_are_ordered_by_rank(): void
+    {
+        $campaign = $this->liveCampaign();
+
+        // A second agent who outperforms the first.
+        $strong = Agent::create([
+            'tenant_id' => $this->tenant->id, 'agent_code' => 'ZZ'.substr(uniqid(), -6),
+            'agent_type' => 'AG', 'first_name' => 'เก่ง',
+        ]);
+        app(CampaignService::class)->addAudience($campaign, [$strong->id], $this->staff(['campaigns.create'])->id);
+        app(CampaignService::class)->join($campaign->refresh(), $strong->id);
+
+        foreach ([[$this->agent->id, 1], [$strong->id, 9]] as [$agentId, $actual]) {
+            CampaignProgress::query()->create([
+                'tenant_id' => $this->tenant->id, 'campaign_id' => $campaign->id,
+                'agent_id' => $agentId, 'actual' => $actual, 'case_count' => $actual,
+                'premium_satang' => 0, 'achieved' => $actual >= 1,
+                'first_achieved_at' => now(), 'recalculated_at' => now(),
+            ]);
+        }
+
+        Sanctum::actingAs($this->staff(['campaigns.performance.view']));
+        $rows = $this->getJson(self::BASE."/campaigns/{$campaign->id}/performance")
+            ->assertOk()->json('data');
+
+        $ranks = array_column($rows, 'rank');
+        $sorted = $ranks;
+        usort($sorted, fn ($a, $b) => ($a ?? PHP_INT_MAX) <=> ($b ?? PHP_INT_MAX));
+        $this->assertSame($sorted, $ranks, 'rows must arrive ordered by rank');
+        // The stronger agent ranks first; non-joiners (null) sort last.
+        $this->assertSame(1, $rows[0]['rank']);
+        $this->assertSame($strong->agent_code, $rows[0]['agentCode']);
+    }
+
     public function test_jobs_and_events_have_separate_permissions(): void
     {
         $campaign = $this->liveCampaign();

@@ -385,6 +385,18 @@ class CampaignController extends ApiController
             default => $mapped,
         };
 
+        // Default ordering is BY RANK — "อันดับปัจจุบันเรียงตามยอดจริงจากมาก
+        // ไปน้อย". Without this the rows came back in audience order and the
+        // ranking table rendered 2,1,3. Non-joiners (rank null) sort last, as
+        // they have no performance to rank. The `near` group keeps its own
+        // smallest-gap-first ordering, which is what that screen is for.
+        if ($group !== 'near') {
+            $filtered = $filtered->sortBy([
+                fn ($a, $b) => ($a['rank'] ?? PHP_INT_MAX) <=> ($b['rank'] ?? PHP_INT_MAX),
+                fn ($a, $b) => $a['agentCode'] <=> $b['agentCode'],
+            ]);
+        }
+
         return response()->json([
             'data' => $filtered->values(),
             'summary' => [

@@ -29,6 +29,7 @@ import {
   type MyCampaignCard,
 } from '../../api/campaigns'
 import { ApiError } from '../../api/client'
+import { thaiDate, thaiDateTime } from '../../utils/thaiDate'
 
 const cards = ref<MyCampaignCard[]>([])
 const loading = ref(true)
@@ -113,7 +114,7 @@ async function openDetail(card: MyCampaignCard): Promise<void> {
 
 function periodLabel(card: MyCampaignCard): string {
   if (!card.startDate || !card.endDate) return '—'
-  return `${card.startDate} ถึง ${card.endDate}`
+  return `${thaiDate(card.startDate)} ถึง ${thaiDate(card.endDate)}`
 }
 
 /** Bar width caps at 100% even when the real figure exceeds target (TC-20). */
@@ -332,7 +333,7 @@ onMounted(load)
           </div>
           <div v-if="detail.redeemDeadline">
             <h4 class="text-xs font-semibold text-slate-500 mb-1">หมดเขตแลกรางวัล</h4>
-            <p class="text-slate-700">{{ detail.redeemDeadline }}</p>
+            <p class="text-slate-700">{{ thaiDateTime(detail.redeemDeadline) }}</p>
           </div>
         </div>
       </div>

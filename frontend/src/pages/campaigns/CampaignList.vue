@@ -14,6 +14,7 @@ import {
   type CampaignRow,
 } from '../../api/campaigns'
 import { useAuthStore } from '../../stores/auth'
+import { thaiDate } from '../../utils/thaiDate'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -66,7 +67,7 @@ function targetLabel(row: CampaignRow): string {
 
 function periodLabel(row: CampaignRow): string {
   if (!row.startDate || !row.endDate) return '—'
-  return `${row.startDate} → ${row.endDate}`
+  return `${thaiDate(row.startDate)} → ${thaiDate(row.endDate)}`
 }
 
 function open(row: CampaignRow): void {
