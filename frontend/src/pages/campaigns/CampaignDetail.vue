@@ -674,6 +674,7 @@ onMounted(load)
                 <th class="px-3 py-2 text-right">ยอด / เป้า</th><th class="px-3 py-2 text-right">ขาด</th>
                 <th class="px-3 py-2 text-left">ถึงเป้าครั้งแรก</th><th class="px-3 py-2 text-left">สถานะ</th>
                 <th v-if="perfSummary?.contactVisible" class="px-3 py-2 text-left">เบอร์โทร</th>
+                <th v-if="can('calls.write')" class="px-3 py-2 text-left">บันทึกโทร</th>
               </tr>
             </thead>
             <tbody>
@@ -700,15 +701,26 @@ onMounted(load)
                 <td v-if="perfSummary?.contactVisible" class="px-3 py-2 whitespace-nowrap">
                   <a v-if="r.phone" :href="`tel:${r.phone}`" class="text-brand-600 hover:text-brand-700">{{ r.phone }}</a>
                   <span v-else class="text-slate-400">—</span>
-                  <button v-if="r.joined && can('calls.write')"
-                    class="ml-2 text-xs text-slate-500 hover:text-brand-700"
+                </td>
+                <!-- Own column, gated on calls.write ALONE. The spec keeps
+                     "ดูเบอร์โทรและกดโทร" and "บันทึกผลการโทร" as separate
+                     ticks, and the desk roles hold the latter without the
+                     former — nesting this inside the phone column made their
+                     granted permission unreachable (E2E BUG-6). -->
+                <td v-if="can('calls.write')" class="px-3 py-2">
+                  <button v-if="r.joined"
+                    class="text-xs text-brand-600 hover:text-brand-700 inline-flex items-center gap-1"
                     title="บันทึกผลการโทร"
                     @click="startCall(r)">
-                    <i class="pi pi-phone" />
+                    <i class="pi pi-phone" />บันทึก
                   </button>
+                  <span v-else class="text-slate-300 text-xs">—</span>
                 </td>
               </tr>
-              <tr v-if="perfRows.length === 0"><td colspan="7" class="px-3 py-6 text-center text-slate-500">ไม่พบข้อมูล</td></tr>
+              <tr v-if="perfRows.length === 0">
+                <td :colspan="6 + (perfSummary?.contactVisible ? 1 : 0) + (can('calls.write') ? 1 : 0)"
+                  class="px-3 py-6 text-center text-slate-500">ไม่พบข้อมูล</td>
+              </tr>
             </tbody>
           </table>
         </div>
