@@ -27,6 +27,7 @@ import {
 import {
   useEmailTemplatesStore,
   renderTemplate,
+  TEMPLATE_VARIABLES,
   type EmailTemplate,
 } from '../../stores/emailTemplates'
 import { inferInsuranceType } from '../../util/insuranceType'
@@ -292,6 +293,123 @@ async function submitAsk(): Promise<void> {
     await loadMail()
   } catch (e) {
     error.value = errMessage(e, 'ส่งอีเมลไม่สำเร็จ')
+  } finally {
+    busy.value = false
+  }
+}
+
+// ── Template editor ──────────────────────────────────────────────────────
+// Restores the create/edit/delete + variable-insertion + preview the old page
+// had. Built-ins can be edited but not deleted (the store enforces this too).
+const showEditor = ref(false)
+const editorPanel = ref<HTMLElement | null>(null)
+const editorId = ref<string | null>(null)
+const editorForm = ref({ label: '', subject: '', body: '' })
+const editorBodyRef = ref<HTMLTextAreaElement | null>(null)
+const editorSubjectRef = ref<HTMLInputElement | null>(null)
+const editorFocus = ref<'subject' | 'body'>('body')
+const confirmDeleteId = ref<string | null>(null)
+
+const editorIsNew = computed(() => editorId.value === null)
+const editorTemplate = computed(() =>
+  templatesStore.templates.find((t: EmailTemplate) => t.id === editorId.value) ?? null,
+)
+const editorIsBuiltIn = computed(() => editorTemplate.value?.isBuiltIn ?? false)
+const editorValid = computed(
+  () => editorForm.value.label.trim() !== '' && editorForm.value.subject.trim() !== '',
+)
+
+/** Live preview against THIS case, so variables are checked with real data. */
+const editorPreview = computed(() => {
+  const vars = caseVariables()
+  return {
+    subject: renderTemplate(editorForm.value.subject, vars),
+    body: renderTemplate(editorForm.value.body, vars),
+  }
+})
+
+function openEditor(id: string | null): void {
+  editorId.value = id
+  confirmDeleteId.value = null
+  error.value = null
+  const t = id ? templatesStore.templates.find((x: EmailTemplate) => x.id === id) : null
+  editorForm.value = t
+    ? { label: t.label, subject: t.subject, body: t.body }
+    : { label: '', subject: '', body: '' }
+  showEditor.value = true
+  void nextTick(() => editorPanel.value?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
+}
+
+function varToken(name: string): string {
+  return `{{${name}}}`
+}
+
+/** Rendered as literal text in the hint — nesting braces inside a Vue
+ *  interpolation breaks the template compiler. */
+const caseIdToken = varToken('caseId')
+
+/** Insert a variable at the caret of whichever field was last focused. */
+function insertVariable(name: string): void {
+  const token = varToken(name)
+  const field = editorFocus.value
+  const el = field === 'subject' ? editorSubjectRef.value : editorBodyRef.value
+  const current = editorForm.value[field]
+  if (!el) {
+    editorForm.value[field] = current + token
+    return
+  }
+  const start = el.selectionStart ?? current.length
+  const end = el.selectionEnd ?? current.length
+  editorForm.value[field] = current.slice(0, start) + token + current.slice(end)
+  void nextTick(() => {
+    el.focus()
+    const pos = start + token.length
+    el.setSelectionRange(pos, pos)
+  })
+}
+
+async function saveTemplate(): Promise<void> {
+  if (!editorValid.value) return
+  busy.value = true
+  error.value = null
+  try {
+    const payload = {
+      label: editorForm.value.label.trim(),
+      subject: editorForm.value.subject.trim(),
+      body: editorForm.value.body,
+      // The composer only uses label/subject/body; the rest keep the existing
+      // value on edit, or a sensible default on create.
+      desc: editorTemplate.value?.desc ?? '',
+      icon: editorTemplate.value?.icon ?? 'pi pi-envelope',
+      department: editorTemplate.value?.department ?? 'new_business',
+    }
+    if (editorId.value) {
+      await templatesStore.updateTemplate(editorId.value, payload)
+      // Re-apply so the open composer picks up the edit immediately.
+      if (askTemplateId.value === editorId.value) applyTemplate(editorId.value)
+    } else {
+      const created = await templatesStore.addTemplate(payload)
+      if (created?.id) applyTemplate(created.id)
+    }
+    showEditor.value = false
+  } catch (e) {
+    error.value = errMessage(e, 'บันทึกแม่แบบไม่สำเร็จ')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function deleteTemplate(): Promise<void> {
+  if (!confirmDeleteId.value) return
+  busy.value = true
+  error.value = null
+  try {
+    await templatesStore.removeTemplate(confirmDeleteId.value)
+    if (askTemplateId.value === confirmDeleteId.value) askTemplateId.value = ''
+    confirmDeleteId.value = null
+    showEditor.value = false
+  } catch (e) {
+    error.value = errMessage(e, 'ลบแม่แบบไม่สำเร็จ')
   } finally {
     busy.value = false
   }
@@ -574,9 +692,24 @@ const canForward = computed(() => forwardable.value.length > 0)
             {{ t.label }}
           </option>
         </select>
-        <p v-if="!templatesStore.templates.length" class="mt-1 text-xs text-amber-600">
-          ยังไม่มีแม่แบบในระบบ — จัดการได้ที่หน้าตั้งค่าแม่แบบอีเมล
-        </p>
+        <div class="mt-1 flex flex-wrap items-center gap-3 text-xs">
+          <button
+            v-if="askTemplateId"
+            type="button"
+            class="text-brand-600 hover:underline"
+            data-testid="edit-template"
+            @click="openEditor(askTemplateId)"
+          ><i class="pi pi-pencil mr-0.5 text-[10px]" />แก้ไขแม่แบบนี้</button>
+          <button
+            type="button"
+            class="text-brand-600 hover:underline"
+            data-testid="new-template"
+            @click="openEditor(null)"
+          ><i class="pi pi-plus mr-0.5 text-[10px]" />สร้างแม่แบบใหม่</button>
+          <span v-if="!templatesStore.templates.length" class="text-amber-600">
+            ยังไม่มีแม่แบบในระบบ
+          </span>
+        </div>
 
         <!-- One block per insurer: tick the carriers to ask, then tick which of
              THEIR contact groups receive it. Each carrier gets its own thread. -->
@@ -702,6 +835,132 @@ const canForward = computed(() => forwardable.value.length > 0)
             ส่งอีเมล{{ chosenInsurers.length > 1 ? ` ${chosenInsurers.length} ฉบับ` : '' }}
           </button>
         </div>
+      </div>
+    </section>
+
+    <!-- ── Template editor (in-page, same style as the composers) ───── -->
+    <section
+      v-if="showEditor"
+      ref="editorPanel"
+      class="border-t-2 border-slate-300 bg-slate-50/60 p-4"
+      data-testid="template-editor"
+    >
+      <div class="mb-1 flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-slate-800">
+          {{ editorIsNew ? 'สร้างแม่แบบอีเมล' : 'แก้ไขแม่แบบ' }}
+          <span v-if="editorIsBuiltIn" class="ml-1 rounded bg-slate-200 px-1.5 text-[10px] text-slate-600">
+            แม่แบบระบบ
+          </span>
+        </h3>
+        <button
+          type="button"
+          class="text-xs text-slate-500 hover:text-slate-700"
+          @click="showEditor = false"
+        ><i class="pi pi-times text-[10px]" /> ปิด</button>
+      </div>
+
+      <label class="mt-3 block text-xs font-medium text-slate-500">
+        ชื่อแม่แบบ <span class="text-rose-500">*</span>
+      </label>
+      <input
+        v-model="editorForm.label"
+        type="text"
+        placeholder="เช่น ขอราคา ประกันรถยนต์"
+        class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+        data-testid="editor-label"
+      />
+
+      <label class="mt-3 block text-xs font-medium text-slate-500">
+        หัวข้อ <span class="text-rose-500">*</span>
+      </label>
+      <input
+        ref="editorSubjectRef"
+        v-model="editorForm.subject"
+        type="text"
+        class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs focus:border-brand-400 focus:outline-none"
+        data-testid="editor-subject"
+        @focus="editorFocus = 'subject'"
+      />
+      <p class="mt-1 text-[11px] text-slate-400">
+        แนะนำให้มี <code>{{ caseIdToken }}</code> ในหัวข้อ — ระบบใช้เลขเคสจับคู่อีเมลตอบกลับอัตโนมัติ
+        (ถ้าไม่ใส่ ระบบจะเติมให้ท้ายหัวข้อ)
+      </p>
+
+      <label class="mt-3 block text-xs font-medium text-slate-500">เนื้อหา (HTML)</label>
+      <textarea
+        ref="editorBodyRef"
+        v-model="editorForm.body"
+        rows="8"
+        class="mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs focus:border-brand-400 focus:outline-none"
+        data-testid="editor-body"
+        @focus="editorFocus = 'body'"
+      />
+
+      <!-- Variable palette — inserts at the caret of the last-focused field. -->
+      <div class="mt-2">
+        <div class="mb-1 text-[11px] text-slate-500">
+          แทรกตัวแปร (คลิกเพื่อใส่ใน{{ editorFocus === 'subject' ? 'หัวข้อ' : 'เนื้อหา' }})
+        </div>
+        <div class="flex flex-wrap gap-1">
+          <button
+            v-for="v in TEMPLATE_VARIABLES"
+            :key="v.name"
+            type="button"
+            class="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-600 hover:border-brand-300 hover:text-brand-700"
+            :data-testid="`var-${v.name}`"
+            @click="insertVariable(v.name)"
+          >
+            {{ v.label }}
+          </button>
+        </div>
+      </div>
+
+      <!-- Preview against THIS case, so variables are checked with real data. -->
+      <div class="mt-3 rounded-lg border border-slate-200 bg-white p-3">
+        <div class="mb-1 text-[11px] font-medium text-slate-500">ตัวอย่างจากเคสนี้</div>
+        <div class="text-xs font-medium text-slate-800">{{ editorPreview.subject || '—' }}</div>
+        <!-- eslint-disable-next-line vue/no-v-html -->
+        <div class="prose prose-sm mt-1 max-w-none text-xs text-slate-600" v-html="editorPreview.body" />
+      </div>
+
+      <div class="mt-3 flex flex-wrap items-center justify-end gap-2">
+        <template v-if="confirmDeleteId">
+          <span class="mr-auto text-xs text-rose-700">ยืนยันลบแม่แบบนี้?</span>
+          <button
+            type="button"
+            class="rounded-lg px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
+            @click="confirmDeleteId = null"
+          >ยกเลิก</button>
+          <button
+            type="button"
+            :disabled="busy"
+            class="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-40"
+            data-testid="confirm-delete-template"
+            @click="deleteTemplate"
+          >ลบ</button>
+        </template>
+        <template v-else>
+          <button
+            v-if="!editorIsNew && !editorIsBuiltIn"
+            type="button"
+            class="mr-auto text-xs text-rose-600 hover:underline"
+            data-testid="delete-template"
+            @click="confirmDeleteId = editorId"
+          ><i class="pi pi-trash mr-0.5 text-[10px]" />ลบแม่แบบ</button>
+          <span v-else-if="editorIsBuiltIn" class="mr-auto text-[11px] text-slate-400">
+            แม่แบบระบบ แก้ไขได้ แต่ลบไม่ได้
+          </span>
+          <button
+            type="button"
+            :disabled="busy || !editorValid"
+            class="rounded-lg bg-brand-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-40"
+            data-testid="save-template"
+            @click="saveTemplate"
+          >
+            <i v-if="busy" class="pi pi-spin pi-spinner mr-1 text-[10px]" />
+            บันทึก
+          </button>
+        </template>
       </div>
     </section>
 

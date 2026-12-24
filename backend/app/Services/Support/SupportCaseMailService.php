@@ -61,7 +61,12 @@ class SupportCaseMailService
         // One thread per (case, insurer) so replies land against the right
         // insurer rather than a single shared case thread.
         $threadId = 'T-'.strtolower(Str::random(10));
-        $trackedSubject = $subject.' [#'.$threadId.']';
+        // The subject carries BOTH identifiers so a reply stays matchable:
+        //  - the case number, which operators recognise and templates embed
+        //    via {{caseId}} — re-appended here in case a template was edited
+        //    to drop it, since matching must not depend on template content
+        //  - the thread tag, which pins the reply to this exact carrier
+        $trackedSubject = $this->withCaseNo($subject, (string) $case->case_no).' [#'.$threadId.']';
         $replyTo = $this->makeReplyTo($threadId);
         $from = $this->defaultFrom();
 
@@ -221,7 +226,7 @@ class SupportCaseMailService
             'fromAddress' => $from,
             'toAddress' => $to,
             'ccAddress' => $cc !== '' ? $cc : null,
-            'subject' => $subject.' [#'.$threadId.']',
+            'subject' => $this->withCaseNo($subject, (string) $case->case_no).' [#'.$threadId.']',
             'content' => $body,
             'mailFormat' => 'html',
             'replyTo' => $replyTo,
@@ -382,6 +387,22 @@ class SupportCaseMailService
                 ->whereNull('mail_message_id')
                 ->update(['mail_message_id' => $message->id, 'direction' => 'outbound']);
         }
+    }
+
+    /**
+     * Ensure the case number appears in the subject exactly once.
+     *
+     * Templates normally supply it via {{caseId}}, but a user-edited template
+     * could drop it, and reply-matching must not silently depend on template
+     * content the operator controls.
+     */
+    private function withCaseNo(string $subject, string $caseNo): string
+    {
+        if ($caseNo === '' || str_contains($subject, $caseNo)) {
+            return $subject;
+        }
+
+        return $subject.' // '.$caseNo;
     }
 
     private function defaultFrom(): string

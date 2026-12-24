@@ -7,6 +7,7 @@ namespace App\Console\Commands;
 use App\Models\MailAttachment;
 use App\Models\MailMessage;
 use App\Models\MailThread;
+use App\Models\SupportCase;
 use App\Services\Mail\ZohoMailClient;
 use App\Services\Support\SupportCaseMailService;
 use Illuminate\Console\Command;
@@ -97,18 +98,9 @@ class PollZohoMail extends Command
             return false;
         }
 
-        // Find the thread by scanning To + CC for our plus-alias.
-        $aliasPrefix = config('services.zoho.reply_alias_prefix', 'no-reply').'+';
-        $toCc = (string) ($summary['toAddress'] ?? '').' '.(string) ($summary['ccAddress'] ?? '');
-        if (! preg_match('/'.preg_quote($aliasPrefix, '/').'(T-[A-Za-z0-9-]+)@/', $toCc, $m)) {
-            // Not a tracked thread reply — ignore.
-            return false;
-        }
-        $threadId = $m[1];
-
-        $thread = MailThread::query()->where('thread_id', $threadId)->first();
+        $thread = $this->matchThread($summary);
         if ($thread === null) {
-            Log::info('Inbound mail references unknown thread', ['threadId' => $threadId, 'messageId' => $messageId]);
+            // Not a tracked reply — ignore.
             return false;
         }
 
@@ -183,6 +175,77 @@ class PollZohoMail extends Command
         }
 
         return true;
+    }
+
+    /**
+     * Find the thread an inbound reply belongs to, in order of reliability.
+     *
+     * Carriers reply in inconsistent ways, and losing a quotation because the
+     * reply couldn't be matched is the worst failure this module has. So we
+     * try three signals rather than one:
+     *
+     *  1. the plus-alias in To/CC (`no-reply+T-xxx@`) — exact, set by us
+     *  2. the `[#T-xxx]` tag in the subject — survives alias stripping, which
+     *     some carrier mail systems and ticketing auto-responders do
+     *  3. the CASE NUMBER in the subject (`CASE-2026-0001`) — the operator-
+     *     visible identifier every template embeds via {{caseId}}. Matches a
+     *     reply typed from scratch, or one whose tag was mangled. Only used
+     *     when the case has exactly one open thread, so a multi-carrier case
+     *     can never be attributed to the wrong carrier.
+     *
+     * @param  array<string,mixed>  $summary
+     */
+    private function matchThread(array $summary): ?MailThread
+    {
+        $toCc = (string) ($summary['toAddress'] ?? '').' '.(string) ($summary['ccAddress'] ?? '');
+        $subject = (string) ($summary['subject'] ?? '');
+
+        // 1 — plus-alias.
+        $aliasPrefix = config('services.zoho.reply_alias_prefix', 'no-reply').'+';
+        if (preg_match('/'.preg_quote($aliasPrefix, '/').'(T-[A-Za-z0-9-]+)@/', $toCc, $m) === 1) {
+            $thread = MailThread::query()->where('thread_id', $m[1])->first();
+            if ($thread !== null) {
+                return $thread;
+            }
+            Log::info('Inbound mail references unknown thread', ['threadId' => $m[1]]);
+        }
+
+        // 2 — subject tag.
+        if (preg_match('/\[#(T-[A-Za-z0-9-]+)\]/', $subject, $m) === 1) {
+            $thread = MailThread::query()->where('thread_id', $m[1])->first();
+            if ($thread !== null) {
+                Log::info('Inbound mail matched by subject tag', ['threadId' => $m[1]]);
+
+                return $thread;
+            }
+        }
+
+        // 3 — case number. Deliberately last and deliberately strict.
+        if (preg_match('/\b(CASE-\d{4}-\d{4})\b/i', $subject, $m) === 1) {
+            $case = SupportCase::query()->where('case_no', strtoupper($m[1]))->first();
+            if ($case !== null) {
+                $threads = MailThread::query()
+                    ->where('support_case_id', $case->id)
+                    ->where('closed', false)
+                    ->get();
+                if ($threads->count() === 1) {
+                    Log::info('Inbound mail matched by case number', [
+                        'caseNo' => $m[1],
+                        'threadId' => $threads->first()->thread_id,
+                    ]);
+
+                    return $threads->first();
+                }
+                // Ambiguous: several carriers on this case. Guessing could
+                // attribute a quotation to the wrong insurer, so don't.
+                Log::warning('Inbound mail matched a case but not a single thread', [
+                    'caseNo' => $m[1],
+                    'threadCount' => $threads->count(),
+                ]);
+            }
+        }
+
+        return null;
     }
 
     /**
