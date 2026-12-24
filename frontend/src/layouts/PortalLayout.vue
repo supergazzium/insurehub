@@ -25,7 +25,6 @@ const mobileMenuOpen = ref(false)
 const navItems = [
   { key: 'dashboard', name: 'portal-dashboard', icon: 'pi pi-home' },
   { key: 'cases',     name: 'portal-cases',      icon: 'pi pi-inbox' },
-  { key: 'profile',   name: 'portal-profile',   icon: 'pi pi-user' },
   { key: 'referral',  name: 'portal-referral',  icon: 'pi pi-share-alt' },
   { key: 'earnings',  name: 'portal-earnings',  icon: 'pi pi-wallet' },
   { key: 'settings',  name: 'portal-settings',  icon: 'pi pi-cog' },

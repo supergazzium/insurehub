@@ -149,36 +149,6 @@ const quickLinks = [
       </div>
     </section>
 
-    <!-- Personal summary -->
-    <section class="card p-5">
-      <h2 class="text-sm font-semibold text-slate-600 mb-3">{{ t('portal.dashboard.summary') }}</h2>
-      <div v-if="loading" class="text-slate-400 text-sm">Loading…</div>
-      <dl v-else-if="me" class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
-        <div><dt class="text-xs text-slate-400">{{ t('portal.field.name') }}</dt>
-          <dd class="font-medium text-slate-900">{{ me.firstName }} {{ me.lastName }}</dd></div>
-        <div><dt class="text-xs text-slate-400">{{ t('portal.field.agentCode') }}</dt>
-          <dd class="font-mono text-slate-900">{{ me.agentCode }}</dd></div>
-        <div><dt class="text-xs text-slate-400">{{ t('portal.field.phone') }}</dt>
-          <dd class="text-slate-900">{{ me.phone || '—' }}</dd></div>
-        <div><dt class="text-xs text-slate-400">{{ t('portal.field.email') }}</dt>
-          <dd class="text-slate-900 truncate">{{ me.email || '—' }}</dd></div>
-        <div><dt class="text-xs text-slate-400">{{ t('portal.field.lineId') }}</dt>
-          <dd class="text-slate-900">{{ me.lineId || '—' }}</dd></div>
-        <div><dt class="text-xs text-slate-400">{{ t('portal.field.joinedAt') }}</dt>
-          <dd class="text-slate-900">{{ me.joinedAt || '—' }}</dd></div>
-        <div><dt class="text-xs text-slate-400">{{ t('portal.field.approvalStatus') }}</dt>
-          <dd>
-            <span :class="{
-              'bg-emerald-50 text-emerald-700': me.approvalStatus === 'approved',
-              'bg-amber-50 text-amber-700': me.approvalStatus === 'pending',
-              'bg-rose-50 text-rose-700': me.approvalStatus === 'rejected',
-            }" class="inline-flex px-2 py-0.5 rounded-md text-xs">
-              {{ me.approvalStatus }}
-            </span>
-          </dd></div>
-      </dl>
-    </section>
-
     <!-- สายงาน — ต้นสาย (upline) & ลูกทีม (downline) -->
     <section class="card p-5">
       <h2 class="text-sm font-semibold text-slate-600 mb-3">สายงานของฉัน</h2>
