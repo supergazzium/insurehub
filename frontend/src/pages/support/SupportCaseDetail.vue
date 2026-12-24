@@ -10,6 +10,8 @@ import { ref, computed, onMounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import DateInput from '../../components/DateInput.vue'
 import CaseMailPanel from './CaseMailPanel.vue'
+import AgentPicker from '../../components/AgentPicker.vue'
+import { fetchCarrierList, type CarrierListRow } from '../../api/carriers'
 import {
   fetchSupportCase,
   updateSupportCase,
@@ -179,6 +181,96 @@ async function submitNote(): Promise<void> {
   }
 }
 
+// ── Inline card editing ──────────────────────────────────────────────────
+// Mirrors AgentViewPage's pattern: one card in edit mode at a time, saved via
+// PATCH. The backend already accepted every one of these fields — only the UI
+// was missing, so a case could not be corrected after it was created.
+type EditCard = 'customer' | 'product' | 'insurers' | null
+const editCard = ref<EditCard>(null)
+
+const draft = ref({
+  customerName: '',
+  customerPhone: '',
+  customerEmail: '',
+  agentId: '',
+  productNote: '',
+  targetPremium: '',
+  requirements: '',
+})
+const draftCarrierIds = ref<string[]>([])
+const carriers = ref<CarrierListRow[]>([])
+
+async function loadCarriers(): Promise<void> {
+  if (carriers.value.length) return
+  try {
+    carriers.value = (await fetchCarrierList({ activeOnly: true, perPage: 100 })).data ?? []
+  } catch {
+    carriers.value = []
+  }
+}
+
+async function openEdit(card: Exclude<EditCard, null>): Promise<void> {
+  if (!row.value) return
+  const r = row.value
+  draft.value = {
+    customerName: r.customerName,
+    customerPhone: r.customerPhone ?? '',
+    customerEmail: r.customerEmail ?? '',
+    agentId: r.agentId ?? '',
+    productNote: r.productNote,
+    targetPremium: r.targetPremium !== null ? String(r.targetPremium) : '',
+    requirements: r.requirements ?? '',
+  }
+  draftCarrierIds.value = (r.insurers ?? []).map((i) => i.carrierId)
+  editCard.value = card
+  if (card === 'insurers') await loadCarriers()
+}
+
+function toggleDraftCarrier(id: string): void {
+  draftCarrierIds.value = draftCarrierIds.value.includes(id)
+    ? draftCarrierIds.value.filter((x) => x !== id)
+    : [...draftCarrierIds.value, id]
+}
+
+/** A carrier already asked can't be dropped — its thread and reply history
+ *  belong to this case, and removing the row would orphan them. */
+function carrierLocked(carrierId: string): boolean {
+  const ins = (row.value?.insurers ?? []).find((i) => i.carrierId === carrierId)
+  return ins !== undefined && ins.state !== 'pending'
+}
+
+async function saveCard(): Promise<void> {
+  if (!row.value || !editCard.value) return
+  busy.value = true
+  error.value = null
+  try {
+    const payload: Record<string, unknown> = {}
+    if (editCard.value === 'customer') {
+      payload.customerName = draft.value.customerName.trim()
+      payload.customerPhone = draft.value.customerPhone.trim() || null
+      payload.customerEmail = draft.value.customerEmail.trim() || null
+      payload.agentId = draft.value.agentId || null
+    } else if (editCard.value === 'product') {
+      payload.productNote = draft.value.productNote.trim()
+      const p = draft.value.targetPremium.trim()
+      payload.targetPremium = p === '' ? null : Number(p)
+      payload.requirements = draft.value.requirements.trim() || null
+    } else {
+      // Keep locked carriers in the set regardless of what the UI shows.
+      const locked = (row.value.insurers ?? [])
+        .filter((i) => i.state !== 'pending')
+        .map((i) => i.carrierId)
+      payload.carrierIds = [...new Set([...draftCarrierIds.value, ...locked])]
+    }
+    row.value = (await updateSupportCase(row.value.id, payload)).data
+    editCard.value = null
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'บันทึกไม่สำเร็จ'
+  } finally {
+    busy.value = false
+  }
+}
+
 // ── Handoff to the policy wizard ─────────────────────────────────────────
 /**
  * Hand the case off to the policy wizard. Mirrors the renewal flow
@@ -322,8 +414,48 @@ function eventSummary(ev: SupportCaseEventRow): string {
         <!-- ── Left: facts ─────────────────────────────────────────── -->
         <aside class="space-y-4">
           <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <h2 class="mb-3 text-xs font-medium uppercase tracking-wider text-slate-400">ข้อมูลเคส</h2>
-            <dl class="space-y-2.5 text-sm">
+            <div class="mb-3 flex items-center justify-between">
+              <h2 class="text-xs font-medium uppercase tracking-wider text-slate-400">ข้อมูลลูกค้า</h2>
+              <button
+                v-if="editCard !== 'customer'"
+                type="button"
+                class="text-xs text-brand-600 hover:underline"
+                data-testid="edit-customer"
+                @click="openEdit('customer')"
+              ><i class="pi pi-pencil mr-0.5 text-[10px]" />แก้ไข</button>
+            </div>
+
+            <!-- Edit mode -->
+            <div v-if="editCard === 'customer'" class="space-y-2">
+              <div>
+                <label class="block text-xs text-slate-400">ชื่อลูกค้า</label>
+                <input v-model="draft.customerName" type="text"
+                  class="mt-0.5 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm focus:border-brand-400 focus:outline-none" />
+              </div>
+              <div>
+                <label class="block text-xs text-slate-400">โทรศัพท์</label>
+                <input v-model="draft.customerPhone" type="tel"
+                  class="mt-0.5 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm focus:border-brand-400 focus:outline-none" />
+              </div>
+              <div>
+                <label class="block text-xs text-slate-400">อีเมล</label>
+                <input v-model="draft.customerEmail" type="email"
+                  class="mt-0.5 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm focus:border-brand-400 focus:outline-none" />
+              </div>
+              <div>
+                <label class="block text-xs text-slate-400">ตัวแทนผู้ขาย</label>
+                <AgentPicker v-model="draft.agentId" placeholder="ค้นหาตัวแทน…" class="mt-0.5" />
+              </div>
+              <div class="flex gap-2 pt-1">
+                <button type="button" :disabled="busy"
+                  class="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-50"
+                  data-testid="save-customer" @click="saveCard">บันทึก</button>
+                <button type="button" class="rounded-lg px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-50"
+                  @click="editCard = null">ยกเลิก</button>
+              </div>
+            </div>
+
+            <dl v-else class="space-y-2.5 text-sm">
               <div>
                 <dt class="text-xs text-slate-400">ลูกค้า</dt>
                 <dd class="text-slate-800">{{ row.customerName }}</dd>
@@ -343,6 +475,49 @@ function eventSummary(ev: SupportCaseEventRow): string {
                   <span v-if="row.agentCode" class="text-xs text-slate-400">({{ row.agentCode }})</span>
                 </dd>
               </div>
+            </dl>
+          </section>
+
+          <!-- What we're shopping for — editable, since the product intent
+               often sharpens after the first carrier conversation. -->
+          <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div class="mb-3 flex items-center justify-between">
+              <h2 class="text-xs font-medium uppercase tracking-wider text-slate-400">สิ่งที่ขอราคา</h2>
+              <button
+                v-if="editCard !== 'product'"
+                type="button"
+                class="text-xs text-brand-600 hover:underline"
+                data-testid="edit-product"
+                @click="openEdit('product')"
+              ><i class="pi pi-pencil mr-0.5 text-[10px]" />แก้ไข</button>
+            </div>
+
+            <div v-if="editCard === 'product'" class="space-y-2">
+              <div>
+                <label class="block text-xs text-slate-400">แบบประกันที่ต้องการ</label>
+                <input v-model="draft.productNote" type="text"
+                  class="mt-0.5 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm focus:border-brand-400 focus:outline-none" />
+              </div>
+              <div>
+                <label class="block text-xs text-slate-400">เบี้ยเป้าหมาย (บาท/ปี)</label>
+                <input v-model="draft.targetPremium" type="number" min="0"
+                  class="mt-0.5 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm focus:border-brand-400 focus:outline-none" />
+              </div>
+              <div>
+                <label class="block text-xs text-slate-400">ความต้องการเพิ่มเติม</label>
+                <textarea v-model="draft.requirements" rows="3"
+                  class="mt-0.5 w-full resize-y rounded-lg border border-slate-200 px-2 py-1.5 text-sm focus:border-brand-400 focus:outline-none" />
+              </div>
+              <div class="flex gap-2 pt-1">
+                <button type="button" :disabled="busy"
+                  class="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-50"
+                  data-testid="save-product" @click="saveCard">บันทึก</button>
+                <button type="button" class="rounded-lg px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-50"
+                  @click="editCard = null">ยกเลิก</button>
+              </div>
+            </div>
+
+            <dl v-else class="space-y-2.5 text-sm">
               <div>
                 <dt class="text-xs text-slate-400">แบบประกันที่ต้องการ</dt>
                 <dd class="text-slate-800">{{ row.productNote }}</dd>
@@ -522,10 +697,56 @@ function eventSummary(ev: SupportCaseEventRow): string {
           </section>
           <!-- Insurers -->
           <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-            <header class="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+            <header class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
               <h2 class="text-sm font-semibold text-slate-800">บริษัทประกันที่ขอใบเสนอราคา</h2>
-              <span class="text-xs text-slate-400">{{ row.insurers?.length ?? 0 }} บริษัท</span>
+              <div class="flex items-center gap-3">
+                <span class="text-xs text-slate-400">{{ row.insurers?.length ?? 0 }} บริษัท</span>
+                <button
+                  v-if="editCard !== 'insurers'"
+                  type="button"
+                  class="text-xs text-brand-600 hover:underline"
+                  data-testid="edit-insurers"
+                  @click="openEdit('insurers')"
+                ><i class="pi pi-plus mr-0.5 text-[10px]" />เพิ่ม/แก้ไขบริษัท</button>
+              </div>
             </header>
+
+            <!-- Add or remove carriers after creation: staff routinely decide
+                 to shop one more company once the first quotes land. -->
+            <div v-if="editCard === 'insurers'" class="border-b border-slate-100 bg-slate-50/60 p-4">
+              <p class="mb-2 text-xs text-slate-500">
+                เลือกบริษัทที่จะขอราคา — บริษัทที่ส่งอีเมลไปแล้วจะถอดออกไม่ได้ (ประวัติอีเมลผูกกับเคสนี้)
+              </p>
+              <div v-if="carriers.length" class="flex flex-wrap gap-2" data-testid="insurer-picker">
+                <button
+                  v-for="c in carriers"
+                  :key="c.id"
+                  type="button"
+                  :disabled="carrierLocked(c.id)"
+                  :title="carrierLocked(c.id) ? 'ส่งอีเมลไปแล้ว — ถอดออกไม่ได้' : ''"
+                  :class="['rounded-full border px-3 py-1 text-xs transition',
+                    carrierLocked(c.id)
+                      ? 'cursor-not-allowed border-emerald-200 bg-emerald-50 text-emerald-700'
+                      : draftCarrierIds.includes(c.id)
+                        ? 'border-brand-500 bg-brand-50 text-brand-700'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50']"
+                  :data-testid="`pick-carrier-${c.code}`"
+                  @click="toggleDraftCarrier(c.id)"
+                >
+                  <i v-if="carrierLocked(c.id)" class="pi pi-lock mr-1 text-[10px]" />
+                  <i v-else-if="draftCarrierIds.includes(c.id)" class="pi pi-check mr-1 text-[10px]" />
+                  {{ c.code }}
+                </button>
+              </div>
+              <p v-else class="text-sm text-slate-400">กำลังโหลดรายชื่อบริษัท…</p>
+              <div class="mt-3 flex gap-2">
+                <button type="button" :disabled="busy"
+                  class="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-50"
+                  data-testid="save-insurers" @click="saveCard">บันทึก</button>
+                <button type="button" class="rounded-lg px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-50"
+                  @click="editCard = null">ยกเลิก</button>
+              </div>
+            </div>
 
             <table v-if="row.insurers?.length" class="w-full text-sm">
               <thead class="border-b border-slate-100 bg-slate-50/60 text-left text-xs uppercase tracking-wider text-slate-500">

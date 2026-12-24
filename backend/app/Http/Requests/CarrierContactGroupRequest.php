@@ -30,7 +30,10 @@ class CarrierContactGroupRequest extends FormRequest
             'emails' => [$isCreate ? 'required' : 'sometimes', 'array', 'min:1'],
             'emails.*' => ['email'],
             'department' => [$isCreate ? 'required' : 'sometimes', 'string', 'in:new_business,underwriting,policy_issue,claims,other'],
-            'insuranceTypes' => [$isCreate ? 'required' : 'sometimes', 'array'],
+            // `present` not `required`: an EMPTY array is meaningful — it means
+            // the group serves every insurance type, which is the sensible
+            // default when staff add a department group. `required` rejects [].
+            'insuranceTypes' => [$isCreate ? 'present' : 'sometimes', 'array'],
             'insuranceTypes.*' => ['string', 'in:life,group_life,ci,health,group_health,pa,motor,cmi,fire,marine,travel,liability,pet,other'],
             'isDefault' => ['sometimes', 'boolean'],
             'notes' => ['sometimes', 'nullable', 'string'],

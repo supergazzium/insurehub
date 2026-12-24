@@ -25,7 +25,9 @@ import {
 import { ApiError } from '../../api/client'
 import {
   useCarrierContactsStore,
+  DEPARTMENT_LABELS,
   type CarrierContactGroup,
+  type ContactDepartment,
 } from '../../stores/carrierContacts'
 import {
   useEmailTemplatesStore,
@@ -342,6 +344,68 @@ async function submitAsk(): Promise<void> {
     await loadMail()
   } catch (e) {
     error.value = errMessage(e, 'ส่งอีเมลไม่สำเร็จ')
+  } finally {
+    busy.value = false
+  }
+}
+
+// ── Add a contact group (department) for a carrier ───────────────────────
+// Insurers route different product types to different departments, so a
+// carrier commonly has several address groups. The seeder only created
+// `new_business` per carrier, and nothing else in the app manages groups, so
+// staff can add the rest here — where they discover they need them.
+const addingGroupFor = ref<string | null>(null)
+const groupForm = ref({
+  name: '',
+  emails: '',
+  department: 'underwriting' as ContactDepartment,
+})
+const DEPARTMENTS = DEPARTMENT_LABELS
+
+function openAddGroup(insurer: SupportCaseInsurerRow): void {
+  addingGroupFor.value = insurer.id
+  groupForm.value = {
+    name: `${insurer.carrierCode} — Underwriting`,
+    emails: '',
+    department: 'underwriting',
+  }
+  error.value = null
+}
+
+function onGroupDepartmentChange(insurer: SupportCaseInsurerRow, dep: ContactDepartment): void {
+  groupForm.value.department = dep
+  // Keep the suggested name in step with the department unless it was edited.
+  groupForm.value.name = `${insurer.carrierCode} — ${DEPARTMENTS[dep].split(' / ')[0]}`
+}
+
+const groupFormValid = computed(
+  () => groupForm.value.name.trim() !== '' && groupForm.value.emails.trim() !== '',
+)
+
+async function saveGroup(insurer: SupportCaseInsurerRow): Promise<void> {
+  if (!groupFormValid.value) return
+  busy.value = true
+  error.value = null
+  try {
+    const emails = groupForm.value.emails
+      .split(/[,;\s]+/)
+      .map((e) => e.trim())
+      .filter(Boolean)
+    const created = await contactsStore.addGroup({
+      carrierCode: insurer.carrierCode,
+      name: groupForm.value.name.trim(),
+      emails,
+      department: groupForm.value.department,
+      // Empty = serves every insurance type; narrowing is a later refinement.
+      insuranceTypes: [],
+      isDefault: false,
+      active: true,
+    })
+    // Tick it straight away — the operator added it because they want it now.
+    if (created?.id) toggleAskGroup(insurer.id, created.id)
+    addingGroupFor.value = null
+  } catch (e) {
+    error.value = errMessage(e, 'เพิ่มกลุ่มอีเมลไม่สำเร็จ')
   } finally {
     busy.value = false
   }
@@ -808,8 +872,63 @@ const canForward = computed(() => forwardable.value.length > 0)
                 </label>
               </div>
               <p v-else class="mt-1 pl-6 text-xs text-amber-600">
-                ยังไม่มีกลุ่มอีเมลของ {{ ins.carrierCode }} — พิมพ์เองด้านล่าง
+                ยังไม่มีกลุ่มอีเมลของ {{ ins.carrierCode }} — เพิ่มด้านล่าง หรือพิมพ์เอง
               </p>
+
+              <!-- Add a department group for this carrier. Insurers route
+                   different products to different departments. -->
+              <div class="mt-1.5 pl-6">
+                <button
+                  v-if="addingGroupFor !== ins.id"
+                  type="button"
+                  class="text-[11px] text-brand-600 hover:underline"
+                  :data-testid="`add-group-${ins.carrierCode}`"
+                  @click="openAddGroup(ins)"
+                ><i class="pi pi-plus mr-0.5 text-[9px]" />เพิ่มกลุ่มอีเมล (แผนกอื่น)</button>
+
+                <div v-else class="rounded-lg border border-brand-200 bg-white p-2">
+                  <label class="block text-[11px] text-slate-500">แผนก</label>
+                  <select
+                    :value="groupForm.department"
+                    class="mt-0.5 w-full rounded border border-slate-200 px-2 py-1 text-xs focus:border-brand-400 focus:outline-none"
+                    :data-testid="`group-dept-${ins.carrierCode}`"
+                    @change="onGroupDepartmentChange(ins, ($event.target as HTMLSelectElement).value as ContactDepartment)"
+                  >
+                    <option v-for="(label, key) in DEPARTMENTS" :key="key" :value="key">{{ label }}</option>
+                  </select>
+
+                  <label class="mt-1.5 block text-[11px] text-slate-500">ชื่อกลุ่ม</label>
+                  <input
+                    v-model="groupForm.name"
+                    type="text"
+                    class="mt-0.5 w-full rounded border border-slate-200 px-2 py-1 text-xs focus:border-brand-400 focus:outline-none"
+                  />
+
+                  <label class="mt-1.5 block text-[11px] text-slate-500">อีเมล (คั่นด้วย , หรือเว้นวรรค)</label>
+                  <input
+                    v-model="groupForm.emails"
+                    type="text"
+                    placeholder="uw1@carrier.co.th, uw2@carrier.co.th"
+                    class="mt-0.5 w-full rounded border border-slate-200 px-2 py-1 text-xs focus:border-brand-400 focus:outline-none"
+                    :data-testid="`group-emails-${ins.carrierCode}`"
+                  />
+
+                  <div class="mt-2 flex gap-2">
+                    <button
+                      type="button"
+                      :disabled="busy || !groupFormValid"
+                      class="rounded bg-brand-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-brand-700 disabled:opacity-40"
+                      :data-testid="`save-group-${ins.carrierCode}`"
+                      @click="saveGroup(ins)"
+                    >บันทึกกลุ่ม</button>
+                    <button
+                      type="button"
+                      class="rounded px-2 py-1 text-[11px] text-slate-500 hover:bg-slate-50"
+                      @click="addingGroupFor = null"
+                    >ยกเลิก</button>
+                  </div>
+                </div>
+              </div>
               <input
                 :value="askExtraTo[ins.id] ?? ''"
                 type="text"
