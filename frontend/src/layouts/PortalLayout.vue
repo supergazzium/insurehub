@@ -22,12 +22,19 @@ const me = ref<MyAgent | null>(null)
 const userMenuOpen = ref(false)
 const mobileMenuOpen = ref(false)
 
+// NOTE: this nav is hardcoded on purpose — the portal shell does NOT read
+// MODULES (that registry drives the back-office sidebar + dashboard grid).
+// A new agent-facing page therefore needs an entry HERE as well as a
+// ModuleDef, or it stays unreachable from the portal menu.
+// `settings` is deliberately NOT here — ตั้งค่า lives in the top-right user
+// dropdown (alongside ข้อมูลของฉัน and ออกจากระบบ), which is where account-level
+// actions belong. The main nav is for the agent's working surfaces only.
 const navItems = [
   { key: 'dashboard', name: 'portal-dashboard', icon: 'pi pi-home' },
   { key: 'cases',     name: 'portal-cases',      icon: 'pi pi-inbox' },
+  { key: 'campaigns', name: 'portal-campaigns', icon: 'pi pi-megaphone' },
   { key: 'referral',  name: 'portal-referral',  icon: 'pi pi-share-alt' },
   { key: 'earnings',  name: 'portal-earnings',  icon: 'pi pi-wallet' },
-  { key: 'settings',  name: 'portal-settings',  icon: 'pi pi-cog' },
 ]
 
 const displayName = computed(() => {

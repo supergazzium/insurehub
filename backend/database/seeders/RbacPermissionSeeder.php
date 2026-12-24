@@ -70,7 +70,41 @@ class RbacPermissionSeeder extends Seeder
                 $staffRole->permissions()->syncWithoutDetaching(
                     Permission::query()->where('module', 'support_cases')->pluck('id')->all()
                 );
+                // Campaigns — the "ทีมแคมเปญ" day job: read the board, chase
+                // agents who are close to target, log the calls. Deliberately
+                // NOT granted here: approve/publish/terminate (a separate
+                // approver must hold those — the spec forbids self-approval),
+                // contact.view (phone numbers are a privacy tick), and the
+                // rewards.* / accounting.* ticks (fulfilment + finance).
+                $staffRole->permissions()->syncWithoutDetaching(
+                    Permission::query()->whereIn('key', [
+                        'campaigns.view',
+                        'campaigns.create',
+                        'campaigns.edit',
+                        'campaigns.products.select',
+                        'campaigns.audience.edit',
+                        'campaigns.submit',
+                        'campaigns.audience.view',
+                        'campaigns.performance.view',
+                        'campaigns.jobs.view',
+                        'campaigns.calls.view',
+                        'campaigns.calls.write',
+                    ])->pluck('id')->all()
+                );
             }
+        }
+
+        // Finance sees the reward accounting side only — no campaign editing,
+        // no phone numbers, no status changes.
+        if ($financeRole !== null) {
+            $financeRole->permissions()->syncWithoutDetaching(
+                Permission::query()->whereIn('key', [
+                    'campaigns.view',
+                    'campaigns.rewards.view',
+                    'campaigns.accounting.view',
+                    'campaigns.accounting.export',
+                ])->pluck('id')->all()
+            );
         }
 
         $executiveRole = Role::query()->where('key', 'executive')->first();

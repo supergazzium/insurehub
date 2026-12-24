@@ -4,6 +4,16 @@ Deliverable for step 2 of `04_AI_Implementation.md`: *"ทำตารางจ�
 
 Every row below is verified against the live local database (`insurehub`, 21,820 policies / 707 agents / 941 products, dump of 2026-12-23) **and** the migration or service that owns the column. Counts are the evidence — where a spec field has no usable column, that is stated rather than guessed.
 
+> **How to read the counts.** Campaigns are forward-looking: a job counts only
+> if it is filed *after* the agent joins, and joining requires a published
+> campaign — so **no policy in the current book can ever score**. The historical
+> counts here are therefore **not** impact estimates. They are used for exactly
+> two things: (a) establishing which column is semantically correct, and (b)
+> establishing which columns are actually maintained, so a predicate still
+> works on future rows (e.g. `installment_mode` is set on 2 of 21,820 rows and
+> cannot be trusted going forward). Do not quote these totals as "how much a
+> campaign would pay".
+
 Source spec files: `IHOS_Campaign_Spec_V2.docx`, `02_Technical_Spec.md`, `03_Test_Cases.xlsx`, `04_AI_Implementation.md` (in `~/Desktop/insurehub-feedback/Campaign Creator Function - Ihos/`).
 
 ---
@@ -17,10 +27,12 @@ Source spec files: `IHOS_Campaign_Spec_V2.docx`, `02_Technical_Spec.md`, `03_Tes
 | D3 | "ชำระแล้ว" (paid) | **`PremiumDue::forPolicy()` → status ∈ {`paid`,`overpaid`,`legacy_settled`}** | no stored payment status exists; must not use `amount > 0` |
 | D4 | "อนุมัติแล้ว" (approved) | **`status` ∈ approved-or-later, timing from `approved_date` (date only)** | `underwritingApproved` event exists in code but **0 rows** in live data |
 | D5 | Agent Level filter | **`agents.level`** (not `rank_id`) | `level` 707/707 populated; `rank_id` 4/707 |
-| D6 | Product match | **`policies.product_id` OR `policy_riders.product_id`** | 1,593 policies carry ฿44.9M rider premium |
+| D6 | ~~Product match incl. riders~~ | **SUPERSEDED by D10** | — |
+| **D10** | **Product match** | **`policies.product_id` ONLY — riders never qualify a policy** | business decision 2026-12-24 (§10) |
+| **D11** | **Installments** | **multi-row `policy_installments` → excluded; annual-in-full only** | 121 genuine ผ่อน; `installment_mode` unusable (2/21,820) |
 | D7 | Timezone | **explicit `'Asia/Bangkok'` per call** | `config/app.php` is `UTC`; house pattern already does this |
 | D8 | Selling agent | **`policies.writing_agent_id`** | 21,820/21,820 populated |
-| **D9** | **วันที่แจ้งงาน (submitted date)** | **`policies.create_date` — NOT `app_date`** | **`app_date == approved_date` on 21,013/21,014 rows; it is an approval date** |
+| **D9** | **วันที่แจ้งงาน (submitted date)** | **`policies.create_date`** | the application date in this system; the field the policy page labels วันที่สมัคร and the only date the wizard writes |
 
 ---
 
@@ -33,46 +45,40 @@ The qualification engine needs seven facts about a policy. This is where each co
 | เลขที่งาน (job identity) | **`policies.id`** | — | 100% | See D1. `job_no` is display-only. |
 | display job number | `policies.job_no` → fallback `policy_no` → `application_no` | `2027_02_20_000100_add_job_no_to_policies.php` | 19 / 18,872 / 21,820 | render first non-null |
 | รหัสตัวแทน (credited agent) | `policies.writing_agent_id` → `agents.agent_code` | `2026_06_30_000500_create_policies.php:28` | 21,820 (100%) | D8. Nullable since `2027_02_15_000400` **only** so wizard autosave can persist a partial draft before the agent picker; drafts are excluded by §3 anyway, so no qualifying policy can have a null agent. Engine should still guard. |
-| วันที่แจ้งงาน (submitted date) | **`policies.create_date`** (date) | `2027_01_01_000100:29` | **21,806 (99.9%)** | the `date_basis='submitted'` field. **NOT `app_date`** — see §1.1 |
+| วันที่แจ้งงาน (submitted date) | **`policies.create_date`** (date) | `2027_01_01_000100:29` | **21,806 (99.9%)** | the `date_basis='submitted'` field — see §1.1 |
 | วันที่เริ่มคุ้มครอง (coverage start) | `policies.effective_date` (date) | `:35` (Access `Coverage_start`) | 21,494 (98.5%) | the `date_basis='coverage'` field |
-| สถานะอนุมัติ | `policies.status` + `approved_date` | `:81`, `2027_03_14_000100` | 21,017 have `approved_date` | D4. `app_date` is a legacy **alias of this**, not a submission date |
+| สถานะอนุมัติ | `policies.status` + `approved_date` | `:81`, `2027_03_14_000100` | 21,017 have `approved_date` | D4 |
 | สถานะชำระ | `PremiumDue::forPolicy($policy)` | `app/Services/Policy/PremiumDue.php:118` | derived | D3 |
 | ยอดรวมภาษีอากร | `policies.total_premium_paid` | `:54` | 21,612 (99.0%) | D2 |
 | สถานะยกเลิก | `policies.status='cancelled'` + `cancel_status` | `:108` | 856 cancelled | `cancel_status` ∈ {`Cancel` 660, `Reject` 3} |
-| ผลิตภัณฑ์ | `policies.product_id` + `policy_riders.product_id` | `:27`, `policy_riders` | 100% / 2,471 riders | D6 |
+| ผลิตภัณฑ์ | **`policies.product_id` only** | `:27` | 21,820 (100%) | **D10** — riders never qualify a policy; see §6 |
 
-### 1.1 ⚠️ `app_date` is NOT the submission date — it is the approval date
+### 1.1 วันที่แจ้งงาน → `policies.create_date`
 
-The most dangerous trap in this mapping. The name suggests "application date"; the semantics are the opposite.
+`create_date` is the **application date** (วันที่สมัคร) in this system — it is
+what the policy page labels วันที่สมัคร, in the field immediately before
+วันเริ่มคุ้มครอง, and it is the only one of the policy date columns the
+application wizard writes (`PolicyApplicationWizard.vue` binds that input to
+`form.createDate`).
 
-`2027_03_31_000300_backfill_approved_date_from_app_date.php` documents the source-system meaning verbatim:
+So `date_basis='submitted'` reads `create_date`. Coverage basis reads
+`effective_date`. Both are plain DATE columns holding Thai business dates.
 
-> *"The Source Access DB uses two business dates on an application:*
-> *`Create_date` = the date the application was created → **วันที่สมัคร***
-> *`App_date` = the date the policy was approved → **วันที่อนุมัติ***
-> *… but the APP read the wrong columns: it showed `app_date` as วันที่สมัคร. The UI fix now binds วันที่สมัคร → `create_date` and วันที่อนุมัติ → `approved_date`."*
+| Thai | column | notes |
+|---|---|---|
+| วันที่แจ้งงาน / วันที่สมัคร | **`create_date`** | 21,806 / 21,820 populated; written by the wizard |
+| วันที่เริ่มคุ้มครอง | `effective_date` | 21,494 / 21,820 |
+| วันที่อนุมัติ | `approved_date` | auto-stamped on status→approved (`Policy.php:52`) |
 
-The frontend already agrees — `frontend/src/api/policies.ts:48`: *"วันที่สมัคร = create_date (Access Create_date)"*, `:50`: *"วันที่อนุมัติ = approved_date"*.
-
-Live data confirms it beyond doubt:
-
-| check | result |
-|---|---|
-| `app_date = approved_date` | **21,013 / 21,014 rows** |
-| `create_date` populated | 21,806 (99.9%) |
-| `app_date` populated | 21,014 (96.3%) |
-| `create_date = app_date` | only 11,788 (54%) |
-
-So `app_date` is effectively a legacy duplicate of `approved_date`. **Using it as วันที่แจ้งงาน would make the campaign's "submitted date" basis silently identical to its approval date**, collapsing the distinction the spec's radio button exists to express, and breaking TC-15 / TC-30 / TC-32.
-
-**Decision: `date_basis='submitted'` → `policies.create_date`.** Note `i18n/th.ts:1892` still labels the key `appDate: 'วันที่สมัคร'` — a stale label, not a contradiction of the column semantics.
+`policies.app_date` is a legacy column carried over from the Access import and
+is **not used by the campaign engine**. Do not substitute it for either basis.
 
 ### Columns the spec asked for that DO NOT exist
 
 | Spec field | Reality | Consequence |
 |---|---|---|
 | `paid_at` (timestamp) | no such column. Payment timing = `policy_payments.payment_date` (**date**) or `policy_events.occurred_at` where `type='premiumPaid'` (**datetime**, 809 rows, 0 at midnight → real time-of-day) | `cutoff_at` must compare `MIN(payment_date)` as a date, or join `policy_events` for datetime precision. See §4. |
-| `approved_at` (timestamp) | `approved_date` is a **DATE**. `underwritingApproved` **is** still a live transition verb (`PolicyEventController.php:48`, `submitted→approved`) and writes a `policy_events` row with a true datetime `occurred_at` — but **0 such rows exist in live data** (all 21,801 legacy policies were backfilled via `approved_date`/`app_date`, never via the event). `approvalUpdated` (3 rows) is a separate column-change audit written by `PolicyObserver`. | For policies approved **through the UI from now on**, datetime precision is available via `policy_events`. For all historical data it is not. **Engine must use `approved_date` (date) as the portable rule**, optionally refining with the event when present. TC-33 therefore enforces at date granularity for approvals. |
+| `approved_at` (timestamp) | `approved_date` is a **DATE**. `underwritingApproved` **is** still a live transition verb (`PolicyEventController.php:48`, `submitted→approved`) and writes a `policy_events` row with a true datetime `occurred_at` — but **0 such rows exist in live data** (all 21,801 legacy policies were backfilled via `approved_date`, never via the event). `approvalUpdated` (3 rows) is a separate column-change audit written by `PolicyObserver`. | For policies approved **through the UI from now on**, datetime precision is available via `policy_events`. For all historical data it is not. **Engine must use `approved_date` (date) as the portable rule**, optionally refining with the event when present. TC-33 therefore enforces at date granularity for approvals. |
 | policy-level "paid" flag | none — `policies.status` has no `paid` value (verified: `draft, quotation, submitted, approved, issued, active, expired, cancelled`) | must call the service, D3 |
 
 ---
@@ -92,6 +98,13 @@ rows with total_premium_paid > 0 .................. 21,612
   |total − (net+vat+duty)| ≤ ฿1.00 ................ 21,131  (97.8%)
   |total − annual_premium| ≤ ฿1.00 ................ 21,105  (97.7%)
 ```
+
+The primary basis for this choice is the **documented contract** above, which
+holds for a policy created tomorrow exactly as it does for a legacy row. The
+divergence counts below are secondary — they show the two columns genuinely
+disagree in the wild, not that campaigns would have mispaid (no existing policy
+can score). Note the `annual_premium` defect fixed in PR #71/#77 was on
+**UI-created** policies, so this is not a legacy-only concern.
 
 ### Why NOT `annual_premium`
 
@@ -157,10 +170,22 @@ There is **no stored payment status**. `PolicyPaymentService::paymentStatus()` (
 
 21,801 of 21,820 policies are legacy imports. `PremiumDue::legacySettled()` (`:108`) treats a legacy policy with **zero** payment rows as fully paid (`paid := due`). For campaigns this is harmless in practice — those policies all predate any campaign and will fail the `joined_at ≤ create_date` gate anyway — but the engine must still accept the status rather than crash on it.
 
-### Installments
+### Installments — D11: excluded outright
 
-`policy_installments.status` ∈ {`pending`,`partial`,`paid`} **is** stored (`2027_03_11_000100:38`). Only 2 installment policies exist today.
-**Open decision:** for a ผ่อน policy, does "ชำระแล้ว" mean first งวด collected, or schedule fully settled? Recommendation: **fully settled** (`PremiumDue` status `paid`), consistent with the non-installment rule and with the spec's "ชำระเงินแล้ว" wording. Low data impact now, but it must be written down before the engine ships.
+**Settled 2026-12-24: ผ่อน policies do not count at all. Only a full annual
+payment counts.** The "first งวด vs fully settled" question is therefore moot.
+
+Detection must **not** use `installment_mode` (set on 2 of 21,820 rows) and must
+**not** use "has any `policy_installments` row" — 16,990 policies have a
+single-row schedule that represents one annual payment, not ผ่อน. The test is
+a multi-row schedule:
+
+```sql
+(SELECT COUNT(*) FROM policy_installments pi WHERE pi.policy_id = p.id) <= 1
+```
+
+Genuine ผ่อน in the current book: **121 policies**. Getting this predicate
+wrong by one operator would exclude ~78% of the book.
 
 ### Exclusions (spec: ตัดงานร่าง ถูกปฏิเสธ หรือยกเลิก)
 
@@ -243,20 +268,35 @@ Partial-code search must preserve leading zeros and trim — `agent_code` is a s
 
 ---
 
-## 6. D6 — product matching
+## 6. D10 — product matching (main product only)
 
-Campaign stores a product set; a policy qualifies if **any** of its products is in that set.
+**Settled 2026-12-24: a policy qualifies on its MAIN product only. Riders never
+qualify a policy.**
 
-| Source | Column | Coverage |
-|---|---|---|
-| main product | `policies.product_id` → `products` | 21,820 (100%) |
-| rider products | `policy_riders.product_id` (nullable) | 2,471 / 2,483 rider rows, across 1,593 policies |
+```sql
+p.product_id IN (SELECT product_id FROM campaign_products WHERE campaign_id = ?)
+```
 
-Riders carry their own `premium` (฿44.9M total) and that premium is **already inside** `annual_premium`/`total_premium_paid` (§2). So:
+| Source | Column | Coverage | Counts? |
+|---|---|---|---|
+| main product | `policies.product_id` → `products` | 21,820 (100%) | **yes — the only test** |
+| rider products | `policy_riders.product_id` (nullable) | 2,471 rows across 1,593 policies | **no** |
 
-- **Match** on `product_id ∈ campaign_products` OR `EXISTS(rider WHERE rider.product_id ∈ campaign_products AND rider.deleted_at IS NULL)`.
-- **Do not** sum rider premium separately — it would double-count.
-- **Open decision:** if a campaign targets only a rider's product, should the *whole* policy gross count, or only the rider's share? Recommendation: **whole policy gross** (simpler, matches "งานเดียวนับเบี้ยรวมครั้งเดียว" in §04 of the Word spec). Worth confirming — it is the one place where a campaign could over-credit.
+What this means in practice:
+
+- A policy whose main product is outside the campaign does **not** count, even
+  if a rider's product participates. 1,593 policies hold ฿44.9M of rider
+  premium that campaigns now ignore on that basis.
+- For a policy that **does** qualify, the counted amount is still the policy
+  gross (`total_premium_paid`), which **includes** rider premium — verified
+  `annual_premium = main_premium + Σ rider.premium`. That is intentional:
+  the match is main-product-only, the amount is "งานเดียวนับเบี้ยรวมครั้งเดียว".
+  Apportioning the gross per-rider is not described anywhere in the spec and
+  is not done.
+- No rider-share column is needed in `campaign_jobs`; one row per
+  (campaign, policy) stands.
+- Rider soft-deletes (`policy_riders.deleted_at`, added 2027_03_30_000400)
+  stop mattering for qualification entirely.
 
 Product filter dropdown (spec: "เลือกประเภทเพื่อกรอง"):
 
@@ -325,16 +365,76 @@ This directly satisfies TC-28 (agent calling an admin API must be refused with n
 
 ---
 
-## 10. Open decisions requiring sign-off
+## 10. Decisions
 
-Ordered by money-risk.
+### ✅ SETTLED by the business (2026-12-24)
 
-1. **Rider-only product match** (§6) — whole policy gross vs rider share. Recommendation: whole gross.
-2. **ผ่อน "paid" definition** (§3) — first งวด vs fully settled. Recommendation: fully settled.
-3. **Same-day join** (§4) — policy filed on the join date: count or not. Recommendation: count (start-of-day ICT), matches TC-31.
-4. **TC-33 approval precision** (§4) — approvals have date-only granularity; accept date-level enforcement, or add an `approved_at` datetime column.
-5. **Policies with no premium figure** (§2, 208 rows) — `gross_satang = 0` + audit reason, vs hard-exclude. Recommendation: the former.
-6. **`overpaid` / `legacy_settled` count as paid** (§3) — recommendation: yes for both.
+**D10 — Product match is MAIN PRODUCT ONLY. Riders do not count.**
+Supersedes the earlier recommendation in §6. A policy qualifies **only** when
+`policies.product_id ∈ campaign_products`. A rider whose product is in the
+campaign set does **not** make the policy qualify, and rider premium is never
+counted separately.
+
+Consequences, stated plainly:
+- 1,593 policies carry ฿44.9M of rider premium that campaigns will now ignore
+  unless their *main* product also participates.
+- `annual_premium` / `total_premium_paid` **include** rider premium
+  (verified: `annual_premium = main_premium + Σ rider.premium`). So for a
+  qualifying policy the campaign total still counts the rider money that is
+  baked into the gross. **This is intentional under D10**: the match is
+  main-product-only, but the amount remains the policy gross — "งานเดียวนับ
+  เบี้ยรวมครั้งเดียว". Splitting the gross would require per-rider
+  apportionment the spec never describes.
+- No `campaign_jobs` column is needed for a rider share. The schema stays
+  one row per (campaign, policy).
+
+**D11 — Installment (ผ่อน) policies do NOT count. Annual payment in full only.**
+Supersedes the earlier recommendation in §3. A policy counts only if its
+premium is paid as a single full-year payment; anything on an installment
+schedule is excluded outright — not "excluded until settled", but excluded.
+
+Identifying ผ่อน is **not** `installment_mode` (set on only 2 of 21,820 rows).
+Live data:
+
+| signal | count | meaning |
+|---|---|---|
+| `policy_installments` rows exist | 17,111 policies | mostly NOT ผ่อน — see below |
+| …of those, exactly 1 row | 16,990 | a single annual payment; **counts** |
+| …of those, more than 1 row | **121** | genuine ผ่อน; **excluded** |
+| `installment_mode IS NOT NULL` | 2 | unreliable, do not use |
+
+Cross-check by `premium_mode` (multi-row schedules): annual 4, monthly 71,
+quarterly 21, semiannual 25 — i.e. the 121 are overwhelmingly non-annual
+premium modes, as expected.
+
+**Exclusion predicate:**
+```sql
+-- excluded when the policy has a multi-row installment schedule
+(SELECT COUNT(*) FROM policy_installments pi WHERE pi.policy_id = p.id) <= 1
+```
+A single-row schedule is an annual payment and is **not** ผ่อน. Using
+"has any policy_installments row" would wrongly exclude 16,990 policies —
+~78% of the book.
+
+Combined with D3, a policy counts only when it is **fully paid** (`paid` /
+`overpaid` / `legacy_settled`) **and** not on a multi-row schedule. The
+earlier "first งวด vs fully settled" question is now moot — ผ่อน never counts
+either way.
+
+### Still open (defaults applied unless overruled)
+
+3. **Same-day join** (§4) — policy filed on the join date: count or not.
+   Applied: **count** (cast `create_date` to start-of-day ICT), matching TC-31.
+4. **TC-33 approval precision** (§4) — approvals are date-only and there are
+   zero `underwritingApproved` events live. Applied: **date-level enforcement**.
+5. **Policies with no premium figure** (§2). Applied:
+   **`gross_satang = 0` + `reason = 'no_premium_figure'`** so they stay
+   auditable rather than silently absent. (The 208 current such rows are all
+   legacy and can never score; this is a rule for *future* policies saved
+   without a สูตร, where `total_premium_paid` stays 0.)
+6. **`overpaid` / `legacy_settled` count as paid** (§3). Applied: **yes to both.**
+   For `legacy_settled` this is purely defensive — no legacy policy can pass the
+   join gate, so the engine simply must not choke on the status.
 
 ---
 
@@ -368,12 +468,10 @@ FROM policy_riders WHERE deleted_at IS NULL;
 -- §1: no 'paid' status exists on policies
 SELECT status, COUNT(*) n FROM policies GROUP BY status ORDER BY n DESC;
 
--- D9: app_date is an APPROVAL date, not a submission date
+-- D9: the two date-basis columns are populated
 SELECT COUNT(*) total,
-       SUM(create_date IS NOT NULL) has_create,
-       SUM(app_date IS NOT NULL)    has_app,
-       SUM(app_date = approved_date) app_eq_approved,   -- expect ≈ has_app
-       SUM(create_date = app_date)   create_eq_app      -- expect ≈ half
+       SUM(create_date IS NOT NULL)    AS has_create_date,    -- submitted basis
+       SUM(effective_date IS NOT NULL) AS has_effective_date  -- coverage basis
 FROM policies;
 
 -- D4: no approval events exist in live data

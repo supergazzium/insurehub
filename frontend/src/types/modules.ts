@@ -385,6 +385,28 @@ export const MODULES: ModuleDef[] = [
       'ส่งต่อใบเสนอราคาให้ตัวแทน แล้วสร้างกรมธรรม์ต่อเมื่อลูกค้าตกลง',
     ],
   },
+  // ── Campaign module (แคมเปญกระตุ้นยอด) ─────────────────────────────────
+  // navHidden lifted now the staff screens are real: list, create/edit form,
+  // and the detail page (products / audience / performance / jobs / rewards /
+  // history). Gated on campaigns.view, so staff without the tick never see it.
+  {
+    key: 'campaigns',
+    number: 16,
+    routePath: '/campaigns',
+    // Must match the real route name, or AppLayout's nav highlighting and
+    // ModulePlaceholder's lookup silently miss this module.
+    routeName: 'campaigns',
+    icon: 'pi pi-megaphone',
+    i18nKey: 'campaigns',
+    group: 'business',
+    permission: 'campaigns.view',
+    functions: [
+      'สร้างแคมเปญแบบจำนวนเคสหรือเบี้ยรวมภาษีอากร พร้อมเป้าหมายต่อรหัสตัวแทน',
+      'เลือกผลิตภัณฑ์ที่ร่วมรายการและกำหนดผู้เห็นการ์ด (ตัวแทนกดเข้าร่วมเอง)',
+      'ติดตามผลงานและอันดับ พร้อมรายชื่อที่ใกล้ถึงเป้าเพื่อโทรกระตุ้น',
+      'จัดการคำขอแลกรางวัลตามลำดับคำขอ และส่งออกข้อมูลรางวัลให้บัญชี',
+    ],
+  },
   // ── Phase 5 — Quotation module. Visible to admin/staff + agents ────────
   {
     key: 'quotes',
@@ -525,6 +547,23 @@ export const MODULES: ModuleDef[] = [
     i18nKey: 'portalEarnings',
     group: 'portal',
     roles: ['agent'],
+    functions: [],
+  },
+  // Agent-facing campaign cards. Route name MUST stay `portal-*` — the
+  // router guard hard-locks agents to portal-prefixed routes. No `permission`
+  // key: agents hold none of the staff campaigns.* ticks by design; access is
+  // ownership-based (audience membership), enforced server-side on
+  // me/campaigns. Hidden from nav until the join + redeem flow ships.
+  {
+    key: 'portal-campaigns',
+    number: 105,
+    routePath: '/portal/campaigns',
+    routeName: 'portal-campaigns',
+    icon: 'pi pi-megaphone',
+    i18nKey: 'portalCampaigns',
+    group: 'portal',
+    roles: ['agent'],
+    navHidden: true,
     functions: [],
   },
 ]

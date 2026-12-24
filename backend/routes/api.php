@@ -21,6 +21,7 @@ use App\Http\Controllers\Api\LevelProgressController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CarrierBankAccountController;
 use App\Http\Controllers\Api\CarrierContactController;
+use App\Http\Controllers\Api\CampaignController;
 use App\Http\Controllers\Api\CarrierContactGroupController;
 use App\Http\Controllers\Api\CarrierController;
 use App\Http\Controllers\Api\CarrierCredentialController;
@@ -40,6 +41,7 @@ use App\Http\Controllers\Api\ImportFailureController;
 use App\Http\Controllers\Api\LookupController;
 use App\Http\Controllers\Api\MailController;
 use App\Http\Controllers\Api\MeAgentController;
+use App\Http\Controllers\Api\MeCampaignController;
 use App\Http\Controllers\Api\MeSupportCaseController;
 use App\Http\Controllers\Api\MotorActTariffController;
 use App\Http\Controllers\Api\PolicyController;
@@ -110,6 +112,13 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     Route::post('me/support-cases/{supportCase}/outcome', [MeSupportCaseController::class, 'reportOutcome']);
     Route::get('me/support-cases/{supportCase}/attachments', [MeSupportCaseController::class, 'attachments']);
     Route::get('me/support-cases/{supportCase}/attachments/{attachment}', [MeSupportCaseController::class, 'downloadAttachment']);
+    // Agent-portal campaigns. Agents hold NONE of the staff campaigns.*
+    // permissions by design; visibility is ownership-based (audience
+    // membership + an agent-visible status), enforced in the controller.
+    Route::get('me/campaigns', [MeCampaignController::class, 'index']);
+    Route::get('me/campaigns/{campaign}', [MeCampaignController::class, 'show']);
+    Route::post('me/campaigns/{campaign}/join', [MeCampaignController::class, 'join']);
+    Route::post('me/campaigns/{campaign}/redeem', [MeCampaignController::class, 'redeem']);
     Route::patch('me/agent/profile', [MeAgentController::class, 'updateProfile']);
     Route::patch('me/agent/id-document', [MeAgentController::class, 'updateIdDocument']);
     Route::patch('me/agent/license', [MeAgentController::class, 'updateLicense']);
@@ -468,6 +477,32 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     Route::post('support-cases/{supportCase}/request-quotes', [SupportCaseController::class, 'requestQuotes']);
     Route::post('support-cases/{supportCase}/forward-quote', [SupportCaseController::class, 'forwardQuote']);
     Route::get('support-cases/{supportCase}/attachments/{attachment}', [SupportCaseController::class, 'downloadAttachment']);
+
+    // Campaigns — แคมเปญกระตุ้นยอด. Each of the 24 permission ticks gates the
+    // endpoint it names; nothing is implied by role. Status changes go through
+    // /actions only, so App\Support\CampaignStatus is always consulted.
+    Route::get('campaigns', [CampaignController::class, 'index']);
+    Route::post('campaigns', [CampaignController::class, 'store']);
+    Route::get('campaigns/{campaign}', [CampaignController::class, 'show']);
+    Route::patch('campaigns/{campaign}', [CampaignController::class, 'update']);
+    Route::post('campaigns/{campaign}/actions', [CampaignController::class, 'actions']);
+    Route::put('campaigns/{campaign}/products', [CampaignController::class, 'setProducts']);
+    Route::get('campaigns/{campaign}/audience', [CampaignController::class, 'audience']);
+    Route::post('campaigns/{campaign}/audience', [CampaignController::class, 'addAudience']);
+    Route::delete('campaigns/{campaign}/audience/{agentId}', [CampaignController::class, 'removeAudience']);
+    Route::get('campaigns/{campaign}/performance', [CampaignController::class, 'performance']);
+    Route::get('campaigns/{campaign}/jobs', [CampaignController::class, 'jobs']);
+    Route::post('campaigns/{campaign}/recalculate', [CampaignController::class, 'recalculate']);
+    Route::get('campaigns/{campaign}/rewards', [CampaignController::class, 'rewards']);
+    Route::post('campaigns/{campaign}/rewards/{redemption}/actions', [CampaignController::class, 'rewardAction']);
+    Route::post('campaigns/{campaign}/settle', [CampaignController::class, 'settle']);
+    Route::get('campaigns/{campaign}/events', [CampaignController::class, 'events']);
+    // Call log (ประวัติการติดตาม) — view and write are separate ticks.
+    Route::get('campaigns/{campaign}/calls', [CampaignController::class, 'calls']);
+    Route::post('campaigns/{campaign}/calls', [CampaignController::class, 'logCall']);
+    // Accounting export — CONFIRMED rewards only. Requires accounting.view in
+    // addition to accounting.export (TC-27).
+    Route::get('campaigns/{campaign}/accounting/export', [CampaignController::class, 'accountingExport']);
     // Handoff to the policy wizard — mirrors policies/{policy}/renewal-draft.
     Route::get('support-cases/{supportCase}/policy-draft', [SupportCaseController::class, 'policyDraft']);
     Route::post('support-cases/{supportCase}/link-policy', [SupportCaseController::class, 'linkPolicy']);

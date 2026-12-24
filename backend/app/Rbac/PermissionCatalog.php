@@ -119,6 +119,40 @@ final class PermissionCatalog
             ['key' => 'support_cases.update',   'module' => 'support_cases', 'name_th' => 'แก้ไขเคส',             'name_en' => 'Update support cases', 'description' => null],
             ['key' => 'support_cases.assign',   'module' => 'support_cases', 'name_th' => 'มอบหมายผู้รับผิดชอบ',  'name_en' => 'Assign case owner',    'description' => 'กำหนดผู้ใช้ภายในที่รับผิดชอบเคส'],
             ['key' => 'support_cases.transition', 'module' => 'support_cases', 'name_th' => 'เปลี่ยนสถานะเคส',   'name_en' => 'Change case status',   'description' => 'รวมถึงปิดเคสเป็น "ลูกค้าตัดสินใจทำ" หรือ "ลูกค้าปฏิเสธ"'],
+
+            // ── Campaigns (แคมเปญกระตุ้นยอดตัวแทน) ────────────────────────
+            // 24 discrete ticks, grouped in the UI exactly as the spec's
+            // 4-column layout (จัดทำแคมเปญ / อนุมัติและเผยแพร่ / ผลงานและการ
+            // ติดตาม / รางวัลและบัญชี). Unticked = denied; there is no implicit
+            // grant by position name. Agents never appear in this matrix —
+            // their access is ownership-based via me/campaigns.
+            ['key' => 'campaigns.view',             'module' => 'campaigns', 'name_th' => 'ดูรายการและรายละเอียดแคมเปญ', 'name_en' => 'View campaigns',             'description' => null],
+            ['key' => 'campaigns.create',           'module' => 'campaigns', 'name_th' => 'สร้างแคมเปญและบันทึกร่าง',     'name_en' => 'Create campaigns',           'description' => null],
+            ['key' => 'campaigns.edit',             'module' => 'campaigns', 'name_th' => 'แก้ไขข้อมูลในแบบร่าง',         'name_en' => 'Edit campaign drafts',       'description' => 'แก้ไขได้เฉพาะสถานะแบบร่าง'],
+            ['key' => 'campaigns.products.select',  'module' => 'campaigns', 'name_th' => 'เลือกผลิตภัณฑ์ที่เข้าร่วม',     'name_en' => 'Select campaign products',   'description' => null],
+            ['key' => 'campaigns.audience.edit',    'module' => 'campaigns', 'name_th' => 'กำหนดผู้เห็นการ์ดในแบบร่าง',    'name_en' => 'Set campaign audience',      'description' => 'การเลือกนี้ไม่ลงทะเบียนแทนตัวแทน ตัวแทนต้องกดเข้าร่วมเอง'],
+            ['key' => 'campaigns.submit',           'module' => 'campaigns', 'name_th' => 'ส่งแคมเปญขออนุมัติ',           'name_en' => 'Submit for approval',        'description' => null],
+
+            ['key' => 'campaigns.return',           'module' => 'campaigns', 'name_th' => 'ส่งกลับให้แก้ไข',              'name_en' => 'Return for revision',        'description' => null],
+            ['key' => 'campaigns.approve',          'module' => 'campaigns', 'name_th' => 'อนุมัติแคมเปญ',                'name_en' => 'Approve campaigns',          'description' => 'ผู้สร้างห้ามอนุมัติแคมเปญของตนเอง แม้ได้รับสิทธิ์นี้'],
+            ['key' => 'campaigns.publish',          'module' => 'campaigns', 'name_th' => 'เผยแพร่แคมเปญที่อนุมัติแล้ว',   'name_en' => 'Publish campaigns',          'description' => 'เผยแพร่ได้เฉพาะแคมเปญที่อนุมัติแล้ว แยกจากสิทธิ์อนุมัติ'],
+            ['key' => 'campaigns.audience.add',     'module' => 'campaigns', 'name_th' => 'เพิ่มผู้เห็นการ์ดหลังเผยแพร่',  'name_en' => 'Add audience after publish', 'description' => 'เพิ่มได้เท่านั้น ลบไม่ได้ จนถึงวันสิ้นสุดแคมเปญ'],
+            ['key' => 'campaigns.terminate',        'module' => 'campaigns', 'name_th' => 'ยุติแคมเปญก่อนกำหนด',          'name_en' => 'Terminate early',            'description' => 'ต้องบันทึกเหตุผลทุกครั้ง'],
+            ['key' => 'campaigns.audit.view',       'module' => 'campaigns', 'name_th' => 'ดูประวัติการเปลี่ยนแปลง',       'name_en' => 'View change history',        'description' => null],
+
+            ['key' => 'campaigns.audience.view',    'module' => 'campaigns', 'name_th' => 'ดูรายชื่อผู้เห็นการ์ดและสถานะเข้าร่วม', 'name_en' => 'View audience & join status', 'description' => null],
+            ['key' => 'campaigns.performance.view', 'module' => 'campaigns', 'name_th' => 'ดูสรุปผลงานและอันดับรายตัวแทน',  'name_en' => 'View performance & ranking', 'description' => null],
+            ['key' => 'campaigns.jobs.view',        'module' => 'campaigns', 'name_th' => 'ดูรายการงานที่ใช้คำนวณยอด',      'name_en' => 'View qualifying jobs',       'description' => null],
+            ['key' => 'campaigns.contact.view',     'module' => 'campaigns', 'name_th' => 'ดูเบอร์โทรและกดโทรหาตัวแทน',     'name_en' => 'View phone & click-to-call', 'description' => 'ถ้าไม่ติ๊ก หน้าสรุปผลงานจะไม่ส่งเบอร์โทรกลับมาเลย'],
+            ['key' => 'campaigns.calls.view',       'module' => 'campaigns', 'name_th' => 'ดูประวัติการติดตาม',            'name_en' => 'View follow-up history',     'description' => null],
+            ['key' => 'campaigns.calls.write',      'module' => 'campaigns', 'name_th' => 'บันทึกผลการโทรและนัดติดตาม',     'name_en' => 'Record calls & follow-ups',  'description' => null],
+
+            ['key' => 'campaigns.rewards.view',     'module' => 'campaigns', 'name_th' => 'ดูรายการคำขอแลกรางวัล',         'name_en' => 'View reward requests',       'description' => null],
+            ['key' => 'campaigns.rewards.verify',   'module' => 'campaigns', 'name_th' => 'ตรวจสอบสิทธิ์และยืนยันคำขอ',     'name_en' => 'Verify reward requests',     'description' => null],
+            ['key' => 'campaigns.rewards.hold',     'module' => 'campaigns', 'name_th' => 'พักการจัดส่งเพื่อตรวจสอบ',       'name_en' => 'Hold reward delivery',       'description' => 'ใช้เมื่อยอดตกต่ำกว่าเป้าหลังแลกแต่ก่อนส่งมอบ'],
+            ['key' => 'campaigns.rewards.deliver',  'module' => 'campaigns', 'name_th' => 'บันทึกการส่งมอบและเลขติดตาม',    'name_en' => 'Record reward delivery',     'description' => null],
+            ['key' => 'campaigns.accounting.view',  'module' => 'campaigns', 'name_th' => 'ดูข้อมูลรางวัลสำหรับทำบัญชี',     'name_en' => 'View reward accounting',     'description' => null],
+            ['key' => 'campaigns.accounting.export','module' => 'campaigns', 'name_th' => 'ส่งออกข้อมูลรางวัลสำหรับทำบัญชี', 'name_en' => 'Export reward accounting',   'description' => 'ต้องติ๊ก "ดูข้อมูลรางวัลสำหรับทำบัญชี" ด้วย จึงจะบันทึกได้'],
         ];
     }
 }
