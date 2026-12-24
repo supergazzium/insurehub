@@ -567,9 +567,34 @@ export function requestQuotes(
   caseId: string,
   sends: QuoteSend[],
   attachments?: ZohoAttachmentRef[],
+  /** ISO datetime — schedule instead of sending now. */
+  sendAt?: string | null,
 ) {
   return api.post<BatchSendResult>(`support-cases/${caseId}/request-quotes`, {
     sends,
     attachments: attachments?.length ? attachments : undefined,
+    sendAt: sendAt || undefined,
   })
+}
+
+// ── Case files (re-attach) ─────────────────────────────────────────────────
+
+export interface CaseFile {
+  id: string
+  name: string
+  sizeBytes: number | null
+  mimeType: string | null
+  direction: 'inbound' | 'outbound'
+}
+
+/** Files already stored on the case, so the composer can re-attach one. */
+export function fetchCaseFiles(caseId: string) {
+  return api.get<{ data: CaseFile[] }>(`support-cases/${caseId}/files`)
+}
+
+/** Push a stored file back to Zoho and get fresh send handles. */
+export function reattachCaseFile(caseId: string, attachmentId: string) {
+  return api.post<{ data: ZohoAttachmentRef }>(
+    `support-cases/${caseId}/files/${attachmentId}/reattach`,
+  )
 }

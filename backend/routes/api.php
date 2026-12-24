@@ -459,6 +459,9 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     Route::post('support-cases/{supportCase}/chases', [SupportCaseController::class, 'addChase']);
     // Case mail: ask insurers, forward the PDF they send back, read the thread.
     Route::get('support-cases/{supportCase}/mail', [SupportCaseController::class, 'mail']);
+    // Re-attach a file already stored on the case instead of re-uploading it.
+    Route::get('support-cases/{supportCase}/files', [SupportCaseController::class, 'files']);
+    Route::post('support-cases/{supportCase}/files/{attachment}/reattach', [SupportCaseController::class, 'reattachFile']);
     Route::post('support-cases/{supportCase}/insurers/{insurer}/request-quote', [SupportCaseController::class, 'requestQuote']);
     // Ask several insurers in one action — each still gets its own thread.
     Route::post('support-cases/{supportCase}/request-quotes', [SupportCaseController::class, 'requestQuotes']);

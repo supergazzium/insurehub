@@ -240,6 +240,116 @@ class SupportCaseMailTest extends TestCase
         $this->assertSame(SupportCaseStatus::REQUESTING, $case->refresh()->status);
     }
 
+    // ── Scheduled send (#6) ──────────────────────────────────────────────
+
+    public function test_a_scheduled_send_does_not_claim_the_insurer_was_asked(): void
+    {
+        // The mail hasn't gone out yet, so marking the insurer `asked` or
+        // advancing the case would make the queue lie.
+        Http::fake(['*/messages*' => Http::response(['data' => [
+            'messageId' => 'm1', 'scheduledMailId' => 'sched-1',
+        ]])]);
+        $case = $this->makeCase();
+        $insurer = $this->makeInsurer($case, $this->carrier('AIA'));
+
+        $this->postJson("/api/v1/support-cases/{$case->id}/request-quotes", [
+            'sends' => [[
+                'insurerId' => $insurer->id,
+                'to' => 'uw@aia.co.th',
+                'subject' => 'ขอราคา',
+                'body' => '<p>x</p>',
+            ]],
+            'sendAt' => now()->addDay()->toIso8601String(),
+        ])->assertOk();
+
+        $this->assertSame('pending', $insurer->refresh()->state, 'a scheduled mail has not asked anyone yet');
+        $this->assertSame(SupportCaseStatus::NEW, $case->refresh()->status);
+        $this->assertDatabaseHas('mail_messages', [
+            'status' => 'scheduled',
+            'zoho_scheduled_mail_id' => 'sched-1',
+        ]);
+        $this->assertDatabaseHas('support_case_events', [
+            'support_case_id' => $case->id, 'type' => 'email_scheduled',
+        ]);
+    }
+
+    public function test_an_immediate_send_still_advances_the_case(): void
+    {
+        $this->fakeSendOk();
+        $case = $this->makeCase();
+        $insurer = $this->makeInsurer($case, $this->carrier('AIA'));
+
+        $this->postJson("/api/v1/support-cases/{$case->id}/request-quotes", [
+            'sends' => [[
+                'insurerId' => $insurer->id,
+                'to' => 'uw@aia.co.th',
+                'subject' => 'ขอราคา',
+                'body' => '<p>x</p>',
+            ]],
+        ])->assertOk();
+
+        $this->assertSame('asked', $insurer->refresh()->state);
+        $this->assertSame(SupportCaseStatus::REQUESTING, $case->refresh()->status);
+    }
+
+    public function test_a_past_send_time_is_rejected(): void
+    {
+        $case = $this->makeCase();
+        $insurer = $this->makeInsurer($case, $this->carrier('AIA'));
+
+        $this->postJson("/api/v1/support-cases/{$case->id}/request-quotes", [
+            'sends' => [[
+                'insurerId' => $insurer->id, 'to' => 'a@b.co', 'subject' => 's', 'body' => 'b',
+            ]],
+            'sendAt' => now()->subDay()->toIso8601String(),
+        ])->assertStatus(422)->assertJsonValidationErrors('sendAt');
+    }
+
+    // ── Re-attaching a stored case file (#5) ─────────────────────────────
+
+    public function test_case_files_lists_stored_attachments(): void
+    {
+        $carrier = $this->carrier('AIA');
+        $case = $this->makeCase(['status' => SupportCaseStatus::QUOTES_RECEIVED]);
+        $this->seedInboundReply($case, $carrier, withPdf: true);
+
+        $this->getJson("/api/v1/support-cases/{$case->id}/files")
+            ->assertOk()
+            ->assertJsonPath('data.0.name', 'quotation-AIA.pdf')
+            ->assertJsonPath('data.0.direction', 'inbound');
+    }
+
+    public function test_reattaching_reuploads_the_stored_bytes(): void
+    {
+        $this->fakeSendOk();
+        $carrier = $this->carrier('AIA');
+        $case = $this->makeCase(['status' => SupportCaseStatus::QUOTES_RECEIVED]);
+        $this->seedInboundReply($case, $carrier, withPdf: true);
+        $attachment = MailAttachment::query()->where('direction', 'inbound')->firstOrFail();
+
+        $this->postJson("/api/v1/support-cases/{$case->id}/files/{$attachment->id}/reattach")
+            ->assertOk()
+            ->assertJsonPath('data.attachmentName', 'quotation.pdf');
+
+        // The exact stored bytes must be what goes back up — same pass-through
+        // rule as forwarding.
+        Http::assertSent(fn ($r) => ! str_contains($r->url(), '/messages/attachment')
+            || $r->body() === self::PDF_BYTES);
+    }
+
+    public function test_a_file_from_another_case_cannot_be_reattached(): void
+    {
+        $this->fakeSendOk();
+        $carrier = $this->carrier('AIA');
+        $caseA = $this->makeCase();
+        $caseB = $this->makeCase();
+        $this->seedInboundReply($caseB, $carrier, withPdf: true);
+        $attachment = MailAttachment::query()->where('direction', 'inbound')->firstOrFail();
+
+        $this->postJson("/api/v1/support-cases/{$caseA->id}/files/{$attachment->id}/reattach")
+            ->assertNotFound();
+    }
+
     // ── Forwarding ───────────────────────────────────────────────────────
 
     public function test_forwarding_passes_the_pdf_through_unchanged(): void

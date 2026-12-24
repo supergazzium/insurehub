@@ -57,6 +57,7 @@ class SupportCaseMailService
         string $body,
         array $attachments,
         ?int $userId,
+        ?\DateTimeInterface $sendAt = null,
     ): MailMessage {
         // One thread per (case, insurer) so replies land against the right
         // insurer rather than a single shared case thread.
@@ -80,6 +81,13 @@ class SupportCaseMailService
             'replyTo' => $replyTo,
             'attachments' => $attachments,
         ];
+        if ($sendAt !== null) {
+            // Zoho wants MM/dd/yyyy HH:mm:ss in UTC; scheduleType 6 is set by
+            // the client's scheduleMessage().
+            $payload['scheduleTime'] = \Illuminate\Support\Carbon::instance(
+                \Illuminate\Support\Carbon::parse($sendAt->format('c'))
+            )->utc()->format('m/d/Y H:i:s');
+        }
 
         $thread = DB::transaction(fn (): MailThread => MailThread::create([
             'tenant_id' => $case->tenant_id,
@@ -97,7 +105,10 @@ class SupportCaseMailService
         ]));
 
         try {
-            $data = $this->zoho()->sendMessage($payload);
+            $zoho = $this->zoho();
+            $data = $sendAt !== null
+                ? $zoho->scheduleMessage($payload)
+                : $zoho->sendMessage($payload);
         } catch (RuntimeException $e) {
             // Record the failure against the thread so it is visible instead of
             // disappearing, then let the caller surface the error.
@@ -115,31 +126,44 @@ class SupportCaseMailService
             $thread,
             $payload,
             (string) ($data['messageId'] ?? '') ?: null,
-            'sent',
+            $sendAt !== null ? 'scheduled' : 'sent',
             null,
             $userId,
+            isset($data['scheduledMailId']) ? (string) $data['scheduledMailId'] : null,
         );
 
         $this->linkAttachments($case, $message, $attachments);
 
         // Snapshot BEFORE the update: a first ask is not a chase.
         $wasAlreadyAsked = (string) $insurer->state === 'asked' && $insurer->asked_at !== null;
+        // A scheduled mail has NOT gone out yet, so the insurer must not be
+        // marked asked and the case must not advance — that happens when Zoho
+        // actually delivers it.
+        $isScheduled = $sendAt !== null;
         $daysWaited = $insurer->asked_at !== null
             ? (int) $insurer->asked_at->copy()->startOfDay()->diffInDays(now()->startOfDay())
             : null;
 
-        $insurer->update([
-            'state' => 'asked',
-            'asked_at' => now(),
-        ]);
+        if (! $isScheduled) {
+            $insurer->update([
+                'state' => 'asked',
+                'asked_at' => now(),
+            ]);
+        }
 
-        $this->cases->recordEvent($case, 'email_sent', $userId, $subject, [
+        $this->cases->recordEvent($case, $isScheduled ? 'email_scheduled' : 'email_sent', $userId, $subject, [
             'carrier_id' => $insurer->carrier_id,
             'carrier_code' => $insurer->carrier?->code,
             'thread_id' => $threadId,
             'to' => $to,
             'mail_message_id' => $message->id,
+            'scheduled_for' => $sendAt?->format('c'),
         ]);
+
+        if ($isScheduled) {
+            // Nothing has been asked yet — leave the pipeline where it is.
+            return $message;
+        }
 
         // First ask moves the case into "requesting" — the natural reading of
         // "we have started shopping". Guarded by the state machine, so an
@@ -284,6 +308,36 @@ class SupportCaseMailService
     }
 
     /**
+     * Re-upload a stored file to Zoho and return fresh send handles.
+     *
+     * Zoho handles are per-upload, so re-attaching an existing case file means
+     * pushing its bytes again. Pass-through: the file is never modified.
+     *
+     * @return array{storeName: string, attachmentName: string, attachmentPath: string}
+     */
+    public function reuploadStoredFile(MailAttachment $attachment): array
+    {
+        $disk = Storage::disk($attachment->disk ?? 'local');
+        $path = (string) $attachment->stored_path;
+        if ($path === '' || ! $disk->exists($path)) {
+            throw new RuntimeException('ไฟล์ '.$attachment->attachment_name.' หายไปจากที่จัดเก็บ');
+        }
+        $stream = $disk->readStream($path);
+        if ($stream === false || $stream === null) {
+            throw new RuntimeException('เปิดไฟล์ '.$attachment->attachment_name.' ไม่ได้');
+        }
+        try {
+            return $this->zoho()->uploadAttachment(
+                filename: (string) $attachment->attachment_name,
+                stream: $stream,
+                contentType: $attachment->mime_type,
+            );
+        } finally {
+            fclose($stream);
+        }
+    }
+
+    /**
      * Fold inbound replies polled from Zoho into their case: mark the insurer
      * as having quoted and write a timeline entry.
      *
@@ -352,6 +406,7 @@ class SupportCaseMailService
         string $status,
         ?string $error,
         ?int $userId,
+        ?string $scheduledMailId = null,
     ): MailMessage {
         return MailMessage::create([
             'tenant_id' => $case->tenant_id,
@@ -367,7 +422,11 @@ class SupportCaseMailService
             'content' => $payload['content'],
             'status' => $status,
             'error' => $error,
+            'zoho_scheduled_mail_id' => $scheduledMailId,
             'sent_at' => $status === 'sent' ? now() : null,
+            'scheduled_for' => isset($payload['scheduleTime'])
+                ? \Illuminate\Support\Carbon::createFromFormat('m/d/Y H:i:s', $payload['scheduleTime'], 'UTC')
+                : null,
             'zoho_payload' => $payload,
             'sent_by_user_id' => $userId,
         ]);

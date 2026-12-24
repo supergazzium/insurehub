@@ -442,8 +442,13 @@ class SupportCaseController extends ApiController
             'attachments.*.storeName' => ['required_with:attachments', 'string'],
             'attachments.*.attachmentName' => ['required_with:attachments', 'string'],
             'attachments.*.attachmentPath' => ['required_with:attachments', 'string'],
+            // Optional: schedule instead of sending now (#6).
+            'sendAt' => ['sometimes', 'nullable', 'date', 'after:now'],
         ]);
 
+        $sendAt = ($data['sendAt'] ?? null) !== null
+            ? \Illuminate\Support\Carbon::parse($data['sendAt'])
+            : null;
         $userId = (int) $request->user()->id;
         $attachments = $data['attachments'] ?? [];
         $sent = [];
@@ -469,6 +474,7 @@ class SupportCaseController extends ApiController
                     $send['body'],
                     $attachments,
                     $userId,
+                    $sendAt,
                 );
                 $sent[] = ['insurerId' => (string) $insurer->id, 'carrierCode' => $insurer->carrier?->code];
             } catch (\Throwable $e) {
@@ -764,6 +770,80 @@ class SupportCaseController extends ApiController
         ]);
 
         return $this->fresh($supportCase);
+    }
+
+    /**
+     * GET /support-cases/{case}/files — stored files on this case, so the
+     * composer can re-attach one instead of forcing a fresh upload (#5).
+     *
+     * Covers both directions: a PDF an insurer sent us (forwardable onward)
+     * and a document we previously attached outbound.
+     *
+     * @return array<string,mixed>
+     */
+    public function files(Request $request, SupportCase $supportCase): array
+    {
+        Gate::authorize('support_cases.view');
+        $this->assertTenant($request, $supportCase);
+
+        $messageIds = MailThread::query()
+            ->where('support_case_id', $supportCase->id)
+            ->with('messages:id,mail_thread_id')
+            ->get()
+            ->flatMap(fn (MailThread $t) => $t->messages->pluck('id'))
+            ->all();
+
+        $rows = MailAttachment::query()
+            ->where('tenant_id', $supportCase->tenant_id)
+            ->whereIn('mail_message_id', $messageIds)
+            ->whereNotNull('stored_path')
+            ->whereNotNull('downloaded_at')
+            ->orderByDesc('id')
+            ->get();
+
+        return [
+            'data' => $rows->map(fn (MailAttachment $a): array => [
+                'id' => (string) $a->id,
+                'name' => $a->attachment_name,
+                'sizeBytes' => $a->size_bytes,
+                'mimeType' => $a->mime_type,
+                'direction' => $a->direction,
+            ])->all(),
+        ];
+    }
+
+    /**
+     * POST /support-cases/{case}/files/{attachment}/reattach — push a stored
+     * file back to Zoho and return fresh send handles (#5).
+     *
+     * Zoho's attachment handles are per-upload, so re-attaching an existing
+     * file means re-uploading its bytes. Same pass-through rule as forwarding:
+     * the file is sent unchanged.
+     *
+     * @return array<string,mixed>
+     */
+    public function reattachFile(
+        Request $request,
+        SupportCase $supportCase,
+        MailAttachment $attachment,
+    ): array {
+        Gate::authorize('support_cases.update');
+        $this->assertTenant($request, $supportCase);
+        abort_unless((int) $attachment->tenant_id === (int) $supportCase->tenant_id, 404);
+
+        // Must belong to a thread on THIS case — a valid case id must not grant
+        // access to another case's documents.
+        $belongs = MailThread::query()
+            ->where('support_case_id', $supportCase->id)
+            ->whereHas('messages', fn ($q) => $q->where('id', $attachment->mail_message_id))
+            ->exists();
+        abort_unless($belongs, 404);
+
+        try {
+            return ['data' => $this->mail->reuploadStoredFile($attachment)];
+        } catch (\RuntimeException $e) {
+            throw ValidationException::withMessages(['attachment' => $e->getMessage()]);
+        }
     }
 
     /**

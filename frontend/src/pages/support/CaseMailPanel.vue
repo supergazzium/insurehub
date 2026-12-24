@@ -13,11 +13,14 @@ import {
   forwardQuote,
   uploadMailAttachment,
   downloadCaseAttachment,
+  fetchCaseFiles,
+  reattachCaseFile,
   type CaseMailThread,
   type CaseMailAttachment,
   type SupportCaseRow,
   type SupportCaseInsurerRow,
   type ZohoAttachmentRef,
+  type CaseFile,
 } from '../../api/supportCases'
 import { ApiError } from '../../api/client'
 import {
@@ -47,6 +50,7 @@ async function loadMail(): Promise<void> {
   loading.value = true
   try {
     threads.value = (await fetchCaseMail(props.caseRow.id)).data
+    caseFiles.value = (await fetchCaseFiles(props.caseRow.id)).data
   } catch {
     threads.value = []
   } finally {
@@ -81,6 +85,12 @@ const askForm = ref({ to: '', cc: '', subject: '', body: '' })
 const askFiles = ref<ZohoAttachmentRef[]>([])
 const uploading = ref(false)
 const askPanel = ref<HTMLElement | null>(null)
+/** Files already on the case, re-attachable without a fresh upload (#5). */
+const caseFiles = ref<CaseFile[]>([])
+const reattaching = ref<string | null>(null)
+/** ISO datetime to schedule the send, or '' to send now (#6). */
+const sendAt = ref('')
+const showSchedule = ref(false)
 const askTemplateId = ref<string>('')
 /** Insurers selected for THIS send. Multi-carrier is the point of the desk —
  *  shopping one quotation across several companies. */
@@ -185,6 +195,8 @@ function applyTemplate(id: string): void {
 function openAsk(insurer: SupportCaseInsurerRow | null): void {
   askInsurer.value = insurer
   askFiles.value = []
+  sendAt.value = ''
+  showSchedule.value = false
   error.value = null
 
   const targets = insurer
@@ -226,6 +238,42 @@ function openAsk(insurer: SupportCaseInsurerRow | null): void {
   showAsk.value = true
   void nextTick(() => askPanel.value?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
 }
+
+/** Re-attach a file already stored on the case (#5). */
+async function attachExisting(f: CaseFile): Promise<void> {
+  if (askFiles.value.some((a) => a.attachmentName === f.name)) return
+  reattaching.value = f.id
+  error.value = null
+  try {
+    const ref = (await reattachCaseFile(props.caseRow.id, f.id)).data
+    askFiles.value = [...askFiles.value, ref]
+  } catch (e) {
+    error.value = errMessage(e, 'แนบไฟล์เดิมไม่สำเร็จ')
+  } finally {
+    reattaching.value = null
+  }
+}
+
+function removeAskFile(path: string): void {
+  askFiles.value = askFiles.value.filter((a) => a.attachmentPath !== path)
+}
+
+/** Quick presets so the common cases don't need the date picker. */
+function schedulePreset(hours: number): void {
+  const d = new Date(Date.now() + hours * 3_600_000)
+  // datetime-local wants local time without the timezone suffix.
+  const pad = (n: number) => String(n).padStart(2, '0')
+  sendAt.value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+  showSchedule.value = true
+}
+
+const scheduleLabel = computed(() => {
+  if (!sendAt.value) return ''
+  const d = new Date(sendAt.value)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear() + 543} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+})
 
 async function onPickFile(e: Event): Promise<void> {
   const input = e.target as HTMLInputElement
@@ -279,6 +327,7 @@ async function submitAsk(): Promise<void> {
       props.caseRow.id,
       sends,
       askFiles.value.length ? askFiles.value : undefined,
+      sendAt.value ? new Date(sendAt.value).toISOString() : null,
     )
     emit('case-updated', res.data)
 
@@ -812,15 +861,85 @@ const canForward = computed(() => forwardable.value.length > 0)
 
         <div class="mt-3">
           <label class="block text-xs font-medium text-slate-500">ไฟล์แนบ</label>
-          <input type="file" class="mt-1 block text-xs" :disabled="uploading" @change="onPickFile" />
+
+          <!-- Re-attach a file already on the case, instead of re-uploading. -->
+          <div v-if="caseFiles.length" class="mt-1 flex flex-wrap gap-1" data-testid="case-files">
+            <button
+              v-for="f in caseFiles"
+              :key="f.id"
+              type="button"
+              :disabled="reattaching === f.id || askFiles.some((a) => a.attachmentName === f.name)"
+              class="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-600 hover:border-brand-300 hover:text-brand-700 disabled:opacity-40"
+              :data-testid="`reattach-${f.id}`"
+              @click="attachExisting(f)"
+            >
+              <i v-if="reattaching === f.id" class="pi pi-spin pi-spinner text-[10px]" />
+              <i v-else class="pi pi-paperclip text-[10px]" />
+              {{ f.name }}
+              <span class="text-slate-400">{{ fmtBytes(f.sizeBytes) }}</span>
+            </button>
+          </div>
+
+          <input type="file" class="mt-1.5 block text-xs" :disabled="uploading" @change="onPickFile" />
           <p v-if="uploading" class="mt-1 text-xs text-slate-400">
             <i class="pi pi-spin pi-spinner mr-1" />กำลังอัปโหลด…
           </p>
           <ul v-if="askFiles.length" class="mt-2 space-y-1">
-            <li v-for="f in askFiles" :key="f.attachmentPath" class="text-xs text-slate-600">
-              <i class="pi pi-paperclip mr-1" />{{ f.attachmentName }}
+            <li
+              v-for="f in askFiles"
+              :key="f.attachmentPath"
+              class="flex items-center gap-2 text-xs text-slate-600"
+            >
+              <i class="pi pi-paperclip" />
+              <span class="min-w-0 flex-1 truncate">{{ f.attachmentName }}</span>
+              <button
+                type="button"
+                class="text-slate-400 hover:text-rose-600"
+                @click="removeAskFile(f.attachmentPath)"
+              ><i class="pi pi-times text-[10px]" /></button>
             </li>
           </ul>
+        </div>
+
+        <!-- Scheduled send (#6). Zoho owns the timer, so this survives a
+             reload — unlike the old page's in-browser setTimeout. -->
+        <div class="mt-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <label class="text-xs font-medium text-slate-500">เวลาส่ง</label>
+            <button
+              type="button"
+              :class="['rounded px-2 py-0.5 text-[11px]',
+                !sendAt ? 'bg-slate-800 text-white' : 'bg-white text-slate-600 ring-1 ring-slate-200']"
+              data-testid="send-now"
+              @click="sendAt = ''; showSchedule = false"
+            >ส่งทันที</button>
+            <button
+              type="button"
+              class="rounded bg-white px-2 py-0.5 text-[11px] text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
+              @click="schedulePreset(1)"
+            >อีก 1 ชม.</button>
+            <button
+              type="button"
+              class="rounded bg-white px-2 py-0.5 text-[11px] text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
+              data-testid="schedule-tomorrow"
+              @click="schedulePreset(24)"
+            >พรุ่งนี้</button>
+            <button
+              type="button"
+              class="text-[11px] text-brand-600 hover:underline"
+              @click="showSchedule = !showSchedule"
+            >กำหนดเอง</button>
+          </div>
+          <input
+            v-if="showSchedule"
+            v-model="sendAt"
+            type="datetime-local"
+            class="mt-1.5 rounded-lg border border-slate-200 px-2 py-1 text-xs focus:border-brand-400 focus:outline-none"
+            data-testid="schedule-at"
+          />
+          <p v-if="sendAt" class="mt-1 text-xs text-amber-700">
+            <i class="pi pi-clock mr-0.5" />จะส่งเวลา {{ scheduleLabel }} — บริษัทจะยังไม่ถูกทำเครื่องหมายว่าส่งแล้วจนกว่าจะถึงเวลา
+          </p>
         </div>
 
         <div class="mt-3 flex justify-end">
@@ -832,7 +951,7 @@ const canForward = computed(() => forwardable.value.length > 0)
             @click="submitAsk"
           >
             <i v-if="busy" class="pi pi-spin pi-spinner mr-1 text-xs" />
-            ส่งอีเมล{{ chosenInsurers.length > 1 ? ` ${chosenInsurers.length} ฉบับ` : '' }}
+            {{ sendAt ? 'ตั้งเวลาส่ง' : 'ส่งอีเมล' }}{{ chosenInsurers.length > 1 ? ` ${chosenInsurers.length} ฉบับ` : '' }}
           </button>
         </div>
       </div>
