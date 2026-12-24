@@ -272,7 +272,9 @@ async function saveCard(): Promise<void> {
       payload.agentId = draft.value.agentId || null
     } else if (editCard.value === 'product') {
       payload.productNote = draft.value.productNote.trim()
-      const p = draft.value.targetPremium.trim()
+      // `<input type="number">` + v-model yields a NUMBER, not a string, so
+      // .trim() blows up. Coerce through String() to accept either.
+      const p = String(draft.value.targetPremium ?? '').trim()
       payload.targetPremium = p === '' ? null : Number(p)
       payload.requirements = draft.value.requirements.trim() || null
     } else {

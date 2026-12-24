@@ -134,7 +134,8 @@ async function submitNew(): Promise<void> {
   busy.value = true
   error.value = null
   try {
-    const premium = form.value.targetPremium.trim()
+    // v-model on a number input gives a number; String() accepts either.
+    const premium = String(form.value.targetPremium ?? '').trim()
     await createMyCase({
       customerId: form.value.customerId || null,
       customerName: form.value.customerName.trim(),
