@@ -57,7 +57,7 @@ watch(
 
 <template>
   <CreateModal
-    :open="open" entity="carriers" title="New Carrier"
+    :open="open" entity="carriers" title="เพิ่มบริษัทประกัน"
     :payload="payload" :can-submit="canSubmit" :hide-add-another="true"
     @close="emit('close')" @created="emit('created')"
   >
@@ -102,8 +102,8 @@ watch(
             class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
         </FormField>
         <FormField label="Company Insure Code" error-key="compInsureCode" :errors="fieldErrors"
-          hint="รหัสบริษัทประกันที่ InsureHub กำหนดใช้ภายใน (ต่างจากรหัส คปภ. ด้านซ้าย)">
-          <input v-model.trim="form.compInsureCode" placeholder="เช่น VIB, AIA"
+          hint="รหัสของ insurehub ที่บริษัทประกันเป็นผู้ตั้งให้ แต่ละบริษัทไม่เหมือนกัน">
+          <input v-model.trim="form.compInsureCode"
             class="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-brand-400" />
         </FormField>
         <FormField label="Tax ID" error-key="taxId" :errors="fieldErrors">

@@ -22,7 +22,9 @@ const { t } = useI18n()
           <RouterLink to="/register-agent" class="text-slate-700 hover:text-brand-600" active-class="text-brand-700 font-medium">
             {{ t('public.nav.registerAgent') }}
           </RouterLink>
-          <RouterLink to="/login" class="px-3 py-1.5 rounded-md bg-brand-600 text-white hover:bg-brand-700">
+          <!-- Public entry points go to the agent login; the internal/staff
+               login has no public link (reachable by direct URL only). -->
+          <RouterLink to="/agent/login" class="px-3 py-1.5 rounded-md bg-brand-600 text-white hover:bg-brand-700">
             {{ t('public.nav.login') }}
           </RouterLink>
         </nav>

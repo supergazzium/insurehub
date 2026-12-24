@@ -14,6 +14,7 @@ class MailMessage extends Model
 
     protected $casts = [
         'zoho_payload' => 'array',
+        'has_attachment' => 'boolean',
         'scheduled_for' => 'datetime',
         'sent_at' => 'datetime',
         'received_at' => 'datetime',

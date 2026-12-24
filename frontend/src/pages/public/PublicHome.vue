@@ -34,7 +34,7 @@ const faqs = [0, 1, 2, 3, 4]
           class="px-6 py-3 rounded-lg bg-brand-600 text-white font-medium hover:bg-brand-700">
           {{ t('public.hero.cta') }}
         </RouterLink>
-        <RouterLink to="/login"
+        <RouterLink to="/agent/login"
           class="px-6 py-3 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50">
           {{ t('public.hero.login') }}
         </RouterLink>

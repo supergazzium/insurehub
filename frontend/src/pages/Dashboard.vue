@@ -78,10 +78,13 @@ const toneClasses: Record<string, string> = {
   amber: 'bg-amber-50 text-amber-700',
 }
 
+// `navHidden` modules are excluded here too, not just from the sidebar —
+// otherwise a module hidden from the nav is still one click away on the
+// dashboard launcher, which defeats the point of hiding it.
 const groupedModules = MODULE_GROUPS.map((g) => ({
   ...g,
-  modules: MODULES.filter((m) => m.group === g.key),
-}))
+  modules: MODULES.filter((m) => m.group === g.key && !m.navHidden),
+})).filter((g) => g.modules.length > 0)
 </script>
 
 <template>

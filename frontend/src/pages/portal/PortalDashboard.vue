@@ -63,11 +63,13 @@ onMounted(async () => {
   } catch { /* leave null — widget shows an empty state */ }
 })
 
+// NOTE: `to` must be a PORTAL route (or an external URL). The router guard
+// bounces agents off every back-office route, so /carriers, /products and
+// /commissions/rebates were dead links that silently returned here.
 const quickLinks = [
+  { key: 'cases', icon: 'pi pi-inbox', to: '/portal/cases', external: false },
   { key: 'quote', icon: 'pi pi-comments', to: 'https://line.me/', external: true },
-  { key: 'carriers', icon: 'pi pi-building', to: '/carriers', external: false },
-  { key: 'products', icon: 'pi pi-th-large', to: '/products', external: false },
-  { key: 'commission', icon: 'pi pi-percentage', to: '/commissions/rebates', external: false },
+  { key: 'commission', icon: 'pi pi-percentage', to: '/portal/earnings', external: false },
   { key: 'compareHealth', icon: 'pi pi-heart', to: 'https://example.com/compare/health', external: true },
   { key: 'compareMotor', icon: 'pi pi-car', to: 'https://example.com/compare/motor', external: true },
 ]
@@ -145,36 +147,6 @@ const quickLinks = [
       <div v-if="!earnings" class="text-xs text-slate-400 py-3 text-center">
         ยังไม่มีข้อมูลค่าคอมมิชชั่น
       </div>
-    </section>
-
-    <!-- Personal summary -->
-    <section class="card p-5">
-      <h2 class="text-sm font-semibold text-slate-600 mb-3">{{ t('portal.dashboard.summary') }}</h2>
-      <div v-if="loading" class="text-slate-400 text-sm">Loading…</div>
-      <dl v-else-if="me" class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
-        <div><dt class="text-xs text-slate-400">{{ t('portal.field.name') }}</dt>
-          <dd class="font-medium text-slate-900">{{ me.firstName }} {{ me.lastName }}</dd></div>
-        <div><dt class="text-xs text-slate-400">{{ t('portal.field.agentCode') }}</dt>
-          <dd class="font-mono text-slate-900">{{ me.agentCode }}</dd></div>
-        <div><dt class="text-xs text-slate-400">{{ t('portal.field.phone') }}</dt>
-          <dd class="text-slate-900">{{ me.phone || '—' }}</dd></div>
-        <div><dt class="text-xs text-slate-400">{{ t('portal.field.email') }}</dt>
-          <dd class="text-slate-900 truncate">{{ me.email || '—' }}</dd></div>
-        <div><dt class="text-xs text-slate-400">{{ t('portal.field.lineId') }}</dt>
-          <dd class="text-slate-900">{{ me.lineId || '—' }}</dd></div>
-        <div><dt class="text-xs text-slate-400">{{ t('portal.field.joinedAt') }}</dt>
-          <dd class="text-slate-900">{{ me.joinedAt || '—' }}</dd></div>
-        <div><dt class="text-xs text-slate-400">{{ t('portal.field.approvalStatus') }}</dt>
-          <dd>
-            <span :class="{
-              'bg-emerald-50 text-emerald-700': me.approvalStatus === 'approved',
-              'bg-amber-50 text-amber-700': me.approvalStatus === 'pending',
-              'bg-rose-50 text-rose-700': me.approvalStatus === 'rejected',
-            }" class="inline-flex px-2 py-0.5 rounded-md text-xs">
-              {{ me.approvalStatus }}
-            </span>
-          </dd></div>
-      </dl>
     </section>
 
     <!-- สายงาน — ต้นสาย (upline) & ลูกทีม (downline) -->

@@ -5,6 +5,7 @@ import { fetchEarnings, myCertificatePath, myStatementPath, type EarningsRespons
 import { ApiError } from '../../api/client'
 import { fmtDate } from '../../util/dateFormat'
 import { openPdf } from '../../util/fileDownload'
+import PortalEarningsLedger from './PortalEarningsLedger.vue'
 
 const { t } = useI18n()
 const data = ref<EarningsResponse | null>(null)
@@ -99,6 +100,11 @@ async function doc(kind: 'direct' | 'referral' | 'certificate', batchId: string)
           <div class="text-2xl font-semibold text-slate-900 mt-1">฿{{ fmt(data.summary.paidTotal) }}</div>
         </div>
       </div>
+
+      <!-- ค่าคอมของฉัน — internal-style ledger (stream cards + ฐาน×เรท + tier).
+           Self-fetches me/agent/commission-detail and renders only when there
+           are accrued rows; the summary + history below cover the rest. -->
+      <PortalEarningsLedger />
 
       <section class="card p-5">
         <h2 class="font-semibold text-slate-900 mb-1">รอรอบจ่ายถัดไป</h2>

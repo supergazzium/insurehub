@@ -54,8 +54,17 @@ class ProductController extends ApiController
         if ($carrierId = $request->input('carrierId')) {
             $q->where('pr.carrier_id', $carrierId);
         }
+        // `type` filters pr.type. Accepts a single value ("motor") or a
+        // comma-separated set ("home,other,accident,health,travel,group") so a
+        // conceptual Product Group like "Non-Motor" that spans several stored
+        // types can be expressed in one filter.
         if ($type = $request->input('type')) {
-            $q->where('pr.type', $type);
+            $types = array_values(array_filter(array_map('trim', explode(',', (string) $type))));
+            if (count($types) > 1) {
+                $q->whereIn('pr.type', $types);
+            } else {
+                $q->where('pr.type', $types[0] ?? $type);
+            }
         }
         if ($category = $request->input('category')) {
             $q->where('pr.category', 'like', "%{$category}%");

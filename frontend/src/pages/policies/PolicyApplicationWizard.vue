@@ -62,6 +62,7 @@ import { ApiError } from '../../api/client'
 import { fetchCustomerList, fetchPriorAssets, type CustomerListRow, type PriorAsset } from '../../api/customers'
 import { fetchProduct, fetchProductList, type ProductDetail, type ProductListRow } from '../../api/products'
 import { fetchAgent } from '../../api/agents'
+import { fetchPolicyDraft, linkPolicy as linkSupportCasePolicy } from '../../api/supportCases'
 import { fetchCustomer } from '../../api/customers'
 import { fetchPolicy } from '../../api/policies'
 import { hydrateSchemaValues } from '../../utils/riskSchema'
@@ -1843,6 +1844,18 @@ async function doAutosave(): Promise<void> {
       if (!form.status && created.status) form.status = created.status
       applyServerState(res.data)
       flash.value = t('policyCreate.action.draftSaved')
+      // Close the support-case loop at DRAFT creation (same point the renewal
+      // flow links its source), so a won case can't be converted twice even if
+      // the user abandons the wizard later. Best-effort: never block the save.
+      if (supportCaseRef.value) {
+        const caseId = supportCaseRef.value.id
+        supportCaseRef.value = null
+        try {
+          await linkSupportCasePolicy(caseId, created.id)
+        } catch {
+          // The case stays unlinked; staff can retry from the case page.
+        }
+      }
       void router.replace({ name: 'policy-edit-draft', params: { id: created.id } })
     } else if (isDraftMode.value) {
       const res = await updateDraftPolicy(draftId.value, payload)
@@ -2186,6 +2199,29 @@ async function applyRenewalSource(sourceId: string): Promise<void> {
     reportSaveError(e)
   } finally {
     renewalLoading.value = false
+  }
+}
+
+/** Seed the form from a won support case (Phase 5 of support-case-spec.md). */
+const supportCaseRef = ref<{ id: string; caseNo: string; needsCustomer: boolean; productNote: string } | null>(null)
+
+async function applySupportCase(caseId: string): Promise<void> {
+  error.value = null
+  try {
+    const { data } = await fetchPolicyDraft(caseId)
+    supportCaseRef.value = {
+      id: data.caseId,
+      caseNo: data.caseNo,
+      needsCustomer: data.needsCustomer,
+      productNote: data.productNote,
+    }
+    if (data.customerId) form.customerId = data.customerId
+    if (data.writingAgentId) form.writingAgentId = data.writingAgentId
+    if (data.carrierId) form.carrierId = data.carrierId
+    if (data.annualPremium !== null) form.annualPremium = data.annualPremium
+    form.newOrRenew = 'new'
+  } catch (e) {
+    reportSaveError(e)
   }
 }
 
@@ -2583,6 +2619,16 @@ function initFromRoute(): void {
     // The old hard reload got this for free by remounting with draftId=null.
     draftId.value = null
     void applyRenewalSource(renewFrom.trim())
+    return
+  }
+  // Support-case handoff: /policies/new?fromCase=<caseId> — prefill party,
+  // insurer and premium from a won case. Unlike renewFrom there is no source
+  // policy to replicate, so this only seeds fields; the user still picks the
+  // product (it isn't known until the insurer quotes).
+  const fromCase = route.query.fromCase
+  if (typeof fromCase === 'string' && fromCase.trim() !== '') {
+    draftId.value = null
+    void applySupportCase(fromCase.trim())
   }
 }
 
@@ -2632,6 +2678,26 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       <i class="pi pi-arrow-left text-xs" />
       <span>{{ t('policyCreate.backToList') }}</span>
     </button>
+    <!-- Support-case handoff banner: says where this draft came from, and
+         what the case could not supply (product is never known until an
+         insurer quotes; a cold lead has no customer row). -->
+    <div
+      v-if="supportCaseRef"
+      class="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm"
+      data-testid="from-case-banner"
+    >
+      <div class="font-medium text-brand-800">
+        <i class="pi pi-link mr-1 text-xs" />
+        สร้างจากเคส {{ supportCaseRef.caseNo }}
+      </div>
+      <ul class="mt-1 list-inside list-disc text-xs text-brand-700">
+        <li>แบบประกันที่ลูกค้าต้องการ: {{ supportCaseRef.productNote }} — เลือกผลิตภัณฑ์ให้ตรงด้านล่าง</li>
+        <li v-if="supportCaseRef.needsCustomer">
+          เคสนี้ยังไม่มีข้อมูลลูกค้าในระบบ — ต้องเลือกหรือสร้างลูกค้าก่อนบันทึก
+        </li>
+      </ul>
+    </div>
+
     <!-- Header — mirrors PolicyEdit's format (title / status / actions) -->
     <header class="flex items-center justify-between flex-wrap gap-3">
       <div>

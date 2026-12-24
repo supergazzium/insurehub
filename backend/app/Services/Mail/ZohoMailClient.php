@@ -18,7 +18,8 @@ use RuntimeException;
  *     (cached in Laravel's cache until shortly before expiry);
  *   - POST to Zoho's send / send-later endpoints;
  *   - upload + reuse attachments;
- *   - search for inbound messages addressed to our plus-aliases.
+ *   - search for inbound messages addressed to our plus-aliases;
+ *   - download attachments off inbound replies.
  *
  * The API is documented at https://www.zoho.com/mail/help/api/. Endpoints:
  *   POST  https://accounts.zoho.<region>/oauth/v2/token       — token refresh
@@ -26,6 +27,12 @@ use RuntimeException;
  *   POST  https://mail.zoho.<region>/api/accounts/<id>/messages/attachment  — upload
  *   POST  https://mail.zoho.<region>/api/accounts/<id>/messages/scheduledMail/<schedId>  — cancel
  *   GET   https://mail.zoho.<region>/api/accounts/<id>/messages/search   — list
+ *   GET   .../accounts/<id>/folders/<folderId>/messages/<msgId>/attachmentinfo        — list attachments
+ *   GET   .../accounts/<id>/folders/<folderId>/messages/<msgId>/attachments/<attId>   — download one
+ *
+ * Note the attachment endpoints are folder-scoped, so the poller must retain
+ * `folderId` from the message list. Requires the `ZohoMail.attachments.ALL`
+ * scope, which the documented refresh token already carries.
  */
 class ZohoMailClient
 {
@@ -86,6 +93,20 @@ class ZohoMailClient
     private function messagesUrl(string $suffix = ''): string
     {
         return $this->mailHost()."/api/accounts/{$this->accountId}/messages".$suffix;
+    }
+
+    /**
+     * Folder-scoped message URL. The attachment endpoints — unlike send,
+     * upload and search — require the folder id in the path:
+     *   /api/accounts/<id>/folders/<folderId>/messages/<messageId><suffix>
+     */
+    private function folderMessageUrl(string $folderId, string $messageId, string $suffix = ''): string
+    {
+        return $this->mailHost()
+            ."/api/accounts/{$this->accountId}"
+            .'/folders/'.urlencode($folderId)
+            .'/messages/'.urlencode($messageId)
+            .$suffix;
     }
 
     // ── OAuth ────────────────────────────────────────────────────────────────
@@ -253,6 +274,79 @@ class ZohoMailClient
         $this->throwIfError($response, 'Zoho message fetch failed');
         $data = $response->json('data');
         return is_array($data) ? $data : [];
+    }
+
+    // ── Inbound attachments ──────────────────────────────────────────────────
+
+    /**
+     * List the attachments on a received message.
+     *
+     * GET /api/accounts/<id>/folders/<folderId>/messages/<messageId>/attachmentinfo
+     *
+     * Inline parts (embedded signature images and the like) are excluded —
+     * we only want real file attachments such as the insurer's quotation PDF.
+     *
+     * @return list<array{attachmentId: string, attachmentName: string, attachmentSize: int}>
+     */
+    public function attachmentInfo(string $folderId, string $messageId): array
+    {
+        $response = $this->authedJson()->get(
+            $this->folderMessageUrl($folderId, $messageId, '/attachmentinfo'),
+            ['includeInline' => 'false'],
+        );
+        $this->throwIfError($response, 'Zoho attachment info failed');
+
+        $data = $response->json('data');
+        if (! is_array($data)) {
+            return [];
+        }
+        // Zoho nests the list under `attachments` on some accounts and returns
+        // a bare list on others — accept both rather than guessing.
+        $rows = $data['attachments'] ?? $data;
+        if (! is_array($rows)) {
+            return [];
+        }
+
+        $out = [];
+        foreach ($rows as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            $id = (string) ($row['attachmentId'] ?? $row['attachmentID'] ?? '');
+            $name = (string) ($row['attachmentName'] ?? $row['fileName'] ?? '');
+            if ($id === '' || $name === '') {
+                continue;
+            }
+            $out[] = [
+                'attachmentId' => $id,
+                'attachmentName' => $name,
+                'attachmentSize' => (int) ($row['attachmentSize'] ?? $row['size'] ?? 0),
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * Download one attachment's raw bytes.
+     *
+     * GET /api/accounts/<id>/folders/<folderId>/messages/<messageId>/attachments/<attachmentId>
+     *
+     * Returns the body as a string. Callers are expected to write it straight
+     * to disk; quotation PDFs are small enough that streaming isn't worth the
+     * extra complexity here.
+     */
+    public function downloadAttachment(string $folderId, string $messageId, string $attachmentId): string
+    {
+        $response = Http::withToken($this->accessToken(), 'Zoho-oauthtoken')
+            ->withHeaders(['Accept' => 'application/octet-stream'])
+            ->get($this->folderMessageUrl(
+                $folderId,
+                $messageId,
+                '/attachments/'.urlencode($attachmentId),
+            ));
+
+        $this->throwIfError($response, 'Zoho attachment download failed');
+        return $response->body();
     }
 
     // ── Internals ────────────────────────────────────────────────────────────

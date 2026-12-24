@@ -40,6 +40,7 @@ use App\Http\Controllers\Api\ImportFailureController;
 use App\Http\Controllers\Api\LookupController;
 use App\Http\Controllers\Api\MailController;
 use App\Http\Controllers\Api\MeAgentController;
+use App\Http\Controllers\Api\MeSupportCaseController;
 use App\Http\Controllers\Api\MotorActTariffController;
 use App\Http\Controllers\Api\PolicyController;
 use App\Http\Controllers\Api\PolicyDocumentController;
@@ -55,6 +56,7 @@ use App\Http\Controllers\Api\RecruitmentLinkController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\RenewalFollowUpController;
 use App\Http\Controllers\Api\RenewalNoticeController;
+use App\Http\Controllers\Api\SupportCaseController;
 use App\Http\Controllers\Api\TenantController;
 use Illuminate\Support\Facades\Route;
 
@@ -97,6 +99,17 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     // Agent portal — "me as an agent" endpoints. Every route checks
     // users.agent_id is set; admins-with-no-agent get 404.
     Route::get('me/agent', [MeAgentController::class, 'show']);
+    // Agent-portal support cases. Scoped to the agent's OWN cases; agents hold
+    // none of the staff support_cases.* permissions by design.
+    // Agent-scoped customer picker for the portal case form (their book only).
+    Route::get('me/customers', [MeSupportCaseController::class, 'customers']);
+    Route::post('me/customers', [MeSupportCaseController::class, 'storeCustomer']);
+    Route::get('me/support-cases', [MeSupportCaseController::class, 'index']);
+    Route::post('me/support-cases', [MeSupportCaseController::class, 'store']);
+    Route::get('me/support-cases/{supportCase}', [MeSupportCaseController::class, 'show']);
+    Route::post('me/support-cases/{supportCase}/outcome', [MeSupportCaseController::class, 'reportOutcome']);
+    Route::get('me/support-cases/{supportCase}/attachments', [MeSupportCaseController::class, 'attachments']);
+    Route::get('me/support-cases/{supportCase}/attachments/{attachment}', [MeSupportCaseController::class, 'downloadAttachment']);
     Route::patch('me/agent/profile', [MeAgentController::class, 'updateProfile']);
     Route::patch('me/agent/id-document', [MeAgentController::class, 'updateIdDocument']);
     Route::patch('me/agent/license', [MeAgentController::class, 'updateLicense']);
@@ -117,6 +130,7 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     Route::get('me/agent/downline', [MeAgentController::class, 'downline']);
     Route::get('me/agent/relations', [MeAgentController::class, 'relations']);
     Route::get('me/agent/earnings', [MeAgentController::class, 'earnings']);
+    Route::get('me/agent/commission-detail', [MeAgentController::class, 'commissionDetail']);
     // Read-only, agent-scoped follow-up (งานค้าง) tracker — own policies only.
     Route::get('me/agent/follow-ups', [AgentFollowUpController::class, 'index']);
     // Read-only policy detail — own policies only (404 for others).
@@ -428,6 +442,35 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
 
     // Editable rebate ledger — inline edits from /commissions/rebates.
     Route::patch('policy-rebates/{rebate}', [PolicyRebateController::class, 'update']);
+
+    // Support cases — quotation-shopping desk. docs/support-case-spec.md.
+    // Status changes go through /transition only, so the server-side state
+    // machine is always consulted (never a plain field on PATCH).
+    Route::get('support-cases', [SupportCaseController::class, 'index']);
+    Route::post('support-cases', [SupportCaseController::class, 'store']);
+    // MUST precede {supportCase} so these literals aren't read as ids.
+    Route::get('support-cases/assignable-users', [SupportCaseController::class, 'assignableUsers']);
+    Route::get('support-cases/my-work', [SupportCaseController::class, 'myWork']);
+    Route::get('support-cases/{supportCase}', [SupportCaseController::class, 'show']);
+    Route::patch('support-cases/{supportCase}', [SupportCaseController::class, 'update']);
+    Route::delete('support-cases/{supportCase}', [SupportCaseController::class, 'destroy']);
+    Route::post('support-cases/{supportCase}/assign', [SupportCaseController::class, 'assign']);
+    Route::post('support-cases/{supportCase}/transition', [SupportCaseController::class, 'transition']);
+    Route::post('support-cases/{supportCase}/notes', [SupportCaseController::class, 'addNote']);
+    Route::post('support-cases/{supportCase}/chases', [SupportCaseController::class, 'addChase']);
+    // Case mail: ask insurers, forward the PDF they send back, read the thread.
+    Route::get('support-cases/{supportCase}/mail', [SupportCaseController::class, 'mail']);
+    // Re-attach a file already stored on the case instead of re-uploading it.
+    Route::get('support-cases/{supportCase}/files', [SupportCaseController::class, 'files']);
+    Route::post('support-cases/{supportCase}/files/{attachment}/reattach', [SupportCaseController::class, 'reattachFile']);
+    Route::post('support-cases/{supportCase}/insurers/{insurer}/request-quote', [SupportCaseController::class, 'requestQuote']);
+    // Ask several insurers in one action — each still gets its own thread.
+    Route::post('support-cases/{supportCase}/request-quotes', [SupportCaseController::class, 'requestQuotes']);
+    Route::post('support-cases/{supportCase}/forward-quote', [SupportCaseController::class, 'forwardQuote']);
+    Route::get('support-cases/{supportCase}/attachments/{attachment}', [SupportCaseController::class, 'downloadAttachment']);
+    // Handoff to the policy wizard — mirrors policies/{policy}/renewal-draft.
+    Route::get('support-cases/{supportCase}/policy-draft', [SupportCaseController::class, 'policyDraft']);
+    Route::post('support-cases/{supportCase}/link-policy', [SupportCaseController::class, 'linkPolicy']);
 
     // Mail (Zoho-proxied). Bodies are Zoho-shaped — see useEmailApi.ts on the frontend.
     Route::prefix('mail')->group(function (): void {

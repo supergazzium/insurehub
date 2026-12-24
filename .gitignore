@@ -86,3 +86,4 @@ insurehub_migrated_full.sql.gz
 
 # Local DB dump drop (Access + SQL, real PII) — never commit
 /the latest database/
+TEST_CREDENTIALS.local.md

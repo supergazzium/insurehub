@@ -45,8 +45,6 @@ import PolicyList from '../pages/policies/PolicyListV2.vue'
 import ExpiringSoon from '../pages/policies/ExpiringSoon.vue'
 import RebateReconciliation from '../pages/commissions/RebateReconciliation.vue'
 import ImportFailures from '../pages/settings/ImportFailures.vue'
-import AgentSupport from '../pages/support/AgentSupport.vue'
-import AgentOperationSupport from '../pages/support/AgentOperationSupport.vue'
 
 import { MODULES } from '../types/modules'
 
@@ -55,9 +53,9 @@ const IMPLEMENTED_MODULES = new Set([
   'agents', 'customers', 'policies', 'renewal-pipeline', 'collections', 'follow-ups',
   'rebate-reconciliation', 'commission-payout', 'commission-payout-history', 'commission-receipt', 'wht-report',
   'import-failures',
-  'agent-support', 'agent-operation-support',
+  'agent-support',
   // Phase 2 (agent portal)
-  'portal-dashboard', 'portal-profile', 'portal-referral', 'portal-settings', 'portal-earnings', 'portal-follow-ups',
+  'portal-dashboard', 'portal-profile', 'portal-referral', 'portal-settings', 'portal-earnings', 'portal-cases',
   // Phase 4 (admin agent oversight) — agent approvals + downline tree moved
   // into the /agents tabs; only the access-control page remains here.
   'admin-access',
@@ -179,8 +177,16 @@ const routes: RouteRecordRaw[] = [
       { path: 'commissions/receipts', name: 'commission-receipts', component: () => import('../pages/commissions/CommissionReceipts.vue'), meta: { moduleKey: 'commission-receipt' } },
       { path: 'accounting/wht', name: 'wht-report', component: () => import('../pages/accounting/WhtReport.vue'), meta: { moduleKey: 'wht-report' } },
       { path: 'settings/import-failures', name: 'settings-import-failures', component: ImportFailures, meta: { moduleKey: 'import-failures' } },
-      { path: 'support', name: 'agent-support', component: AgentSupport, meta: { moduleKey: 'agent-support' } },
-      { path: 'ops', name: 'agent-operation-support', component: AgentOperationSupport, meta: { moduleKey: 'agent-operation-support' } },
+      // Support cases — the rebuilt, DB-backed queue (Phase 3 of
+      // docs/support-case-spec.md). `new` MUST precede `:id` so it isn't
+      // captured as a case id.
+      { path: 'support', name: 'support-cases', component: () => import('../pages/support/SupportCaseList.vue'), meta: { moduleKey: 'agent-support' } },
+      { path: 'support/new', name: 'support-case-new', component: () => import('../pages/support/SupportCaseCreate.vue'), meta: { moduleKey: 'agent-support' } },
+      { path: 'support/:id', name: 'support-case-detail', component: () => import('../pages/support/SupportCaseDetail.vue'), meta: { moduleKey: 'agent-support' } },
+      // /ops duplicated the real, API-backed /agents/approvals using mock
+      // data whose approve/reject only mutated a local array. Redirect so any
+      // bookmark lands on the page that actually works (spec §7).
+      { path: 'ops', name: 'agent-operation-support', redirect: { name: 'agents-approvals' } },
       // Portal routes moved to their own PortalLayout branch below (own shell).
       // Admin approval + oversight (Phase 4). Role gate lives on backend.
       // Agent approvals moved into the /agents tabs (รออนุมัติ). Redirect the
@@ -233,8 +239,9 @@ const routes: RouteRecordRaw[] = [
       { path: 'portal/referral', name: 'portal-referral', component: PortalReferral, meta: { moduleKey: 'portal-referral' } },
       { path: 'portal/settings', name: 'portal-settings', component: PortalSettings, meta: { moduleKey: 'portal-settings' } },
       { path: 'portal/earnings', name: 'portal-earnings', component: PortalEarnings, meta: { moduleKey: 'portal-earnings' } },
-      { path: 'portal/follow-ups', name: 'portal-follow-ups', component: () => import('../pages/portal/PortalFollowUps.vue'), meta: { moduleKey: 'portal-follow-ups' } },
-      { path: 'portal/policies/:id', name: 'portal-policy-view', component: () => import('../pages/portal/PortalPolicyView.vue'), meta: { moduleKey: 'portal-follow-ups' } },
+      // Agent-portal quotation desk (Phase 6 of docs/support-case-spec.md).
+      { path: 'portal/cases', name: 'portal-cases', component: () => import('../pages/portal/PortalCases.vue'), meta: { moduleKey: 'portal-cases' } },
+      { path: 'portal/policies/:id', name: 'portal-policy-view', component: () => import('../pages/portal/PortalPolicyView.vue'), meta: { moduleKey: 'portal-cases' } },
     ],
   },
 ]
