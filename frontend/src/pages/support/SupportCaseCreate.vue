@@ -10,6 +10,10 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import AgentPicker from '../../components/AgentPicker.vue'
 import DateInput from '../../components/DateInput.vue'
+import EntityPicker from '../../components/EntityPicker.vue'
+import CustomerCreateModal from '../customers/CustomerCreateModal.vue'
+import { fetchCustomerList, type CustomerListRow } from '../../api/customers'
+import { splitCustomerQuery } from '../../utils/genderFromTitle'
 import { createSupportCase, fetchAssignableUsers, type AssignableUser } from '../../api/supportCases'
 import { fetchCarrierList, type CarrierListRow } from '../../api/carriers'
 import { ApiError } from '../../api/client'
@@ -17,6 +21,7 @@ import { ApiError } from '../../api/client'
 const router = useRouter()
 
 const form = ref({
+  customerId: '',
   customerName: '',
   customerPhone: '',
   customerEmail: '',
@@ -45,6 +50,46 @@ onMounted(async () => {
   owners.value = ownerRes.data ?? []
 })
 
+// ── Customer picker ──────────────────────────────────────────────────────
+// Typing a name is still allowed (a cold lead has no customer row yet), but
+// picking an existing customer links the case so the policy handoff later
+// doesn't have to re-create them.
+const customerPicked = ref<CustomerListRow | null>(null)
+const showCustomerCreate = ref(false)
+const customerCreateInitial = ref<Record<string, string> | null>(null)
+
+async function searchCustomers(q: string): Promise<CustomerListRow[]> {
+  return (await fetchCustomerList({ q: q || undefined, perPage: 10 })).data
+}
+
+function labelOf(c: CustomerListRow): string {
+  const person = `${c.firstName ?? ''} ${c.lastName ?? ''}`.trim()
+  return person || c.juristicName || c.customerCode || '—'
+}
+
+function onCustomerPicked(row: CustomerListRow | null): void {
+  customerPicked.value = row
+  if (row) {
+    form.value.customerName = labelOf(row)
+    // Only fill blanks — never clobber what the user already typed.
+    if (!form.value.customerPhone && row.phone) form.value.customerPhone = row.phone
+    if (!form.value.customerEmail && row.email) form.value.customerEmail = row.email
+    if (!form.value.agentId && row.assignedAgentId) form.value.agentId = row.assignedAgentId
+  }
+}
+
+function openCustomerCreate(query: string): void {
+  customerCreateInitial.value = splitCustomerQuery(query)
+  showCustomerCreate.value = true
+}
+
+function onCustomerCreated(raw: Record<string, unknown>): void {
+  showCustomerCreate.value = false
+  const row = raw as unknown as CustomerListRow
+  form.value.customerId = String(row.id ?? '')
+  onCustomerPicked(row)
+}
+
 function toggleCarrier(id: string): void {
   carrierIds.value = carrierIds.value.includes(id)
     ? carrierIds.value.filter((x) => x !== id)
@@ -63,6 +108,7 @@ async function submit(): Promise<void> {
   try {
     const premium = form.value.targetPremium.trim()
     const res = await createSupportCase({
+      customerId: form.value.customerId || null,
       customerName: form.value.customerName.trim(),
       customerPhone: form.value.customerPhone.trim() || null,
       customerEmail: form.value.customerEmail.trim() || null,
@@ -117,15 +163,42 @@ async function submit(): Promise<void> {
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div class="sm:col-span-2">
             <label class="block text-xs font-medium text-slate-500">
-              ชื่อลูกค้า <span class="text-rose-500">*</span>
+              ลูกค้า <span class="text-rose-500">*</span>
             </label>
-            <input
-              v-model="form.customerName"
-              type="text"
-              required
-              class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
-              data-testid="customer-name"
+            <!-- Search existing customers, or type a name for a cold lead that
+                 has no customer row yet. -->
+            <EntityPicker
+              v-model="form.customerId"
+              :fetch="searchCustomers"
+              :render-label="labelOf"
+              :render-primary="(r: CustomerListRow) => r.customerCode ?? ''"
+              :render-secondary="(r: CustomerListRow) => [r.phone, r.email].filter(Boolean).join(' · ')"
+              placeholder="ค้นหาชื่อ / รหัส / เบอร์โทร"
+              icon-class="pi-user"
+              new-label="ลูกค้าใหม่"
+              class="mt-1"
+              @picked="(r) => onCustomerPicked(r as CustomerListRow | null)"
+              @new-click="openCustomerCreate"
             />
+            <div class="mt-1.5">
+              <label class="block text-xs text-slate-400">
+                ชื่อที่จะใช้ในเคส <span class="text-rose-500">*</span>
+              </label>
+              <input
+                v-model="form.customerName"
+                type="text"
+                required
+                placeholder="หรือพิมพ์ชื่อลูกค้าใหม่ที่ยังไม่มีในระบบ"
+                class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+                data-testid="customer-name"
+              />
+              <p v-if="form.customerId" class="mt-1 text-xs text-emerald-600">
+                <i class="pi pi-check-circle mr-0.5" />ผูกกับลูกค้าในระบบแล้ว — จะใช้ข้อมูลนี้ตอนสร้างกรมธรรม์
+              </p>
+              <p v-else class="mt-1 text-xs text-slate-400">
+                ยังไม่ผูกกับลูกค้าในระบบ — สร้างลูกค้าได้ภายหลังตอนออกกรมธรรม์
+              </p>
+            </div>
             <p v-if="fieldErrors.customerName" class="mt-1 text-xs text-rose-600">
               {{ fieldErrors.customerName[0] }}
             </p>
@@ -252,6 +325,13 @@ async function submit(): Promise<void> {
           </div>
         </div>
       </section>
+
+      <CustomerCreateModal
+        :open="showCustomerCreate"
+        :initial="customerCreateInitial"
+        @close="showCustomerCreate = false"
+        @created="onCustomerCreated"
+      />
 
       <div class="flex justify-end gap-2">
         <RouterLink

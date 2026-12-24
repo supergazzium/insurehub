@@ -18,11 +18,16 @@ import {
   STATUS_DOT,
   LOST_REASON_LABELS,
   INSURER_STATE_LABELS,
+  searchMyCustomers,
+  createMyCustomer,
+  customerLabel,
   type SupportCaseRow,
   type PortalCaseAttachment,
   type LostReason,
+  type PickerCustomer,
 } from '../../api/supportCases'
 import { ApiError } from '../../api/client'
+import EntityPicker from '../../components/EntityPicker.vue'
 
 const rows = ref<SupportCaseRow[]>([])
 const loading = ref(true)
@@ -55,6 +60,7 @@ function errMessage(e: unknown, fallback: string): string {
 const showNew = ref(false)
 const newPanel = ref<HTMLElement | null>(null)
 const form = ref({
+  customerId: '',
   customerName: '',
   customerPhone: '',
   customerEmail: '',
@@ -65,6 +71,7 @@ const form = ref({
 
 function openNew(): void {
   form.value = {
+    customerId: '',
     customerName: '',
     customerPhone: '',
     customerEmail: '',
@@ -75,6 +82,47 @@ function openNew(): void {
   error.value = null
   showNew.value = true
   void nextTick(() => newPanel.value?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
+}
+
+// ── Customer picker — the SAME form as staff, but only this agent's book.
+// Typing a name is still allowed for a brand-new lead.
+const customerCreating = ref(false)
+
+async function searchCustomers(q: string): Promise<PickerCustomer[]> {
+  return (await searchMyCustomers(q)).data
+}
+
+function onCustomerPicked(row: PickerCustomer | null): void {
+  if (!row) return
+  form.value.customerName = customerLabel(row)
+  if (!form.value.customerPhone && row.phone) form.value.customerPhone = row.phone
+  if (!form.value.customerEmail && row.email) form.value.customerEmail = row.email
+}
+
+/** Quick-add from the picker: name + contact only, assigned to this agent. */
+async function quickCreateCustomer(query: string): Promise<void> {
+  const name = (query || form.value.customerName).trim()
+  if (!name) {
+    error.value = 'กรอกชื่อลูกค้าก่อนจึงจะเพิ่มได้'
+    return
+  }
+  const [first, ...rest] = name.split(/\s+/)
+  customerCreating.value = true
+  error.value = null
+  try {
+    const row = (await createMyCustomer({
+      firstName: first,
+      lastName: rest.join(' ') || null,
+      phone: form.value.customerPhone.trim() || null,
+      email: form.value.customerEmail.trim() || null,
+    })).data
+    form.value.customerId = row.id
+    onCustomerPicked(row)
+  } catch (e) {
+    error.value = errMessage(e, 'เพิ่มลูกค้าไม่สำเร็จ')
+  } finally {
+    customerCreating.value = false
+  }
 }
 
 const newValid = computed(
@@ -88,6 +136,7 @@ async function submitNew(): Promise<void> {
   try {
     const premium = form.value.targetPremium.trim()
     await createMyCase({
+      customerId: form.value.customerId || null,
       customerName: form.value.customerName.trim(),
       customerPhone: form.value.customerPhone.trim() || null,
       customerEmail: form.value.customerEmail.trim() || null,
@@ -243,14 +292,51 @@ function fmtBytes(n: number | null): string {
         </p>
 
         <label class="mt-4 block text-xs font-medium text-slate-500">
-          ชื่อลูกค้า <span class="text-rose-500">*</span>
+          ลูกค้า <span class="text-rose-500">*</span>
         </label>
-        <input
-          v-model="form.customerName"
-          type="text"
-          class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
-          data-testid="portal-customer-name"
+        <!-- Searches only THIS agent's customers; the staff form is identical
+             but searches the whole book. -->
+        <EntityPicker
+          v-model="form.customerId"
+          :fetch="searchCustomers"
+          :render-label="customerLabel"
+          :render-primary="(r: PickerCustomer) => r.customerCode ?? ''"
+          :render-secondary="(r: PickerCustomer) => [r.phone, r.email].filter(Boolean).join(' · ')"
+          placeholder="ค้นหาลูกค้าของฉัน (ชื่อ / รหัส / เบอร์โทร)"
+          icon-class="pi-user"
+          class="mt-1"
+          @picked="(r) => onCustomerPicked(r as PickerCustomer | null)"
         />
+        <div class="mt-1.5">
+          <label class="block text-xs text-slate-400">
+            ชื่อที่จะใช้ในเคส <span class="text-rose-500">*</span>
+          </label>
+          <input
+            v-model="form.customerName"
+            type="text"
+            placeholder="หรือพิมพ์ชื่อลูกค้าใหม่"
+            class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+            data-testid="portal-customer-name"
+          />
+          <div class="mt-1 flex items-center gap-3">
+            <p v-if="form.customerId" class="text-xs text-emerald-600">
+              <i class="pi pi-check-circle mr-0.5" />ผูกกับลูกค้าของฉันแล้ว
+            </p>
+            <button
+              v-else-if="form.customerName.trim()"
+              type="button"
+              :disabled="customerCreating"
+              class="text-xs text-brand-600 hover:underline disabled:opacity-50"
+              data-testid="portal-quick-customer"
+              @click="quickCreateCustomer('')"
+            >
+              <i v-if="customerCreating" class="pi pi-spin pi-spinner mr-0.5 text-[10px]" />
+              <i v-else class="pi pi-user-plus mr-0.5 text-[10px]" />
+              เพิ่ม "{{ form.customerName.trim() }}" เป็นลูกค้าของฉัน
+            </button>
+            <p v-else class="text-xs text-slate-400">เลือกจากรายชื่อ หรือพิมพ์ชื่อลูกค้าใหม่</p>
+          </div>
+        </div>
 
         <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>

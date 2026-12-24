@@ -452,6 +452,8 @@ export function fetchMyCase(id: string) {
 }
 
 export interface MyCasePayload {
+  /** Links the case to an existing customer of this agent, when picked. */
+  customerId?: string | null
   customerName: string
   customerPhone?: string | null
   customerEmail?: string | null
@@ -501,4 +503,39 @@ export async function downloadMyCaseAttachment(
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
+
+// ── Customer picker (portal) ───────────────────────────────────────────────
+
+/** Minimal customer shape the case-form picker renders. */
+export interface PickerCustomer {
+  id: string
+  customerCode: string | null
+  firstName: string | null
+  lastName: string | null
+  juristicName: string | null
+  phone: string | null
+  email: string | null
+}
+
+/** Search the AGENT'S OWN customers. The staff /customers index computes
+ *  tiers and policy counts, which is far too heavy for a type-ahead. */
+export function searchMyCustomers(q: string) {
+  return api.get<{ data: PickerCustomer[] }>(`me/customers${buildQuery({ q: q || undefined })}`)
+}
+
+/** Add a customer from the portal — name + contact only. */
+export function createMyCustomer(payload: {
+  firstName: string
+  lastName?: string | null
+  phone?: string | null
+  email?: string | null
+}) {
+  return api.post<{ data: PickerCustomer }>('me/customers', payload)
+}
+
+/** Label for a picker row, falling back through juristic name then code. */
+export function customerLabel(c: PickerCustomer): string {
+  const person = `${c.firstName ?? ''} ${c.lastName ?? ''}`.trim()
+  return person || c.juristicName || c.customerCode || '—'
 }

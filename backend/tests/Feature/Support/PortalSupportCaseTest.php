@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Tests\Feature\Support;
 
 use App\Models\Agent;
+use App\Models\Customer;
 use App\Models\Role;
 use App\Models\SupportCase;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Support\CustomerNumbering;
 use App\Support\SupportCaseStatus;
 use Database\Seeders\RbacPermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -174,6 +176,87 @@ class PortalSupportCaseTest extends TestCase
         $this->postJson("/api/v1/me/support-cases/{$case->id}/outcome", [
             'outcome' => SupportCaseStatus::QUOTES_RECEIVED,
         ])->assertStatus(422)->assertJsonValidationErrors('outcome');
+    }
+
+    // ── Customer picker (agent-scoped) ───────────────────────────────────
+
+    /** @param array<string,mixed> $attrs */
+    private function makeCustomer(array $attrs = []): Customer
+    {
+        return Customer::create(array_merge([
+            'tenant_id' => $this->tenant->id,
+            'customer_code' => CustomerNumbering::next((int) $this->tenant->id),
+            'customer_type' => 'individual',
+            'first_name' => 'ลูกค้า',
+            'last_name' => 'ทดสอบ',
+        ], $attrs));
+    }
+
+    public function test_an_agent_only_searches_their_own_customers(): void
+    {
+        $mine = $this->makeCustomer(['first_name' => 'ของฉัน', 'assigned_agent_id' => $this->agent->id]);
+        $this->makeCustomer(['first_name' => 'ของคนอื่น']); // unassigned → not theirs
+
+        $res = $this->getJson('/api/v1/me/customers')->assertOk();
+        $ids = array_column($res->json('data'), 'id');
+        $this->assertSame([(string) $mine->id], $ids);
+    }
+
+    public function test_the_picker_accepts_an_empty_query(): void
+    {
+        // ConvertEmptyStringsToNull turns `?q=` into null, and the picker sends
+        // an empty query when it opens on focus.
+        $this->getJson('/api/v1/me/customers?q=')->assertOk();
+    }
+
+    public function test_an_agent_can_add_a_customer_from_the_portal(): void
+    {
+        $res = $this->postJson('/api/v1/me/customers', [
+            'firstName' => 'สมหญิง',
+            'lastName' => 'ใจดี',
+            'phone' => '081-111-2222',
+        ])->assertCreated();
+
+        $id = $res->json('data.id');
+        $customer = Customer::findOrFail($id);
+        // Assigned to the creator, so it is immediately searchable above.
+        $this->assertSame($this->agent->id, (int) $customer->assigned_agent_id);
+        $this->assertSame($this->agent->id, (int) $customer->created_by_agent_id);
+        $this->assertStringStartsWith('C', (string) $customer->customer_code);
+
+        // urlencode: the test client does not encode a raw multibyte query
+        // string, so the Thai term never reaches the validator.
+        $this->getJson('/api/v1/me/customers?q='.urlencode('สมหญิง'))
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $id);
+    }
+
+    public function test_a_case_can_be_linked_to_an_owned_customer(): void
+    {
+        $mine = $this->makeCustomer(['assigned_agent_id' => $this->agent->id]);
+
+        $res = $this->postJson('/api/v1/me/support-cases', [
+            'customerId' => $mine->id,
+            'customerName' => 'ลูกค้า ทดสอบ',
+            'productNote' => 'ประกันชีวิต',
+        ])->assertCreated();
+
+        $this->assertSame((string) $mine->id, $res->json('data.customerId'));
+    }
+
+    public function test_a_case_cannot_be_linked_to_another_agents_customer(): void
+    {
+        // Without this guard the picker could be bypassed to attach someone
+        // else's customer by posting a raw id.
+        $foreign = $this->makeCustomer(['first_name' => 'ของคนอื่น']);
+
+        $this->postJson('/api/v1/me/support-cases', [
+            'customerId' => $foreign->id,
+            'customerName' => 'แอบผูก',
+            'productNote' => 'x',
+        ])->assertNotFound();
+
+        $this->assertSame(0, SupportCase::query()->count());
     }
 
     public function test_a_user_with_no_agent_record_gets_404(): void

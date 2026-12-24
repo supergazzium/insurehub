@@ -6,10 +6,12 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Resources\SupportCaseResource;
 use App\Models\Agent;
+use App\Models\Customer;
 use App\Models\MailAttachment;
 use App\Models\MailThread;
 use App\Models\SupportCase;
 use App\Services\Support\SupportCaseService;
+use App\Support\CustomerNumbering;
 use App\Support\SupportCaseNumbering;
 use App\Support\SupportCaseStatus;
 use Illuminate\Http\JsonResponse;
@@ -64,6 +66,8 @@ class MeSupportCaseController extends ApiController
         $agent = $this->currentAgent($request);
 
         $data = $request->validate([
+            // Either pick an existing customer or type a name for a new lead.
+            'customerId' => ['nullable', 'integer', 'exists:customers,id'],
             'customerName' => ['required', 'string', 'max:255'],
             'customerPhone' => ['nullable', 'string', 'max:32'],
             'customerEmail' => ['nullable', 'email', 'max:255'],
@@ -72,9 +76,24 @@ class MeSupportCaseController extends ApiController
             'requirements' => ['nullable', 'string'],
         ]);
 
+        // A picked customer must be one of the agent's own, otherwise the
+        // picker could be bypassed to attach someone else's customer.
+        if (($data['customerId'] ?? null) !== null) {
+            $owned = Customer::query()
+                ->where('tenant_id', $agent->tenant_id)
+                ->where('id', (int) $data['customerId'])
+                ->where(function ($w) use ($agent): void {
+                    $w->where('assigned_agent_id', $agent->id)
+                        ->orWhere('created_by_agent_id', $agent->id);
+                })
+                ->exists();
+            abort_unless($owned, 404, 'Customer not found.');
+        }
+
         $case = SupportCase::create([
             'tenant_id' => $agent->tenant_id,
             'case_no' => SupportCaseNumbering::next((int) $agent->tenant_id),
+            'customer_id' => $data['customerId'] ?? null,
             'customer_name' => $data['customerName'],
             'customer_phone' => $data['customerPhone'] ?? null,
             'customer_email' => $data['customerEmail'] ?? null,
@@ -194,6 +213,101 @@ class MeSupportCaseController extends ApiController
             'Content-Disposition' => 'inline; filename="'.addslashes((string) $attachment->attachment_name).'"',
             'Cache-Control' => 'private, max-age=60',
         ]);
+    }
+
+    /**
+     * GET /me/customers — search THIS agent's own customers.
+     *
+     * The staff /customers index computes tiers, premium sums and live policy
+     * counts, which is far too heavy for a type-ahead; this returns only what
+     * the picker renders. Scoped to customers assigned to (or created by) the
+     * agent, so the portal form behaves like the staff one without exposing
+     * the whole book.
+     *
+     * @return array<string,mixed>
+     */
+    public function customers(Request $request): array
+    {
+        $agent = $this->currentAgent($request);
+        // `nullable`: the ConvertEmptyStringsToNull middleware turns `?q=` into
+        // null, and the picker sends an empty query when it opens on focus.
+        $request->validate(['q' => ['sometimes', 'nullable', 'string', 'max:120']]);
+
+        $rows = Customer::query()
+            ->where('tenant_id', $agent->tenant_id)
+            ->where(function ($w) use ($agent): void {
+                $w->where('assigned_agent_id', $agent->id)
+                    ->orWhere('created_by_agent_id', $agent->id);
+            })
+            ->when($request->filled('q'), function ($qq) use ($request): void {
+                $like = '%'.$request->string('q')->toString().'%';
+                $qq->where(function ($w) use ($like): void {
+                    $w->where('customer_code', 'like', $like)
+                        ->orWhere('first_name', 'like', $like)
+                        ->orWhere('last_name', 'like', $like)
+                        ->orWhere('nickname', 'like', $like)
+                        ->orWhere('juristic_name', 'like', $like)
+                        ->orWhere('phone', 'like', $like)
+                        ->orWhere('email', 'like', $like);
+                });
+            })
+            ->orderBy('first_name')
+            ->limit(10)
+            ->get(['id', 'customer_code', 'first_name', 'last_name', 'juristic_name', 'phone', 'email']);
+
+        return [
+            'data' => $rows->map(fn (Customer $c): array => [
+                'id' => (string) $c->id,
+                'customerCode' => $c->customer_code,
+                'firstName' => $c->first_name,
+                'lastName' => $c->last_name,
+                'juristicName' => $c->juristic_name,
+                'phone' => $c->phone,
+                'email' => $c->email,
+            ])->all(),
+        ];
+    }
+
+    /**
+     * POST /me/customers — let an agent add a customer from the portal.
+     *
+     * Deliberately minimal (name + contact): the full staff form collects
+     * identity documents and address, which an agent opening a quote request
+     * does not need yet. The row is assigned to the creating agent so it is
+     * immediately searchable above.
+     */
+    public function storeCustomer(Request $request): JsonResponse
+    {
+        $agent = $this->currentAgent($request);
+
+        $data = $request->validate([
+            'firstName' => ['required', 'string', 'max:120'],
+            'lastName' => ['nullable', 'string', 'max:120'],
+            'phone' => ['nullable', 'string', 'max:32'],
+            'email' => ['nullable', 'email', 'max:255'],
+        ]);
+
+        $customer = Customer::create([
+            'tenant_id' => $agent->tenant_id,
+            'customer_code' => CustomerNumbering::next((int) $agent->tenant_id),
+            'customer_type' => 'individual',
+            'first_name' => $data['firstName'],
+            'last_name' => $data['lastName'] ?? '',
+            'phone' => $data['phone'] ?? null,
+            'email' => $data['email'] ?? null,
+            'assigned_agent_id' => $agent->id,
+            'created_by_agent_id' => $agent->id,
+        ]);
+
+        return response()->json(['data' => [
+            'id' => (string) $customer->id,
+            'customerCode' => $customer->customer_code,
+            'firstName' => $customer->first_name,
+            'lastName' => $customer->last_name,
+            'juristicName' => null,
+            'phone' => $customer->phone,
+            'email' => $customer->email,
+        ]], 201);
     }
 
     // ── Internals ────────────────────────────────────────────────────────

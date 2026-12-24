@@ -101,6 +101,9 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     Route::get('me/agent', [MeAgentController::class, 'show']);
     // Agent-portal support cases. Scoped to the agent's OWN cases; agents hold
     // none of the staff support_cases.* permissions by design.
+    // Agent-scoped customer picker for the portal case form (their book only).
+    Route::get('me/customers', [MeSupportCaseController::class, 'customers']);
+    Route::post('me/customers', [MeSupportCaseController::class, 'storeCustomer']);
     Route::get('me/support-cases', [MeSupportCaseController::class, 'index']);
     Route::post('me/support-cases', [MeSupportCaseController::class, 'store']);
     Route::get('me/support-cases/{supportCase}', [MeSupportCaseController::class, 'show']);
