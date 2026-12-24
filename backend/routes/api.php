@@ -130,6 +130,7 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     Route::get('me/agent/downline', [MeAgentController::class, 'downline']);
     Route::get('me/agent/relations', [MeAgentController::class, 'relations']);
     Route::get('me/agent/earnings', [MeAgentController::class, 'earnings']);
+    Route::get('me/agent/commission-detail', [MeAgentController::class, 'commissionDetail']);
     // Read-only, agent-scoped follow-up (งานค้าง) tracker — own policies only.
     Route::get('me/agent/follow-ups', [AgentFollowUpController::class, 'index']);
     // Read-only policy detail — own policies only (404 for others).

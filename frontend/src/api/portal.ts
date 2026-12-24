@@ -237,6 +237,16 @@ export function fetchEarnings() {
   return api.get<EarningsResponse>('me/agent/earnings')
 }
 
+// รายได้ แบบ ledger เต็ม (เหมือนหน้า internal) — same AgentCommissionResponse
+// shape as the back-office agents/{code}/commission-detail, scoped to the
+// signed-in agent by the server. Powers the internal-style ค่าคอม ledger on
+// the portal earnings page.
+export type { AgentCommissionResponse, AgentCommissionLedgerRow } from './mgm'
+
+export function fetchMyCommissionDetail() {
+  return api.get<import('./mgm').AgentCommissionResponse>('me/agent/commission-detail')
+}
+
 export function myStatementPath(batchId: string, doc?: 'direct' | 'referral'): string {
   return `me/agent/payouts/${batchId}/statement${doc ? '/' + doc : ''}`
 }

@@ -575,6 +575,26 @@ class MeAgentController extends ApiController
      * to one. Approved-status enforcement lives on the login path
      * (via users.active); once logged in the portal is available.
      */
+    /**
+     * GET /me/agent/commission-detail — the signed-in agent's own commission
+     * ledger, in the SAME shape as the back-office agents/{code}/commission-detail.
+     *
+     * Delegates to AgentCommissionController@show with the agent's own code, so
+     * the portal renders the identical internal-style ledger (stream totals +
+     * ฐาน×เรท + tier + per-installment rows) with zero query duplication. The
+     * delegate scopes everything by the authenticated user's tenant and we pass
+     * only the caller's OWN agent_code, so an agent can never read another's.
+     */
+    public function commissionDetail(
+        Request $request,
+        AgentCommissionController $delegate,
+        CommissionPayoutService $payouts,
+    ): JsonResponse {
+        $agent = $this->currentAgent($request);
+
+        return $delegate->show($request, (string) $agent->agent_code, $payouts);
+    }
+
     private function currentAgent(Request $request): Agent
     {
         $agentId = $request->user()->agent_id;
