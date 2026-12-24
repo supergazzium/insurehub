@@ -1,6 +1,8 @@
 # Support Case — Flow & Build Spec
 
-> **Status:** Draft for review. No code written yet.
+> **Status:** IMPLEMENTED (Phases 0-7 complete, 2026-12-23). Kept as the
+> reference for how the module is meant to work; §8 records the bugs the
+> rebuild replaced. Deviations found during implementation are noted inline.
 > **Date:** 2026-12-23
 > **Module:** `agent-support` (`/insurehub/support`)
 > **Supersedes:** the current mock-data implementation in
@@ -476,6 +478,36 @@ prefill in the wizard.
 
 **Phase 7 — cleanup**
 Execute §7 delete list · un-hide the module · add RBAC permissions.
+
+---
+
+## 11. Deviations from this spec, found while building
+
+1. **`mail_attachments` already existed** (§4.4 said to create it). It was
+   outbound-only — Zoho handles, not bytes — so Phase 1 extended it instead,
+   relaxing `store_name` / `attachment_path` to nullable for inbound rows.
+2. **`useQuotation.ts` was NOT deleted** (§7 said to). `useQuotationPdf` →
+   `useRenewalNoticePdf` → `useRenewalActions` → RenewalDetail.vue is live
+   renewal code that uses its `Quotation` types. Only the dead DeepSeek
+   extraction half was stripped.
+3. **`/ops` route redirects rather than 404s**, so bookmarks land on the
+   real `/agents/approvals`.
+4. **Permissions needed granting, not just cataloguing.** `sales_support`
+   and `operations` had no `support_cases.*` permission, so the roles whose
+   job this module is would have hit 403 everywhere.
+5. **A lightweight `/support-cases/assignable-users` endpoint was needed** —
+   `/admin/users` is gated behind `admin.users`, which support staff lack, so
+   the owner dropdown would have been empty.
+6. **Agents report outcomes through a separate portal controller**, not the
+   staff `transition` endpoint, since agents hold none of the staff
+   permissions. Only won/lost, only from `sent_to_agent`.
+
+Bugs found and fixed in passing (beyond the §8 list): `fresh()` called
+`load()` then `refresh()`, which discarded eager-loaded relations and
+shipped empty `events`/`insurers` arrays; `reportOutcome` read
+`$data['note']` unguarded, 500-ing when the field was omitted; and
+`modules.ts` carried a stale `routeName`, which would have broken nav
+highlighting for the rebuilt page.
 
 ---
 

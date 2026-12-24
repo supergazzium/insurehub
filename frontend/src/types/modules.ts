@@ -371,37 +371,18 @@ export const MODULES: ModuleDef[] = [
     key: 'agent-support',
     number: 15,
     routePath: '/support',
-    routeName: 'agent-support',
+    // Must match the actual route name, or AppLayout's nav highlighting and
+    // ModulePlaceholder's lookup silently miss this module.
+    routeName: 'support-cases',
     icon: 'pi pi-headphones',
     i18nKey: 'agentSupport',
     group: 'support',
-    // Hidden pending the Support Case rebuild — see docs/support-case-spec.md.
-    // The page runs on mock data but sends REAL email via the Zoho proxy, so
-    // it must not be reachable until cases are DB-backed (spec §8 bug A2).
-    navHidden: true,
+    permission: 'support_cases.view',
     functions: [
-      'แดชบอร์ดติดตามเคสที่ค้างในทุกขั้นตอนของกรมธรรม์',
-      'การ์ดสรุป: รอใบเสนอราคา / SLA เสี่ยง / ต้องดำเนินการ / ปิดในเดือนนี้',
-      'คิวเคสสดพร้อมตัวกรองสถานะและค้นหาด่วน',
-      'แผงรายละเอียดเคสพร้อม timeline + อัปโหลดเอกสาร + บันทึก',
-    ],
-  },
-  {
-    key: 'agent-operation-support',
-    number: 16,
-    routePath: '/ops',
-    routeName: 'agent-operation-support',
-    icon: 'pi pi-sliders-h',
-    i18nKey: 'agentOperationSupport',
-    group: 'support',
-    // Hidden: duplicates the real, API-backed /agents/approvals with mock data
-    // whose approve/reject only mutate a local array. See spec §7.
-    navHidden: true,
-    functions: [
-      'แดชบอร์ดทีมหลังบ้าน: ตัวแทนรอตรวจสอบ / ใบอนุญาตหมดอายุ / อัปเดตจากบริษัทประกัน',
-      'คิวอนุมัติตัวแทนพร้อมตรวจเอกสารและอนุมัติเร็ว',
-      'คอนโซลข้อมูลกลาง: บริษัทประกัน / เรท / กฎค่าคอมฯ / audit log',
-      'การแจ้งเตือนระบบ: sync error, API drop',
+      'คิวเคสขอใบเสนอราคา เรียงงานที่ยังไม่มอบหมาย/ใกล้ครบกำหนดก่อน',
+      'มอบหมายผู้รับผิดชอบ + กำหนดงานถัดไปพร้อมวันครบกำหนด',
+      'ส่งอีเมลขอใบเสนอราคาหลายบริษัท และรับไฟล์ PDF ที่ตอบกลับอัตโนมัติ',
+      'ส่งต่อใบเสนอราคาให้ตัวแทน แล้วสร้างกรมธรรม์ต่อเมื่อลูกค้าตกลง',
     ],
   },
   // ── Phase 5 — Quotation module. Visible to admin/staff + agents ────────
