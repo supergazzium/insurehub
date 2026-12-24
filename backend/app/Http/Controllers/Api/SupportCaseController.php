@@ -786,29 +786,57 @@ class SupportCaseController extends ApiController
         Gate::authorize('support_cases.view');
         $this->assertTenant($request, $supportCase);
 
-        $messageIds = MailThread::query()
+        // Map each message id to the carrier + date on its thread, so a file
+        // can say WHICH insurer it came from without a second query per row.
+        $threads = MailThread::query()
             ->where('support_case_id', $supportCase->id)
-            ->with('messages:id,mail_thread_id')
-            ->get()
-            ->flatMap(fn (MailThread $t) => $t->messages->pluck('id'))
-            ->all();
+            ->with(['carrier:id,code,name', 'messages:id,mail_thread_id,direction,sent_at,received_at'])
+            ->get();
+
+        $context = [];
+        foreach ($threads as $t) {
+            foreach ($t->messages as $m) {
+                $context[(int) $m->id] = [
+                    'carrierCode' => $t->carrier?->code,
+                    'carrierName' => $t->carrier?->name,
+                    // Inbound files are dated by receipt, outbound by send.
+                    'dateAt' => ($m->direction === 'inbound' ? $m->received_at : $m->sent_at)
+                        ?->toIso8601String(),
+                ];
+            }
+        }
+
+        $wonId = $supportCase->won_attachment_id !== null
+            ? (int) $supportCase->won_attachment_id
+            : null;
 
         $rows = MailAttachment::query()
             ->where('tenant_id', $supportCase->tenant_id)
-            ->whereIn('mail_message_id', $messageIds)
+            ->whereIn('mail_message_id', array_keys($context))
             ->whereNotNull('stored_path')
             ->whereNotNull('downloaded_at')
             ->orderByDesc('id')
             ->get();
 
         return [
-            'data' => $rows->map(fn (MailAttachment $a): array => [
-                'id' => (string) $a->id,
-                'name' => $a->attachment_name,
-                'sizeBytes' => $a->size_bytes,
-                'mimeType' => $a->mime_type,
-                'direction' => $a->direction,
-            ])->all(),
+            'data' => $rows->map(function (MailAttachment $a) use ($context, $wonId): array {
+                $ctx = $context[(int) $a->mail_message_id] ?? [];
+
+                return [
+                    'id' => (string) $a->id,
+                    'name' => $a->attachment_name,
+                    'sizeBytes' => $a->size_bytes,
+                    'mimeType' => $a->mime_type,
+                    'direction' => $a->direction,
+                    // Which insurer this document belongs to (null for files not
+                    // tied to a carrier thread).
+                    'carrierCode' => $ctx['carrierCode'] ?? null,
+                    'carrierName' => $ctx['carrierName'] ?? null,
+                    'dateAt' => $ctx['dateAt'] ?? null,
+                    // The quotation the customer chose, marked when the case was won.
+                    'isWon' => $wonId !== null && (int) $a->id === $wonId,
+                ];
+            })->all(),
         ];
     }
 

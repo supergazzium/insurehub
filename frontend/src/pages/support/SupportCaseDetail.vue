@@ -10,6 +10,7 @@ import { ref, computed, onMounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import DateInput from '../../components/DateInput.vue'
 import CaseMailPanel from './CaseMailPanel.vue'
+import CaseDocuments from './CaseDocuments.vue'
 import AgentPicker from '../../components/AgentPicker.vue'
 import CarrierChipPicker from '../../components/CarrierChipPicker.vue'
 import { fetchCarrierList, type CarrierListRow } from '../../api/carriers'
@@ -38,6 +39,9 @@ import {
 const route = useRoute()
 const router = useRouter()
 const caseId = computed(() => String(route.params.id))
+/** Bumped whenever case data changes, so the documents list refetches
+ *  after a reply PDF is ingested or a forward is sent. */
+const docsReloadKey = ref(0)
 
 const row = ref<SupportCaseRow | null>(null)
 const owners = ref<AssignableUser[]>([])
@@ -778,7 +782,13 @@ function eventSummary(ev: SupportCaseEventRow): string {
           </section>
 
           <!-- Mail: ask insurers, read replies, forward the PDF. -->
-          <CaseMailPanel :case-row="row" @case-updated="(r) => (row = r)" />
+          <CaseMailPanel
+            :case-row="row"
+            @case-updated="(r) => { row = r; docsReloadKey++ }"
+          />
+
+          <!-- Every PDF/file on the case, in one place. -->
+          <CaseDocuments :case-id="caseId" :reload-key="docsReloadKey" />
 
           <!-- Timeline -->
           <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">

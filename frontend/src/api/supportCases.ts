@@ -585,6 +585,14 @@ export interface CaseFile {
   sizeBytes: number | null
   mimeType: string | null
   direction: 'inbound' | 'outbound'
+  /** Which insurer the document came from / was sent to (null if not tied to
+   *  a carrier thread). */
+  carrierCode?: string | null
+  carrierName?: string | null
+  /** Received date for inbound, sent date for outbound. */
+  dateAt?: string | null
+  /** The quotation the customer chose when the case was won. */
+  isWon?: boolean
 }
 
 /** Files already stored on the case, so the composer can re-attach one. */
