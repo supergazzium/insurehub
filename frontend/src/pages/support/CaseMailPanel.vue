@@ -701,32 +701,16 @@ const canForward = computed(() => forwardable.value.length > 0)
       {{ error }}
     </div>
 
-    <!-- Per-insurer rows: ask, or see where the reply stands. -->
-    <ul class="divide-y divide-slate-100">
-      <li
-        v-for="ins in caseRow.insurers ?? []"
-        :key="ins.id"
-        class="flex flex-wrap items-center gap-2 px-4 py-3"
-      >
-        <div class="min-w-0 flex-1">
-          <span class="cursor-help font-medium text-slate-800" :title="ins.carrierName">{{ ins.carrierCode }}</span>
-          <span class="ml-1 text-xs text-slate-400">{{ ins.carrierName }}</span>
-        </div>
-        <button
-          type="button"
-          :disabled="busy"
-          class="rounded-lg bg-white px-3 py-1.5 text-xs text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50 disabled:opacity-50"
-          :data-testid="`ask-${ins.carrierCode}`"
-          @click="openAsk(ins)"
-        >
-          <i class="pi pi-envelope mr-1 text-[10px]" />
-          {{ ins.askedAt ? 'ส่งอีเมลอีกครั้ง' : 'ส่งอีเมลขอราคา' }}
-        </button>
-      </li>
-      <li v-if="!(caseRow.insurers ?? []).length" class="px-4 py-6 text-center text-sm text-slate-400">
-        ยังไม่ได้เลือกบริษัทประกัน — แก้ไขได้ในหน้าเคส
-      </li>
-    </ul>
+    <!-- The carrier list and per-carrier reply state live in the table on the
+         case page; here we only need the one send action in the header above.
+         The empty state is the only case where that action is hidden. -->
+    <p
+      v-if="!selectableInsurers.length"
+      class="px-4 py-6 text-center text-sm text-slate-400"
+      data-testid="no-insurers"
+    >
+      ยังไม่ได้เลือกบริษัทประกัน — แก้ไขได้ในหน้าเคส
+    </p>
 
     <!-- Threads -->
     <div class="border-t border-slate-100">
