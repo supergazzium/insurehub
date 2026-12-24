@@ -99,6 +99,10 @@ const showSchedule = ref(false)
 const showTemplatePicker = ref(false)
 const showCc = ref(false)
 const showAttachments = ref(false)
+/** Per-carrier recipient config is the rare case — defaults are correct for
+ *  nearly every send — so it collapses behind a toggle instead of rendering
+ *  seven expanded blocks ahead of the message. */
+const showRecipientConfig = ref(false)
 const askTemplateId = ref<string>('')
 /** Insurers selected for THIS send. Multi-carrier is the point of the desk —
  *  shopping one quotation across several companies. */
@@ -208,6 +212,7 @@ function openAsk(insurer: SupportCaseInsurerRow | null): void {
   showTemplatePicker.value = false
   showCc.value = false
   showAttachments.value = false
+  showRecipientConfig.value = false
   error.value = null
 
   const targets = insurer
@@ -307,6 +312,11 @@ const askValid = computed(
     chosenInsurers.value.length > 0 &&
     insurersWithoutRecipients.value.length === 0 &&
     askForm.value.subject.trim() !== '',
+)
+
+/** The template currently driving subject + body, for the badge. */
+const activeTemplate = computed(() =>
+  templatesStore.templates.find((t: EmailTemplate) => t.id === askTemplateId.value) ?? null,
 )
 
 /** Re-render the template per carrier so {{carrierName}} is right for each. */
@@ -418,6 +428,28 @@ async function saveGroup(insurer: SupportCaseInsurerRow): Promise<void> {
   } finally {
     busy.value = false
   }
+}
+
+/**
+ * Grow a textarea to fit its content, so an email body isn't read through a
+ * 8-row porthole. Capped so a very long body still leaves the send button
+ * reachable without a long scroll.
+ */
+function autoGrow(e: Event): void {
+  const el = e.target as HTMLTextAreaElement
+  el.style.height = 'auto'
+  el.style.height = Math.min(el.scrollHeight, 520) + 'px'
+}
+
+/** Size a textarea on first render too — v-model alone won't fire `input`.
+ *  Typed loosely because Vue's VNodeRef passes a ComponentPublicInstance too. */
+function autoGrowEl(el: unknown): void {
+  const ta = el as HTMLTextAreaElement | null
+  if (!ta || typeof ta.scrollHeight !== 'number') return
+  void nextTick(() => {
+    ta.style.height = 'auto'
+    ta.style.height = Math.min(ta.scrollHeight, 520) + 'px'
+  })
 }
 
 // ── Template editor ──────────────────────────────────────────────────────
@@ -777,6 +809,147 @@ const canForward = computed(() => forwardable.value.length > 0)
       </template>
     </div>
 
+    <!-- ── Template editor ──────────────────────────────────────────────
+         In-page rather than a modal, and placed ABOVE the composer: it has a
+         live preview rendered against the open case, which a modal would hide
+         behind itself. The indigo surface marks it as a different mode — you
+         are editing a reusable template, not writing this one email. -->
+    <section
+      v-if="showEditor"
+      ref="editorPanel"
+      class="border-y-2 border-indigo-300 bg-indigo-50 p-4"
+      data-testid="template-editor"
+    >
+      <div class="mb-1 flex items-center justify-between">
+        <h3 class="flex items-center gap-2 text-sm font-semibold text-indigo-900">
+          <span class="rounded bg-indigo-200 px-1.5 py-0.5 text-[10px] font-medium text-indigo-900">
+            แม่แบบ
+          </span>
+          {{ editorIsNew ? 'สร้างแม่แบบอีเมล' : 'แก้ไขแม่แบบ' }}
+          <span
+            v-if="!editorIsNew && editorId === askTemplateId"
+            class="ml-1 rounded bg-brand-100 px-1.5 text-[10px] text-brand-700"
+          >กำลังใช้อยู่</span>
+          <span v-if="editorIsBuiltIn" class="ml-1 rounded bg-slate-200 px-1.5 text-[10px] text-slate-600">
+            แม่แบบระบบ
+          </span>
+        </h3>
+        <button
+          type="button"
+          class="text-xs text-slate-500 hover:text-slate-700"
+          @click="showEditor = false"
+        ><i class="pi pi-times text-[10px]" /> ปิด</button>
+      </div>
+
+      <p class="mt-0.5 text-xs text-indigo-700">
+        แม่แบบใช้ซ้ำได้กับทุกเคส — การแก้ที่นี่มีผลกับอีเมลฉบับต่อ ๆ ไปด้วย
+      </p>
+
+      <label class="mt-3 block text-xs font-medium text-slate-500">
+        ชื่อแม่แบบ <span class="text-rose-500">*</span>
+      </label>
+      <input
+        v-model="editorForm.label"
+        type="text"
+        placeholder="เช่น ขอราคา ประกันรถยนต์"
+        class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+        data-testid="editor-label"
+      />
+
+      <label class="mt-3 block text-xs font-medium text-slate-500">
+        หัวข้อ <span class="text-rose-500">*</span>
+      </label>
+      <input
+        ref="editorSubjectRef"
+        v-model="editorForm.subject"
+        type="text"
+        class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs focus:border-brand-400 focus:outline-none"
+        data-testid="editor-subject"
+        @focus="editorFocus = 'subject'"
+      />
+      <p class="mt-1 text-[11px] text-slate-400">
+        แนะนำให้มี <code>{{ caseIdToken }}</code> ในหัวข้อ — ระบบใช้เลขเคสจับคู่อีเมลตอบกลับอัตโนมัติ
+        (ถ้าไม่ใส่ ระบบจะเติมให้ท้ายหัวข้อ)
+      </p>
+
+      <label class="mt-3 block text-xs font-medium text-slate-500">เนื้อหา (HTML)</label>
+      <textarea
+        ref="editorBodyRef"
+        v-model="editorForm.body"
+        rows="6"
+        class="mt-1 w-full resize-y overflow-hidden rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs focus:border-brand-400 focus:outline-none"
+        data-testid="editor-body"
+        @focus="editorFocus = 'body'"
+        @input="autoGrow"
+      />
+
+      <!-- Variable palette — inserts at the caret of the last-focused field. -->
+      <div class="mt-2">
+        <div class="mb-1 text-[11px] text-slate-500">
+          แทรกตัวแปร (คลิกเพื่อใส่ใน{{ editorFocus === 'subject' ? 'หัวข้อ' : 'เนื้อหา' }})
+        </div>
+        <div class="flex flex-wrap gap-1">
+          <button
+            v-for="v in TEMPLATE_VARIABLES"
+            :key="v.name"
+            type="button"
+            class="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-600 hover:border-brand-300 hover:text-brand-700"
+            :data-testid="`var-${v.name}`"
+            @click="insertVariable(v.name)"
+          >
+            {{ v.label }}
+          </button>
+        </div>
+      </div>
+
+      <!-- Preview against THIS case, so variables are checked with real data. -->
+      <div class="mt-3 rounded-lg border border-slate-200 bg-white p-3">
+        <div class="mb-1 text-[11px] font-medium text-slate-500">ตัวอย่างจากเคสนี้</div>
+        <div class="text-xs font-medium text-slate-800">{{ editorPreview.subject || '—' }}</div>
+        <!-- eslint-disable-next-line vue/no-v-html -->
+        <div class="prose prose-sm mt-1 max-w-none text-xs text-slate-600" v-html="editorPreview.body" />
+      </div>
+
+      <div class="mt-3 flex flex-wrap items-center justify-end gap-2">
+        <template v-if="confirmDeleteId">
+          <span class="mr-auto text-xs text-rose-700">ยืนยันลบแม่แบบนี้?</span>
+          <button
+            type="button"
+            class="rounded-lg px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
+            @click="confirmDeleteId = null"
+          >ยกเลิก</button>
+          <button
+            type="button"
+            :disabled="busy"
+            class="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-40"
+            data-testid="confirm-delete-template"
+            @click="deleteTemplate"
+          >ลบ</button>
+        </template>
+        <template v-else>
+          <button
+            v-if="!editorIsNew && !editorIsBuiltIn"
+            type="button"
+            class="mr-auto text-xs text-rose-600 hover:underline"
+            data-testid="delete-template"
+            @click="confirmDeleteId = editorId"
+          ><i class="pi pi-trash mr-0.5 text-[10px]" />ลบแม่แบบ</button>
+          <span v-else-if="editorIsBuiltIn" class="mr-auto text-[11px] text-slate-400">
+            แม่แบบระบบ แก้ไขได้ แต่ลบไม่ได้
+          </span>
+          <button
+            type="button"
+            :disabled="busy || !editorValid"
+            class="rounded-lg bg-brand-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-40"
+            data-testid="save-template"
+            @click="saveTemplate"
+          >
+            <i v-if="busy" class="pi pi-spin pi-spinner mr-1 text-[10px]" />
+            บันทึก
+          </button>
+        </template>
+      </div>
+    </section>
     <!-- ── Ask: in-page composer (was a modal overlay) ──────────────── -->
     <section
       v-if="showAsk"
@@ -802,60 +975,87 @@ const canForward = computed(() => forwardable.value.length > 0)
           การตอบกลับจะเข้าเคสนี้อัตโนมัติ พร้อมไฟล์แนบที่บริษัทส่งมา
         </p>
 
-        <!-- Template picker — opt-in, since the right template is usually
-             already applied on open. -->
-        <div v-if="showTemplatePicker || !askTemplateId" class="mt-4">
-        <label class="block text-xs font-medium text-slate-500">แม่แบบอีเมล</label>
-        <select
-          :value="askTemplateId"
-          class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
-          data-testid="ask-template"
-          @change="applyTemplate(($event.target as HTMLSelectElement).value)"
-        >
-          <option value="">— ร่างเอง (ไม่ใช้แม่แบบ) —</option>
-          <option v-for="t in templatesStore.templates" :key="t.id" :value="t.id">
-            {{ t.label }}
-          </option>
-        </select>
-        <div class="mt-1 flex flex-wrap items-center gap-3 text-xs">
+        <!-- Template leads: it is the first decision and it rewrites subject
+             AND body, so it reads as a control, not a caption. -->
+        <label class="mt-4 block text-xs font-medium text-slate-500">แม่แบบอีเมล</label>
+        <div class="mt-1 flex flex-wrap items-center gap-2">
+          <select
+            :value="askTemplateId"
+            class="min-w-[16rem] flex-1 rounded-lg border-2 border-brand-200 bg-white px-3 py-2 text-sm font-medium text-slate-800 focus:border-brand-400 focus:outline-none"
+            data-testid="ask-template"
+            @change="applyTemplate(($event.target as HTMLSelectElement).value)"
+          >
+            <option value="">— ร่างเอง (ไม่ใช้แม่แบบ) —</option>
+            <option v-for="t in templatesStore.templates" :key="t.id" :value="t.id">
+              {{ t.label }}
+            </option>
+          </select>
           <button
             v-if="askTemplateId"
             type="button"
-            class="text-brand-600 hover:underline"
+            class="rounded-lg px-2 py-1.5 text-xs text-brand-600 hover:bg-brand-50"
             data-testid="edit-template"
             @click="openEditor(askTemplateId)"
-          ><i class="pi pi-pencil mr-0.5 text-[10px]" />แก้ไขแม่แบบนี้</button>
+          ><i class="pi pi-pencil mr-0.5 text-[10px]" />แก้ไข</button>
           <button
             type="button"
-            class="text-brand-600 hover:underline"
+            class="rounded-lg px-2 py-1.5 text-xs text-brand-600 hover:bg-brand-50"
             data-testid="new-template"
             @click="openEditor(null)"
-          ><i class="pi pi-plus mr-0.5 text-[10px]" />สร้างแม่แบบใหม่</button>
-          <span v-if="!templatesStore.templates.length" class="text-amber-600">
-            ยังไม่มีแม่แบบในระบบ
-          </span>
+          ><i class="pi pi-plus mr-0.5 text-[10px]" />สร้างใหม่</button>
         </div>
-        </div>
-        <!-- Collapsed state: name the active template, offer to change it. -->
-        <div v-if="!showTemplatePicker && askTemplateId" class="mt-4 flex items-center gap-2 text-xs">
-          <i class="pi pi-file text-slate-400" />
-          <span class="text-slate-600">
-            {{ templatesStore.templates.find((t) => t.id === askTemplateId)?.label ?? 'แม่แบบ' }}
-          </span>
+        <p v-if="!templatesStore.templates.length" class="mt-1 text-xs text-amber-600">
+          ยังไม่มีแม่แบบในระบบ — กด "สร้างใหม่"
+        </p>
+
+        <!-- Recipients collapse to chips. Expanding every carrier's groups put
+             ~1,700px of configuration ahead of the message; the defaults are
+             right for nearly every send, so the detail hides behind a toggle. -->
+        <div class="mt-3 flex flex-wrap items-baseline justify-between gap-2">
+          <label class="text-xs font-medium text-slate-500">
+            บริษัทที่จะส่ง <span class="text-rose-500">*</span>
+          </label>
           <button
             type="button"
-            class="text-brand-600 hover:underline"
-            data-testid="change-template"
-            @click="showTemplatePicker = true"
-          >เปลี่ยน</button>
+            class="text-xs text-brand-600 hover:underline"
+            data-testid="toggle-recipient-config"
+            @click="showRecipientConfig = !showRecipientConfig"
+          >
+            <i :class="['mr-0.5 text-[10px]', showRecipientConfig ? 'pi pi-chevron-up' : 'pi pi-cog']" />
+            {{ showRecipientConfig ? 'ซ่อนการตั้งค่าอีเมล' : 'ตั้งค่าอีเมลรายบริษัท' }}
+          </button>
         </div>
 
-        <!-- One block per insurer: tick the carriers to ask, then tick which of
-             THEIR contact groups receive it. Each carrier gets its own thread. -->
-        <label class="mt-3 block text-xs font-medium text-slate-500">
-          บริษัทที่จะส่ง <span class="text-rose-500">*</span>
-        </label>
-        <div class="mt-1 space-y-2" data-testid="ask-insurers">
+        <!-- Collapsed: one chip per carrier, toggled by clicking. -->
+        <div v-if="!showRecipientConfig" class="mt-1">
+          <div
+            class="flex min-h-[2.5rem] flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5"
+            data-testid="ask-insurer-chips"
+          >
+            <button
+              v-for="ins in selectableInsurers"
+              :key="ins.id"
+              type="button"
+              :title="ins.carrierName"
+              :class="['inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium transition',
+                askInsurerIds.has(ins.id)
+                  ? 'bg-brand-100 text-brand-800'
+                  : 'bg-slate-100 text-slate-400 line-through']"
+              :data-testid="`ask-insurer-${ins.carrierCode}`"
+              @click="toggleAskInsurer(ins.id)"
+            >
+              <i :class="['text-[9px]', askInsurerIds.has(ins.id) ? 'pi pi-check' : 'pi pi-times']" />
+              {{ ins.carrierCode }}
+            </button>
+          </div>
+          <p class="mt-1 text-xs text-slate-500">
+            {{ chosenInsurers.length }} บริษัท · {{ totalRecipientCount }} อีเมล
+            <span class="text-slate-400">— คลิกชื่อย่อเพื่อเลือก/ยกเลิก</span>
+          </p>
+        </div>
+
+        <!-- Expanded: the original per-carrier group configuration. -->
+        <div v-else class="mt-1 space-y-2" data-testid="ask-insurers">
           <div
             v-for="ins in selectableInsurers"
             :key="ins.id"
@@ -866,7 +1066,6 @@ const canForward = computed(() => forwardable.value.length > 0)
               <input
                 type="checkbox"
                 :checked="askInsurerIds.has(ins.id)"
-                :data-testid="`ask-insurer-${ins.carrierCode}`"
                 @change="toggleAskInsurer(ins.id)"
               />
               <span class="cursor-help font-medium text-slate-800" :title="ins.carrierName">{{ ins.carrierCode }}</span>
@@ -901,8 +1100,6 @@ const canForward = computed(() => forwardable.value.length > 0)
                 ยังไม่มีกลุ่มอีเมลของ {{ ins.carrierCode }} — เพิ่มด้านล่าง หรือพิมพ์เอง
               </p>
 
-              <!-- Add a department group for this carrier. Insurers route
-                   different products to different departments. -->
               <div class="mt-1.5 pl-6">
                 <button
                   v-if="addingGroupFor !== ins.id"
@@ -922,14 +1119,12 @@ const canForward = computed(() => forwardable.value.length > 0)
                   >
                     <option v-for="(label, key) in DEPARTMENTS" :key="key" :value="key">{{ label }}</option>
                   </select>
-
                   <label class="mt-1.5 block text-[11px] text-slate-500">ชื่อกลุ่ม</label>
                   <input
                     v-model="groupForm.name"
                     type="text"
                     class="mt-0.5 w-full rounded border border-slate-200 px-2 py-1 text-xs focus:border-brand-400 focus:outline-none"
                   />
-
                   <label class="mt-1.5 block text-[11px] text-slate-500">อีเมล (คั่นด้วย , หรือเว้นวรรค)</label>
                   <input
                     v-model="groupForm.emails"
@@ -938,7 +1133,6 @@ const canForward = computed(() => forwardable.value.length > 0)
                     class="mt-0.5 w-full rounded border border-slate-200 px-2 py-1 text-xs focus:border-brand-400 focus:outline-none"
                     :data-testid="`group-emails-${ins.carrierCode}`"
                   />
-
                   <div class="mt-2 flex gap-2">
                     <button
                       type="button"
@@ -955,6 +1149,7 @@ const canForward = computed(() => forwardable.value.length > 0)
                   </div>
                 </div>
               </div>
+
               <input
                 :value="askExtraTo[ins.id] ?? ''"
                 type="text"
@@ -963,12 +1158,6 @@ const canForward = computed(() => forwardable.value.length > 0)
                 :data-testid="`ask-extra-${ins.carrierCode}`"
                 @input="askExtraTo = { ...askExtraTo, [ins.id]: ($event.target as HTMLInputElement).value }"
               />
-              <p
-                v-if="recipientsFor(ins.id, ins.carrierCode).length"
-                class="mt-1 pl-6 text-[11px] text-slate-500"
-              >
-                → {{ recipientsFor(ins.id, ins.carrierCode).join(', ') }}
-              </p>
             </template>
           </div>
         </div>
@@ -991,9 +1180,20 @@ const canForward = computed(() => forwardable.value.length > 0)
           />
         </div>
 
-        <label class="mt-3 block text-xs font-medium text-slate-500">
-          หัวข้อ <span class="text-rose-500">*</span>
-        </label>
+        <div class="mt-3 flex flex-wrap items-baseline justify-between gap-2">
+          <label class="text-xs font-medium text-slate-500">
+            หัวข้อ <span class="text-rose-500">*</span>
+          </label>
+          <!-- Which template produced this text, visible while writing. -->
+          <span
+            v-if="activeTemplate"
+            class="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2 py-0.5 text-[11px] text-brand-700 ring-1 ring-brand-200"
+            data-testid="active-template-badge"
+          >
+            <i class="pi pi-file text-[9px]" />ใช้แม่แบบ: {{ activeTemplate.label }}
+          </span>
+          <span v-else class="text-[11px] text-slate-400">ร่างเอง</span>
+        </div>
         <input
           v-model="askForm.subject"
           type="text"
@@ -1002,9 +1202,12 @@ const canForward = computed(() => forwardable.value.length > 0)
 
         <label class="mt-3 block text-xs font-medium text-slate-500">เนื้อหา (HTML)</label>
         <textarea
+          :ref="autoGrowEl"
           v-model="askForm.body"
-          rows="8"
-          class="mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs focus:border-brand-400 focus:outline-none"
+          rows="6"
+          class="mt-1 w-full resize-y overflow-hidden rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs focus:border-brand-400 focus:outline-none"
+          data-testid="ask-body"
+          @input="autoGrow"
         />
 
         <!-- Secondary controls: one icon row instead of four open panels.
@@ -1131,131 +1334,6 @@ const canForward = computed(() => forwardable.value.length > 0)
       </div>
     </section>
 
-    <!-- ── Template editor (in-page, same style as the composers) ───── -->
-    <section
-      v-if="showEditor"
-      ref="editorPanel"
-      class="border-t-2 border-slate-300 bg-slate-50/60 p-4"
-      data-testid="template-editor"
-    >
-      <div class="mb-1 flex items-center justify-between">
-        <h3 class="text-sm font-semibold text-slate-800">
-          {{ editorIsNew ? 'สร้างแม่แบบอีเมล' : 'แก้ไขแม่แบบ' }}
-          <span v-if="editorIsBuiltIn" class="ml-1 rounded bg-slate-200 px-1.5 text-[10px] text-slate-600">
-            แม่แบบระบบ
-          </span>
-        </h3>
-        <button
-          type="button"
-          class="text-xs text-slate-500 hover:text-slate-700"
-          @click="showEditor = false"
-        ><i class="pi pi-times text-[10px]" /> ปิด</button>
-      </div>
-
-      <label class="mt-3 block text-xs font-medium text-slate-500">
-        ชื่อแม่แบบ <span class="text-rose-500">*</span>
-      </label>
-      <input
-        v-model="editorForm.label"
-        type="text"
-        placeholder="เช่น ขอราคา ประกันรถยนต์"
-        class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
-        data-testid="editor-label"
-      />
-
-      <label class="mt-3 block text-xs font-medium text-slate-500">
-        หัวข้อ <span class="text-rose-500">*</span>
-      </label>
-      <input
-        ref="editorSubjectRef"
-        v-model="editorForm.subject"
-        type="text"
-        class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs focus:border-brand-400 focus:outline-none"
-        data-testid="editor-subject"
-        @focus="editorFocus = 'subject'"
-      />
-      <p class="mt-1 text-[11px] text-slate-400">
-        แนะนำให้มี <code>{{ caseIdToken }}</code> ในหัวข้อ — ระบบใช้เลขเคสจับคู่อีเมลตอบกลับอัตโนมัติ
-        (ถ้าไม่ใส่ ระบบจะเติมให้ท้ายหัวข้อ)
-      </p>
-
-      <label class="mt-3 block text-xs font-medium text-slate-500">เนื้อหา (HTML)</label>
-      <textarea
-        ref="editorBodyRef"
-        v-model="editorForm.body"
-        rows="8"
-        class="mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs focus:border-brand-400 focus:outline-none"
-        data-testid="editor-body"
-        @focus="editorFocus = 'body'"
-      />
-
-      <!-- Variable palette — inserts at the caret of the last-focused field. -->
-      <div class="mt-2">
-        <div class="mb-1 text-[11px] text-slate-500">
-          แทรกตัวแปร (คลิกเพื่อใส่ใน{{ editorFocus === 'subject' ? 'หัวข้อ' : 'เนื้อหา' }})
-        </div>
-        <div class="flex flex-wrap gap-1">
-          <button
-            v-for="v in TEMPLATE_VARIABLES"
-            :key="v.name"
-            type="button"
-            class="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-600 hover:border-brand-300 hover:text-brand-700"
-            :data-testid="`var-${v.name}`"
-            @click="insertVariable(v.name)"
-          >
-            {{ v.label }}
-          </button>
-        </div>
-      </div>
-
-      <!-- Preview against THIS case, so variables are checked with real data. -->
-      <div class="mt-3 rounded-lg border border-slate-200 bg-white p-3">
-        <div class="mb-1 text-[11px] font-medium text-slate-500">ตัวอย่างจากเคสนี้</div>
-        <div class="text-xs font-medium text-slate-800">{{ editorPreview.subject || '—' }}</div>
-        <!-- eslint-disable-next-line vue/no-v-html -->
-        <div class="prose prose-sm mt-1 max-w-none text-xs text-slate-600" v-html="editorPreview.body" />
-      </div>
-
-      <div class="mt-3 flex flex-wrap items-center justify-end gap-2">
-        <template v-if="confirmDeleteId">
-          <span class="mr-auto text-xs text-rose-700">ยืนยันลบแม่แบบนี้?</span>
-          <button
-            type="button"
-            class="rounded-lg px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
-            @click="confirmDeleteId = null"
-          >ยกเลิก</button>
-          <button
-            type="button"
-            :disabled="busy"
-            class="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-40"
-            data-testid="confirm-delete-template"
-            @click="deleteTemplate"
-          >ลบ</button>
-        </template>
-        <template v-else>
-          <button
-            v-if="!editorIsNew && !editorIsBuiltIn"
-            type="button"
-            class="mr-auto text-xs text-rose-600 hover:underline"
-            data-testid="delete-template"
-            @click="confirmDeleteId = editorId"
-          ><i class="pi pi-trash mr-0.5 text-[10px]" />ลบแม่แบบ</button>
-          <span v-else-if="editorIsBuiltIn" class="mr-auto text-[11px] text-slate-400">
-            แม่แบบระบบ แก้ไขได้ แต่ลบไม่ได้
-          </span>
-          <button
-            type="button"
-            :disabled="busy || !editorValid"
-            class="rounded-lg bg-brand-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-40"
-            data-testid="save-template"
-            @click="saveTemplate"
-          >
-            <i v-if="busy" class="pi pi-spin pi-spinner mr-1 text-[10px]" />
-            บันทึก
-          </button>
-        </template>
-      </div>
-    </section>
 
     <!-- ── Forward: in-page composer (was a modal overlay) ──────────── -->
     <section
