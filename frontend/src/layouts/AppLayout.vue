@@ -44,12 +44,6 @@ function goToProfile(): void {
   router.push({ name: isAgent.value ? 'portal-profile' : 'user-account' })
 }
 
-/** Top-bar "Settings" target — role-dependent. */
-function goToSettings(): void {
-  userMenuOpen.value = false
-  router.push({ name: isAgent.value ? 'portal-settings' : 'tenant-settings' })
-}
-
 async function doLogout(): Promise<void> {
   userMenuOpen.value = false
   try {
@@ -260,10 +254,8 @@ function closeUserMenu(e: MouseEvent) {
                 @click="goToProfile">
                 <i class="pi pi-user text-slate-400" /> {{ t('topbar.profile') }}
               </button>
-              <button class="w-full px-3 py-2 text-left text-sm hover:bg-slate-50 flex items-center gap-2 text-slate-700"
-                @click="goToSettings">
-                <i class="pi pi-cog text-slate-400" /> {{ t('topbar.settings') }}
-              </button>
+              <!-- Settings lives in the left sidebar (tenant-settings / portal-settings);
+                   the duplicate profile-menu entry was removed. -->
               <div class="border-t border-slate-100 my-1" />
               <button class="w-full px-3 py-2 text-left text-sm hover:bg-slate-50 flex items-center gap-2 text-rose-600"
                 @click="doLogout">

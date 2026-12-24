@@ -754,11 +754,14 @@ function typeBadge(insureType: string): string {
       <div v-else class="text-slate-500 text-sm">กำลังโหลด…</div>
       <div class="flex items-center gap-2">
         <button v-if="carrier && canEdit && !editing" type="button" class="px-3 py-1.5 rounded-lg text-sm bg-brand-600 text-white hover:bg-brand-700 flex items-center gap-1.5" @click="beginEdit"><i class="pi pi-pencil text-xs" /> แก้ไข</button>
-        <button v-else-if="editing" type="button" class="px-3 py-1.5 rounded-lg text-sm border border-emerald-300 text-emerald-700 hover:bg-emerald-50 flex items-center gap-1.5" @click="endEdit"><i class="pi pi-check text-xs" /> เสร็จสิ้น</button>
+        <!-- Fields auto-save on blur/Enter (per-field PATCH); this button only
+             exits edit mode, so it reads "เสร็จ (บันทึกอัตโนมัติ)" not "บันทึก". -->
+        <button v-else-if="editing" type="button" class="px-3 py-1.5 rounded-lg text-sm border border-emerald-300 text-emerald-700 hover:bg-emerald-50 flex items-center gap-1.5" @click="endEdit"><i class="pi pi-check text-xs" /> เสร็จ (บันทึกอัตโนมัติ)</button>
         <button type="button" class="px-3 py-1.5 rounded-lg text-sm text-slate-600 hover:bg-slate-100 flex items-center gap-1.5" @click="goBack()"><i class="pi pi-arrow-left text-xs" /> กลับ</button>
       </div>
     </header>
       <div v-if="carrier && !editing" class="text-xs rounded-lg px-3 py-2" :class="canEdit ? 'bg-slate-50 text-slate-500' : 'bg-amber-50 text-amber-700'"><i class="pi pi-eye mr-1" />{{ canEdit ? 'โหมดดูข้อมูล — กด "แก้ไข" เพื่อปรับข้อมูล' : 'คุณมีสิทธิ์ดูข้อมูลเท่านั้น' }}</div>
+      <div v-else-if="carrier && editing && canEdit" class="text-xs rounded-lg px-3 py-2 bg-emerald-50 text-emerald-700"><i class="pi pi-info-circle mr-1" />โหมดแก้ไข — แต่ละช่องบันทึกอัตโนมัติเมื่อคลิกออกจากช่อง ไม่ต้องกดบันทึก</div>
 
       <div v-if="errorMsg" class="p-4 bg-rose-50 border border-rose-200 rounded-lg text-rose-700 text-sm">
         {{ errorMsg }}
@@ -793,6 +796,8 @@ function typeBadge(insureType: string): string {
               <EditableField :readonly="!editing" entity="carriers" :id="carrier.id" field="email" :value="carrier.email" @update="v => apply('email', v)" /></div>
             <div class="md:col-span-2"><div class="text-xs text-slate-400">Website</div>
               <EditableField :readonly="!editing" entity="carriers" :id="carrier.id" field="website" :value="carrier.website" @update="v => apply('website', v)" /></div>
+            <div class="col-span-2 md:col-span-4"><div class="text-xs text-slate-400">ที่อยู่ <span class="text-slate-300">· ใช้ในข้อมูลหัก ณ ที่จ่าย</span></div>
+              <EditableField :readonly="!editing" entity="carriers" :id="carrier.id" field="address" type="textarea" :value="carrier.address" @update="v => apply('address', v)" /></div>
             <div><div class="text-xs text-slate-400">Products</div><div class="font-medium text-slate-900">{{ carrier.productCount.toLocaleString() }}</div></div>
             <div><div class="text-xs text-slate-400">Status</div>
               <div class="flex items-center gap-2">

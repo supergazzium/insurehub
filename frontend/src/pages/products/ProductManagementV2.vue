@@ -101,36 +101,46 @@ const carrierOptions = computed<SearchOption[]>(() => [
 ])
 
 // Product-group options mirror the create modal so the two flows use the
-// same vocabulary. When insureType is blank we show every group.
+// same vocabulary. Each `value` is the actual stored pr.type (lowercase), or
+// a comma-set of them for a conceptual group. "Non-Motor" spans every non-life
+// type except motor; the API accepts the comma-set. "Rider" is NOT a product
+// group — it's the Main/Rider distinction (its own filter above), so it is not
+// listed here (fixes the "Product Group = Rider → 0 results" bug).
+// When insureType is blank we show every group.
+const NON_MOTOR_TYPES = 'home,other,accident,health,travel,group'
 const productGroupOptions = computed<Array<{ value: string; label: string }>>(() => {
   const t = filters.insureType
   if (t === 'life') {
     return [
-      { value: 'Life', label: 'Life' },
-      { value: 'PA', label: 'PA' },
-      { value: 'Group-Life', label: 'Group' },
-      { value: 'Rider', label: 'Rider' },
+      { value: 'life', label: 'Life' },
+      { value: 'accident', label: 'PA / อุบัติเหตุ' },
+      { value: 'health', label: 'Health / สุขภาพ' },
+      { value: 'group', label: 'Group / กลุ่ม' },
     ]
   }
   if (t === 'non-life') {
     return [
-      { value: 'Group-NL', label: 'Group' },
-      { value: 'Motor', label: 'Motor' },
-      { value: 'Non-Motor', label: 'Non-Motor' },
+      { value: 'motor', label: 'Motor / รถยนต์' },
+      { value: NON_MOTOR_TYPES, label: 'Non-Motor / นอกเหนือรถยนต์' },
+      { value: 'home', label: 'บ้าน/ทรัพย์สิน' },
+      { value: 'accident', label: 'อุบัติเหตุ' },
+      { value: 'health', label: 'สุขภาพ' },
+      { value: 'travel', label: 'เดินทาง' },
+      { value: 'group', label: 'กลุ่ม' },
     ]
   }
   if (t === 'tax') {
-    return [{ value: 'Tax', label: 'Tax' }]
+    return [{ value: 'other', label: 'Tax / ลดหย่อนภาษี' }]
   }
   return [
-    { value: 'Life', label: 'Life' },
-    { value: 'PA', label: 'PA' },
-    { value: 'Group-Life', label: 'Group (Life)' },
-    { value: 'Group-NL', label: 'Group (Non-life)' },
-    { value: 'Rider', label: 'Rider' },
-    { value: 'Motor', label: 'Motor' },
-    { value: 'Non-Motor', label: 'Non-Motor' },
-    { value: 'Tax', label: 'Tax' },
+    { value: 'life', label: 'Life' },
+    { value: 'motor', label: 'Motor / รถยนต์' },
+    { value: NON_MOTOR_TYPES, label: 'Non-Motor / นอกเหนือรถยนต์' },
+    { value: 'home', label: 'บ้าน/ทรัพย์สิน' },
+    { value: 'accident', label: 'อุบัติเหตุ' },
+    { value: 'health', label: 'สุขภาพ' },
+    { value: 'travel', label: 'เดินทาง' },
+    { value: 'group', label: 'กลุ่ม' },
   ]
 })
 
