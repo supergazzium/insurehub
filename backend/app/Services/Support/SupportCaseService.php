@@ -6,6 +6,7 @@ namespace App\Services\Support;
 
 use App\Models\SupportCase;
 use App\Models\SupportCaseEvent;
+use App\Support\SupportCaseFollowUp;
 use App\Support\SupportCaseStatus;
 use Illuminate\Validation\ValidationException;
 
@@ -71,6 +72,12 @@ class SupportCaseService
         $case->fill($extra);
         $case->status = $to;
         $case->status_changed_at = now();
+        // P2 — every transition seeds the next action, so a case never sits
+        // with a blank "what happens next". An explicitly-supplied value in
+        // $extra wins; terminal states clear it since nothing is owed.
+        if (! array_key_exists('next_action', $extra)) {
+            $this->applyDefaultNextAction($case, $to);
+        }
         $case->save();
 
         $this->recordEvent($case, 'status_changed', $userId, $reason, [
@@ -81,10 +88,40 @@ class SupportCaseService
         return $case->refresh();
     }
 
+    /**
+     * Seed `next_action` / `next_action_due` for the status just entered.
+     * Public so the mail service can refresh the clock when staff re-chase an
+     * insurer without changing status.
+     */
+    public function applyDefaultNextAction(SupportCase $case, ?string $status = null): void
+    {
+        $sla = SupportCaseFollowUp::thresholds($case->tenant);
+        $next = SupportCaseFollowUp::defaultNextAction($status ?? (string) $case->status, $sla);
+        if ($next === null) {
+            // Terminal — clear the clock rather than leaving a stale due date.
+            $case->next_action = null;
+            $case->next_action_due = null;
+
+            return;
+        }
+        $case->next_action = $next['action'];
+        $case->next_action_due = now()->addDays($next['days'])->toDateString();
+    }
+
     /** Assign (or reassign) the internal user responsible for the case. */
     public function assign(SupportCase $case, ?int $ownerUserId, ?int $byUserId): SupportCase
     {
         $case->owner_user_id = $ownerUserId;
+        // Assigning clears the "nobody has picked this up" chase; the next
+        // thing owed is emailing the insurers. Keyed on status rather than on
+        // matching the previous label, which would break the moment the
+        // wording changes.
+        if ($ownerUserId !== null && (string) $case->status === SupportCaseStatus::NEW) {
+            $case->next_action = 'ส่งอีเมลขอใบเสนอราคา';
+            $case->next_action_due = now()->addDays(
+                SupportCaseFollowUp::thresholds($case->tenant)['unassigned']
+            )->toDateString();
+        }
         $case->save();
 
         $this->recordEvent($case, 'assigned', $byUserId, null, [

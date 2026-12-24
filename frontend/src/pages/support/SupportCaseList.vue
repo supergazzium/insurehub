@@ -14,9 +14,12 @@ import {
   STATUS_LABELS,
   STATUS_BADGE,
   STATUS_DOT,
+  FOLLOW_UP_LABELS,
   type SupportCaseRow,
   type SupportCaseStatus,
   type AssignableUser,
+  type FollowUpSummary,
+  type FollowUpReason,
 } from '../../api/supportCases'
 import { useAuthStore } from '../../stores/auth'
 
@@ -28,6 +31,7 @@ const owners = ref<AssignableUser[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
 const total = ref(0)
+const followUp = ref<FollowUpSummary | null>(null)
 
 const statusFilter = ref<SupportCaseStatus | ''>('')
 const ownerFilter = ref<string>('')
@@ -56,6 +60,7 @@ async function load(): Promise<void> {
     })
     rows.value = res.data
     total.value = res.meta?.total ?? res.data.length
+    followUp.value = res.meta?.followUp ?? null
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'โหลดข้อมูลไม่สำเร็จ'
   } finally {
@@ -88,10 +93,13 @@ const counts = computed(() => {
   return out
 })
 
-function isOverdue(row: SupportCaseRow): boolean {
-  if (!row.nextActionDue) return false
-  return row.nextActionDue < new Date().toISOString().slice(0, 10)
-}
+const FOLLOW_UP_ORDER: FollowUpReason[] = [
+  'unassigned',
+  'insurer_silent',
+  'quote_not_sent',
+  'agent_silent',
+  'action_due',
+]
 
 /** Days since the case last changed status — the "is this going dark?" signal. */
 function daysInStage(row: SupportCaseRow): number | null {
@@ -152,6 +160,33 @@ const hasFilters = computed(
         เคสใหม่
       </RouterLink>
     </header>
+
+    <!-- ติดตามงาน — derived counts across ALL open cases, not just this page.
+         Clicking filters the queue to work that actually needs chasing. -->
+    <div
+      v-if="followUp && followUp.total > 0"
+      class="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3"
+      data-testid="followup-bar"
+    >
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <span class="text-sm font-medium text-amber-900">
+          <i class="pi pi-bell mr-1 text-xs" />
+          ต้องติดตาม {{ followUp.total }} เคส
+        </span>
+        <span
+          v-for="r in FOLLOW_UP_ORDER"
+          :key="r"
+          v-show="followUp[r] > 0"
+          class="rounded-full bg-white/70 px-2 py-0.5 text-xs text-amber-800 ring-1 ring-amber-200"
+        >{{ FOLLOW_UP_LABELS[r] }} {{ followUp[r] }}</span>
+        <button
+          type="button"
+          class="ml-auto text-xs font-medium text-amber-900 underline hover:no-underline"
+          data-testid="followup-show"
+          @click="overdueOnly = true"
+        >ดูเฉพาะที่ต้องติดตาม →</button>
+      </div>
+    </div>
 
     <!-- Status chips — count reflects the rows currently loaded. -->
     <div class="mb-4 flex flex-wrap gap-2" data-testid="status-chips">
@@ -255,7 +290,8 @@ const hasFilters = computed(
             <tr
               v-for="row in rows"
               :key="row.id"
-              class="cursor-pointer transition hover:bg-slate-50/70"
+              :class="['cursor-pointer transition hover:bg-slate-50/70',
+                row.needsFollowUp ? 'bg-rose-50/40' : '']"
               :data-testid="`case-${row.caseNo}`"
               @click="openCase(row)"
             >
@@ -295,11 +331,12 @@ const hasFilters = computed(
               <td class="px-4 py-3">
                 <div v-if="row.nextAction" class="max-w-[12rem] truncate text-slate-700">{{ row.nextAction }}</div>
                 <div v-else class="text-xs text-slate-300">—</div>
-                <div
-                  v-if="row.nextActionDue"
-                  :class="['text-xs', isOverdue(row) ? 'font-medium text-rose-600' : 'text-slate-400']"
-                >
-                  <i v-if="isOverdue(row)" class="pi pi-exclamation-circle mr-0.5" />
+                <!-- Server-derived reason wins over the raw date: it explains
+                     WHY this is waiting (insurer silent, agent silent, …). -->
+                <div v-if="row.followUpLabel" class="text-xs font-medium text-rose-600">
+                  <i class="pi pi-exclamation-circle mr-0.5" />{{ row.followUpLabel }}
+                </div>
+                <div v-else-if="row.nextActionDue" class="text-xs text-slate-400">
                   {{ formatThaiDate(row.nextActionDue) }}
                 </div>
               </td>

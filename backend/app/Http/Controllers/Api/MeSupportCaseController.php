@@ -42,7 +42,7 @@ class MeSupportCaseController extends ApiController
         $cases = SupportCase::query()
             ->where('tenant_id', $agent->tenant_id)
             ->where('agent_id', $agent->id)
-            ->with(['insurers.carrier', 'owner'])
+            ->with(['tenant', 'insurers.carrier', 'owner'])
             ->orderByDesc('id')
             ->paginate($this->perPage($request));
 
@@ -53,7 +53,7 @@ class MeSupportCaseController extends ApiController
     public function show(Request $request, SupportCase $supportCase): SupportCaseResource
     {
         $this->assertOwned($request, $supportCase);
-        $supportCase->load(['insurers.carrier', 'owner', 'events.user']);
+        $supportCase->load(['tenant', 'insurers.carrier', 'owner', 'events.user']);
 
         return new SupportCaseResource($supportCase);
     }
@@ -88,8 +88,13 @@ class MeSupportCaseController extends ApiController
             'created_by_agent_id' => $agent->id,
         ]);
 
+        // Same follow-up seed as the staff path — an agent-opened case must
+        // show up in the internal ติดตามงาน queue straight away.
+        $case->loadMissing('tenant');
+        $this->service->applyDefaultNextAction($case);
+        $case->save();
         $this->service->recordEvent($case, 'created', null, 'ตัวแทนเปิดเคสจาก Portal');
-        $case->load(['insurers.carrier', 'owner', 'events.user']);
+        $case->load(['tenant', 'insurers.carrier', 'owner', 'events.user']);
 
         return (new SupportCaseResource($case))->response()->setStatusCode(201);
     }
@@ -135,7 +140,7 @@ class MeSupportCaseController extends ApiController
             $extra,
         );
 
-        $supportCase->load(['insurers.carrier', 'owner', 'events.user']);
+        $supportCase->load(['tenant', 'insurers.carrier', 'owner', 'events.user']);
 
         return new SupportCaseResource($supportCase);
     }

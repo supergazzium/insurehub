@@ -24,6 +24,31 @@ export type LostReason =
 
 export type InsurerState = 'pending' | 'asked' | 'quoted' | 'declined' | 'no_response'
 
+/** Why a case is in the follow-up queue. */
+export type FollowUpReason =
+  | 'unassigned'
+  | 'insurer_silent'
+  | 'quote_not_sent'
+  | 'agent_silent'
+  | 'action_due'
+
+export interface FollowUpSummary {
+  total: number
+  unassigned: number
+  insurer_silent: number
+  quote_not_sent: number
+  agent_silent: number
+  action_due: number
+}
+
+export const FOLLOW_UP_LABELS: Record<FollowUpReason, string> = {
+  unassigned: 'ยังไม่มอบหมาย',
+  insurer_silent: 'บริษัทประกันยังไม่ตอบ',
+  quote_not_sent: 'ยังไม่ส่งให้ตัวแทน',
+  agent_silent: 'ตัวแทนยังไม่แจ้งผล',
+  action_due: 'เลยกำหนดงานถัดไป',
+}
+
 export type CaseEventType =
   | 'created'
   | 'assigned'
@@ -83,6 +108,12 @@ export interface SupportCaseRow {
   convertedPolicyId: string | null
   nextAction: string | null
   nextActionDue: string | null
+  /** ติดตามงาน — derived server-side from asked_at / status_changed_at, so a
+   *  case that has gone quiet is flagged even with no due date typed. */
+  needsFollowUp: boolean
+  followUpReasons: FollowUpReason[]
+  daysWaiting: number | null
+  followUpLabel: string | null
   statusChangedAt: string | null
   createdAt: string | null
   updatedAt: string | null
@@ -123,8 +154,13 @@ export interface TransitionPayload {
   wonAttachmentId?: string | null
 }
 
+/** The list response carries follow-up counts in `meta.followUp`. */
+export type SupportCaseListResponse = Paginated<SupportCaseRow> & {
+  meta?: Paginated<SupportCaseRow>['meta'] & { followUp?: FollowUpSummary }
+}
+
 export function fetchSupportCases(filters: SupportCaseFilters = {}) {
-  return api.get<Paginated<SupportCaseRow>>(
+  return api.get<SupportCaseListResponse>(
     `support-cases${buildQuery(filters as Record<string, unknown>)}`,
   )
 }

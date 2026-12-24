@@ -14,6 +14,7 @@ use App\Models\SupportCaseInsurer;
 use App\Models\User;
 use App\Services\Support\SupportCaseMailService;
 use App\Services\Support\SupportCaseService;
+use App\Support\SupportCaseFollowUp;
 use App\Support\SupportCaseNumbering;
 use App\Support\SupportCaseStatus;
 use Illuminate\Http\JsonResponse;
@@ -52,7 +53,7 @@ class SupportCaseController extends ApiController
         ]);
 
         $query = $this->scopeTenant(SupportCase::query(), $request)
-            ->with(['owner', 'agent', 'insurers.carrier']);
+            ->with(['tenant', 'owner', 'agent', 'insurers.carrier']);
 
         if ($request->filled('status')) {
             $query->where('status', $request->string('status')->toString());
@@ -60,10 +61,11 @@ class SupportCaseController extends ApiController
         if ($request->filled('ownerUserId')) {
             $query->where('owner_user_id', (int) $request->input('ownerUserId'));
         }
-        if ($request->boolean('overdueOnly')) {
-            $query->whereNotNull('next_action_due')
-                ->whereDate('next_action_due', '<', now()->toDateString());
-        }
+        // `overdueOnly` is applied AFTER the fetch, because staleness is
+        // derived (insurer silent / quote unsent / agent silent), not just a
+        // typed due date. Filtering in SQL would reproduce the original bug
+        // where a case silent for 10 days was invisible.
+        $needsFollowUpOnly = $request->boolean('overdueOnly');
         if ($request->filled('search')) {
             $term = '%'.$request->string('search')->toString().'%';
             $query->where(function ($q) use ($term): void {
@@ -82,14 +84,65 @@ class SupportCaseController extends ApiController
             ->orderByDesc('id')
             ->paginate($this->perPage($request));
 
-        return SupportCaseResource::collection($cases);
+        if ($needsFollowUpOnly) {
+            $sla = SupportCaseFollowUp::thresholds($cases->first()?->tenant);
+            $cases->setCollection(
+                $cases->getCollection()
+                    ->filter(fn (SupportCase $c) => SupportCaseFollowUp::evaluate($c, $sla)['needsFollowUp'])
+                    ->values()
+            );
+        }
+
+        return SupportCaseResource::collection($cases)->additional([
+            'meta' => ['followUp' => $this->followUpSummary($request)],
+        ]);
+    }
+
+    /**
+     * Counts for the ติดตามงาน chips: how much work is waiting, by reason.
+     *
+     * Computed over open cases only (terminal ones are never chased), so the
+     * query stays bounded without a per-reason SQL branch.
+     *
+     * @return array<string,int>
+     */
+    private function followUpSummary(Request $request): array
+    {
+        $open = $this->scopeTenant(SupportCase::query(), $request)
+            ->whereNotIn('status', [SupportCaseStatus::WON, SupportCaseStatus::LOST])
+            ->with(['tenant', 'insurers'])
+            ->get();
+
+        $sla = SupportCaseFollowUp::thresholds($open->first()?->tenant);
+        $counts = [
+            'total' => 0,
+            SupportCaseFollowUp::REASON_UNASSIGNED => 0,
+            SupportCaseFollowUp::REASON_INSURER_SILENT => 0,
+            SupportCaseFollowUp::REASON_QUOTE_NOT_SENT => 0,
+            SupportCaseFollowUp::REASON_AGENT_SILENT => 0,
+            SupportCaseFollowUp::REASON_ACTION_DUE => 0,
+        ];
+        foreach ($open as $case) {
+            $verdict = SupportCaseFollowUp::evaluate($case, $sla);
+            if (! $verdict['needsFollowUp']) {
+                continue;
+            }
+            $counts['total']++;
+            foreach ($verdict['reasons'] as $reason) {
+                if (array_key_exists($reason, $counts)) {
+                    $counts[$reason]++;
+                }
+            }
+        }
+
+        return $counts;
     }
 
     public function show(Request $request, SupportCase $supportCase): SupportCaseResource
     {
         Gate::authorize('support_cases.view');
         $this->assertTenant($request, $supportCase);
-        $supportCase->load(['owner', 'agent', 'insurers.carrier', 'events.user']);
+        $supportCase->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user']);
 
         return new SupportCaseResource($supportCase);
     }
@@ -137,12 +190,19 @@ class SupportCaseController extends ApiController
             ]);
 
             $this->syncInsurers($case, $data['carrierIds'] ?? [], $request);
+            // Seed the follow-up clock unless the caller set one explicitly,
+            // so a brand-new case is never blank in the ติดตามงาน queue.
+            if (($data['nextAction'] ?? null) === null) {
+                $case->loadMissing('tenant');
+                $this->service->applyDefaultNextAction($case);
+                $case->save();
+            }
             $this->service->recordEvent($case, 'created', $userId);
 
             return $case;
         });
 
-        $case->load(['owner', 'agent', 'insurers.carrier', 'events.user']);
+        $case->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user']);
 
         return (new SupportCaseResource($case))->response()->setStatusCode(201);
     }
@@ -190,7 +250,7 @@ class SupportCaseController extends ApiController
             $this->syncInsurers($supportCase, $data['carrierIds'], $request);
         }
 
-        $supportCase->load(['owner', 'agent', 'insurers.carrier', 'events.user']);
+        $supportCase->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user']);
 
         return new SupportCaseResource($supportCase);
     }
@@ -210,7 +270,7 @@ class SupportCaseController extends ApiController
             (int) $request->user()->id,
         );
 
-        $supportCase->load(['owner', 'agent', 'insurers.carrier', 'events.user']);
+        $supportCase->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user']);
 
         return new SupportCaseResource($supportCase);
     }
@@ -248,7 +308,7 @@ class SupportCaseController extends ApiController
             $extra,
         );
 
-        $supportCase->load(['owner', 'agent', 'insurers.carrier', 'events.user']);
+        $supportCase->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user']);
 
         return new SupportCaseResource($supportCase);
     }
@@ -267,7 +327,7 @@ class SupportCaseController extends ApiController
             $data['body'],
         );
 
-        $supportCase->load(['owner', 'agent', 'insurers.carrier', 'events.user']);
+        $supportCase->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user']);
 
         return new SupportCaseResource($supportCase);
     }
@@ -592,7 +652,7 @@ class SupportCaseController extends ApiController
     {
         // refresh() BEFORE load() — refreshing afterwards would discard the
         // eager-loaded relations and the response would ship empty arrays.
-        $case->refresh()->load(['owner', 'agent', 'insurers.carrier', 'events.user']);
+        $case->refresh()->load(['tenant', 'owner', 'agent', 'insurers.carrier', 'events.user']);
 
         return new SupportCaseResource($case);
     }

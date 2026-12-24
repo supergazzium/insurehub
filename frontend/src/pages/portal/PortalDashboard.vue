@@ -63,11 +63,14 @@ onMounted(async () => {
   } catch { /* leave null — widget shows an empty state */ }
 })
 
+// NOTE: `to` must be a PORTAL route (or an external URL). The router guard
+// bounces agents off every back-office route, so /carriers, /products and
+// /commissions/rebates were dead links that silently returned here.
 const quickLinks = [
+  { key: 'cases', icon: 'pi pi-inbox', to: '/portal/cases', external: false },
   { key: 'quote', icon: 'pi pi-comments', to: 'https://line.me/', external: true },
-  { key: 'carriers', icon: 'pi pi-building', to: '/carriers', external: false },
-  { key: 'products', icon: 'pi pi-th-large', to: '/products', external: false },
-  { key: 'commission', icon: 'pi pi-percentage', to: '/commissions/rebates', external: false },
+  { key: 'followUps', icon: 'pi pi-flag', to: '/portal/follow-ups', external: false },
+  { key: 'commission', icon: 'pi pi-percentage', to: '/portal/earnings', external: false },
   { key: 'compareHealth', icon: 'pi pi-heart', to: 'https://example.com/compare/health', external: true },
   { key: 'compareMotor', icon: 'pi pi-car', to: 'https://example.com/compare/motor', external: true },
 ]

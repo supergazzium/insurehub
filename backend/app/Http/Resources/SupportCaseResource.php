@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Resources;
 
 use App\Models\SupportCase;
+use App\Support\SupportCaseFollowUp;
 use App\Support\SupportCaseStatus;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -14,6 +15,30 @@ use Illuminate\Http\Resources\Json\JsonResource;
  */
 class SupportCaseResource extends JsonResource
 {
+    /**
+     * Follow-up verdict for this case. `insurers` is eager-loaded by every
+     * endpoint that returns a case, so this adds no queries.
+     *
+     * @return array<string,mixed>
+     */
+    private function followUp(): array
+    {
+        // `tenant` is eager-loaded by the endpoints; relationLoaded keeps a
+        // stray caller from triggering one query per row.
+        $tenant = $this->resource->relationLoaded('tenant') ? $this->resource->tenant : null;
+        $verdict = SupportCaseFollowUp::evaluate(
+            $this->resource,
+            SupportCaseFollowUp::thresholds($tenant),
+        );
+
+        return [
+            'needsFollowUp' => $verdict['needsFollowUp'],
+            'followUpReasons' => $verdict['reasons'],
+            'daysWaiting' => $verdict['daysWaiting'],
+            'followUpLabel' => $verdict['dueLabel'],
+        ];
+    }
+
     /** @return array<string,mixed> */
     public function toArray(Request $request): array
     {
@@ -49,6 +74,9 @@ class SupportCaseResource extends JsonResource
             'convertedPolicyId' => $this->converted_policy_id !== null ? (string) $this->converted_policy_id : null,
             'nextAction' => $this->next_action,
             'nextActionDue' => $this->next_action_due?->toDateString(),
+            // ติดตามงาน — derived server-side so the queue can flag a case that
+            // has gone quiet even when nobody typed a due date (spec §12).
+            ...$this->followUp(),
             'statusChangedAt' => $this->status_changed_at?->toIso8601String(),
             'createdAt' => $this->created_at?->toIso8601String(),
             'updatedAt' => $this->updated_at?->toIso8601String(),

@@ -140,6 +140,12 @@ class SupportCaseMailService
                 $userId,
                 'ส่งอีเมลขอใบเสนอราคาถึงบริษัทประกันแล้ว',
             );
+        } elseif ((string) $case->status === SupportCaseStatus::REQUESTING) {
+            // Already requesting — re-chasing an insurer restarts the clock so
+            // the case doesn't keep showing as overdue for a chase we just did.
+            $case->loadMissing('tenant');
+            $this->cases->applyDefaultNextAction($case);
+            $case->save();
         }
 
         return $message;

@@ -481,6 +481,49 @@ Execute §7 delete list · un-hide the module · add RBAC permissions.
 
 ---
 
+## 12. Phase 8 — ติดตามงาน (follow-up), added after review
+
+The first seven phases shipped follow-up as a **passive field**: staff typed a
+`next_action_due`, and `overdueOnly` sorted on it. Testing the real scenario
+exposed the hole — a case sitting ten days with a silent insurer was
+**invisible to the queue**, because nobody had typed anything. That is the
+opposite of what a follow-up queue is for, and weaker than Collections /
+Follow-ups, which already derive overdue from data.
+
+**P1 — derived staleness** (`App\Support\SupportCaseFollowUp`). Computed from
+timestamps the module already keeps, per tenant-configurable SLA
+(`case_insurer_sla_days` 5 / `case_agent_sla_days` 3 /
+`case_unassigned_sla_days` 1):
+
+| Reason | Fires when |
+|---|---|
+| `unassigned` | `new` with no owner, past the unassigned SLA |
+| `insurer_silent` | an insurer is `asked`, never replied, past the insurer SLA |
+| `quote_not_sent` | `quotes_received` held past the agent SLA |
+| `agent_silent` | `sent_to_agent` with no outcome past the agent SLA |
+| `action_due` | a hand-typed `next_action_due` in the past (override still works) |
+
+`overdueOnly` now means *needs attention* and is applied after the fetch, since
+the verdict is derived rather than a column. The list carries
+`meta.followUp` bucket counts over all open cases; terminal cases are never
+chased.
+
+**P2 — the next action is set automatically.** Creation (staff + portal), every
+transition, assignment, and re-chasing an insurer all seed
+`next_action` / `next_action_due`, so no case ever sits blank. A terminal
+transition clears the clock instead of leaving a stale date nagging. An
+explicitly-supplied value always wins.
+
+**Still open (P3-P5 from the review):** a chase log (`ทวง N ครั้ง`, mirroring
+`payment_reminders`), a cross-case "งานของฉันวันนี้" queue, and a scheduled
+ageing/escalation command.
+
+Fixed in passing: `diffInDays` returns a float in Carbon 3, which blew up the
+label builder; and the assign-advances-next-action guard originally keyed on
+an exact Thai string, which would break on any wording change.
+
+---
+
 ## 11. Deviations from this spec, found while building
 
 1. **`mail_attachments` already existed** (§4.4 said to create it). It was
