@@ -14,6 +14,7 @@ use App\Services\Campaign\CampaignService;
 use App\Support\CampaignMetric;
 use App\Support\CampaignStatus;
 use App\Support\RedemptionStatus;
+use App\Support\RewardDeliveryMethod;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -195,6 +196,13 @@ class MeCampaignController extends ApiController
                 'statusLabel' => RedemptionStatus::label((string) $redemption->status),
                 'pieces' => (int) $redemption->pieces,
                 'trackingNo' => $redemption->tracking_no,
+                // "พร้อมข้อมูลจัดส่งเมื่อส่งแล้ว" — the agent sees HOW it was
+                // delivered and any note, but never the internal proof file.
+                'deliveryMethod' => $redemption->delivery_method,
+                'deliveryMethodLabel' => $redemption->delivery_method === null
+                    ? null
+                    : RewardDeliveryMethod::label((string) $redemption->delivery_method),
+                'deliveryNote' => $redemption->delivery_note,
                 'holdReason' => $redemption->hold_reason,
                 'rejectReason' => $redemption->reject_reason,
                 'deliveredAt' => $redemption->delivered_at?->toIso8601String(),

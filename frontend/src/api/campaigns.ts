@@ -27,6 +27,9 @@ export interface MyCampaignRedemption {
   statusLabel: string
   pieces: number
   trackingNo: string | null
+  deliveryMethod: string | null
+  deliveryMethodLabel: string | null
+  deliveryNote: string | null
   holdReason: string | null
   rejectReason: string | null
   deliveredAt: string | null
@@ -342,6 +345,64 @@ export interface RewardRow {
   holdReason: string | null
   rejectReason: string | null
   trackingNo: string | null
+  deliveryMethod: string | null
+  deliveryMethodLabel: string | null
+  deliveryNote: string | null
+  hasProof: boolean
+  proofFileName: string | null
+  proofUploadedAt: string | null
+}
+
+export const DELIVERY_METHODS: { value: string; label: string; tracking: boolean }[] = [
+  { value: 'courier', label: 'ส่งพัสดุ', tracking: true },
+  { value: 'in_person', label: 'รับด้วยตนเอง', tracking: false },
+  { value: 'transfer', label: 'โอนเงิน', tracking: false },
+  { value: 'other', label: 'อื่นๆ', tracking: false },
+]
+
+export const DELIVERY_NOTE_MAX = 500
+
+/** Attach a delivery photo/receipt. Multipart, so it bypasses api.post. */
+export async function uploadRewardProof(
+  campaignId: string,
+  redemptionId: string,
+  file: File,
+): Promise<{ hasProof: boolean; proofFileName: string | null }> {
+  const form = new FormData()
+  form.append('proof', file)
+  const res = await fetch(`${API_BASE_URL}/campaigns/${campaignId}/rewards/${redemptionId}/proof`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${getToken() ?? ''}`, Accept: 'application/json' },
+    body: form,
+  })
+  if (!res.ok) {
+    const body = await res.json().catch(() => null)
+    const errs = body?.errors as Record<string, string[]> | undefined
+    const first = errs ? Object.values(errs)[0]?.[0] : undefined
+    throw new Error(first ?? body?.message ?? 'อัปโหลดหลักฐานไม่สำเร็จ')
+  }
+  return res.json()
+}
+
+/** Download the delivery evidence with the bearer token attached. */
+export async function downloadRewardProof(
+  campaignId: string,
+  redemptionId: string,
+  fileName: string,
+): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/campaigns/${campaignId}/rewards/${redemptionId}/proof`, {
+    headers: { Authorization: `Bearer ${getToken() ?? ''}` },
+  })
+  if (!res.ok) throw new Error('ดาวน์โหลดหลักฐานไม่สำเร็จ')
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = fileName || 'proof'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
 }
 
 export function fetchRewards(id: string) {
@@ -357,7 +418,7 @@ export function rewardAction(
   campaignId: string,
   redemptionId: string,
   action: RewardAction,
-  body: { reason?: string; trackingNo?: string } = {},
+  body: { reason?: string; trackingNo?: string; deliveryMethod?: string; deliveryNote?: string } = {},
 ) {
   return api.post<{ id: string; status: RedemptionStatus; statusLabel: string }>(
     `campaigns/${campaignId}/rewards/${redemptionId}/actions`,

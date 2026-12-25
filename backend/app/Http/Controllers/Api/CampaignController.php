@@ -20,11 +20,13 @@ use App\Support\CampaignDateBasis;
 use App\Support\CampaignMetric;
 use App\Support\CampaignStatus;
 use App\Support\RedemptionStatus;
+use App\Support\RewardDeliveryMethod;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -498,6 +500,14 @@ class CampaignController extends ApiController
                 'holdReason' => $r->hold_reason,
                 'rejectReason' => $r->reject_reason,
                 'trackingNo' => $r->tracking_no,
+                'deliveryMethod' => $r->delivery_method,
+                'deliveryMethodLabel' => $r->delivery_method === null
+                    ? null
+                    : RewardDeliveryMethod::label((string) $r->delivery_method),
+                'deliveryNote' => $r->delivery_note,
+                'hasProof' => $r->hasProof(),
+                'proofFileName' => $r->proof_file_name,
+                'proofUploadedAt' => $r->proof_uploaded_at?->toIso8601String(),
             ]);
 
         return response()->json([
@@ -517,10 +527,21 @@ class CampaignController extends ApiController
         $this->authorizeTenant($request, $campaign);
         abort_if((int) $redemption->campaign_id !== (int) $campaign->id, 404);
 
+        $isDeliver = $request->input('action') === 'deliver';
         $validated = $request->validate([
             'action' => ['required', Rule::in(['verify', 'hold', 'deliver', 'reject', 'release'])],
             'reason' => ['nullable', 'string', 'max:1000'],
             'trackingNo' => ['nullable', 'string', 'max:64'],
+            // Delivery evidence. The method is required on deliver so a
+            // handover always records HOW it happened — a tracking number
+            // alone cannot describe cash or an in-person pickup.
+            'deliveryMethod' => [
+                Rule::requiredIf($isDeliver),
+                'nullable', Rule::in(RewardDeliveryMethod::all()),
+            ],
+            'deliveryNote' => ['nullable', 'string', 'max:'.RewardDeliveryMethod::NOTE_MAX],
+        ], [
+            'deliveryMethod.required' => 'กรุณาเลือกวิธีการส่งมอบ',
         ]);
         $userId = $request->user()->id;
         $reason = $validated['reason'] ?? null;
@@ -532,6 +553,8 @@ class CampaignController extends ApiController
             'reject' => ['campaigns.rewards.hold', RedemptionStatus::REJECTED, []],
             'deliver' => ['campaigns.rewards.deliver', RedemptionStatus::DELIVERED, [
                 'tracking_no' => $validated['trackingNo'] ?? null,
+                'delivery_method' => $validated['deliveryMethod'] ?? null,
+                'delivery_note' => $validated['deliveryNote'] ?? null,
             ]],
         };
         Gate::authorize($permission);
@@ -555,6 +578,66 @@ class CampaignController extends ApiController
         $this->authorizeTenant($request, $campaign);
 
         return response()->json($this->redemptions->settle($campaign, $request->user()->id));
+    }
+
+    /**
+     * Attach delivery evidence (photo / receipt) to a reward request.
+     *
+     * Separate from the deliver action because staff often have the handover
+     * photo only after the fact, and because a multipart upload does not
+     * belong in the JSON status endpoint.
+     */
+    public function uploadProof(Request $request, Campaign $campaign, CampaignRedemption $redemption): JsonResponse
+    {
+        Gate::authorize('campaigns.rewards.deliver');
+        $this->authorizeTenant($request, $campaign);
+        abort_if((int) $redemption->campaign_id !== (int) $campaign->id, 404);
+
+        $request->validate([
+            'proof' => ['required', 'file', 'max:10240', 'mimes:jpg,jpeg,png,webp,pdf'],
+        ], [
+            'proof.max' => 'ไฟล์ต้องไม่เกิน 10 MB',
+            'proof.mimes' => 'รองรับเฉพาะไฟล์ภาพ (jpg/png/webp) หรือ PDF',
+        ]);
+
+        $file = $request->file('proof');
+        $dir = sprintf('campaign-rewards/%d/%d', $campaign->tenant_id, $campaign->id);
+        $storedPath = $file->store($dir, 'local');
+
+        // Replacing evidence keeps the OLD file on disk. A reward payout proof
+        // is a financial record — the row points at the current one, but
+        // nothing silently deletes what it replaced.
+        $redemption->update([
+            'proof_file_path' => $storedPath,
+            'proof_file_name' => $file->getClientOriginalName(),
+            'proof_uploaded_at' => now(),
+            'proof_uploaded_by_user_id' => $request->user()->id,
+        ]);
+
+        $this->redemptions->recordEvent($redemption, 'proof_uploaded', $request->user()->id, null, [
+            'fileName' => $file->getClientOriginalName(),
+        ]);
+
+        return response()->json([
+            'hasProof' => true,
+            'proofFileName' => $redemption->proof_file_name,
+            'proofUploadedAt' => $redemption->proof_uploaded_at?->toIso8601String(),
+        ], 201);
+    }
+
+    /** Download the delivery evidence. Gated on rewards.view, not deliver. */
+    public function downloadProof(Request $request, Campaign $campaign, CampaignRedemption $redemption): StreamedResponse
+    {
+        Gate::authorize('campaigns.rewards.view');
+        $this->authorizeTenant($request, $campaign);
+        abort_if((int) $redemption->campaign_id !== (int) $campaign->id, 404);
+        abort_if($redemption->proof_file_path === null, 404, 'No proof attached.');
+        abort_unless(Storage::disk('local')->exists($redemption->proof_file_path), 404, 'Proof file missing.');
+
+        return Storage::disk('local')->download(
+            $redemption->proof_file_path,
+            $redemption->proof_file_name ?: 'proof',
+        );
     }
 
     // ── Call log (spec §03 "รายชื่อที่ทีมแคมเปญควรโทรติดตาม") ─────────────

@@ -437,6 +437,110 @@ class CampaignApiTest extends TestCase
         $this->assertSame(2, count(array_filter(explode("\n", trim($csv)))));
     }
 
+    // ── Delivery evidence ────────────────────────────────────────────────
+
+    /** @return \App\Models\CampaignRedemption */
+    private function deliverableRequest(Campaign $campaign)
+    {
+        CampaignProgress::query()->create([
+            'tenant_id' => $this->tenant->id, 'campaign_id' => $campaign->id,
+            'agent_id' => $this->agent->id, 'actual' => 5, 'case_count' => 5,
+            'premium_satang' => 0, 'achieved' => true, 'first_achieved_at' => now(),
+            'recalculated_at' => now(),
+        ]);
+        $svc = app(\App\Services\Campaign\CampaignRedemptionService::class);
+        $r = $svc->redeem($campaign->refresh(), $this->agent->id);
+
+        return $svc->transition($r, \App\Support\RedemptionStatus::VERIFIED, null);
+    }
+
+    public function test_delivery_requires_a_method(): void
+    {
+        $campaign = $this->liveCampaign();
+        $request = $this->deliverableRequest($campaign);
+
+        Sanctum::actingAs($this->staff(['campaigns.rewards.deliver']));
+        $this->postJson(self::BASE."/campaigns/{$campaign->id}/rewards/{$request->id}/actions", [
+            'action' => 'deliver',
+        ])->assertStatus(422)->assertJsonValidationErrors('deliveryMethod');
+    }
+
+    public function test_delivery_records_method_and_note(): void
+    {
+        $campaign = $this->liveCampaign();
+        $request = $this->deliverableRequest($campaign);
+
+        Sanctum::actingAs($this->staff(['campaigns.rewards.deliver']));
+        $this->postJson(self::BASE."/campaigns/{$campaign->id}/rewards/{$request->id}/actions", [
+            'action' => 'deliver',
+            'deliveryMethod' => 'in_person',
+            'deliveryNote' => 'มอบที่สำนักงานใหญ่',
+        ])->assertOk()->assertJsonPath('status', 'delivered');
+
+        $request->refresh();
+        $this->assertSame('in_person', $request->delivery_method);
+        $this->assertSame('มอบที่สำนักงานใหญ่', $request->delivery_note);
+    }
+
+    public function test_proof_upload_requires_rewards_deliver_and_download_requires_view(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $campaign = $this->liveCampaign();
+        $request = $this->deliverableRequest($campaign);
+        $file = \Illuminate\Http\UploadedFile::fake()->image('proof.jpg');
+        $url = self::BASE."/campaigns/{$campaign->id}/rewards/{$request->id}/proof";
+
+        // rewards.view alone cannot upload.
+        Sanctum::actingAs($this->staff(['campaigns.rewards.view']));
+        $this->post($url, ['proof' => $file])->assertForbidden();
+
+        Sanctum::actingAs($this->staff(['campaigns.rewards.deliver']));
+        $this->post($url, ['proof' => $file])->assertCreated()->assertJsonPath('hasProof', true);
+
+        // Download is gated on view, not deliver.
+        Sanctum::actingAs($this->staff(['campaigns.rewards.view']));
+        $this->get($url)->assertOk();
+    }
+
+    public function test_proof_rejects_an_unsupported_file_type(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $campaign = $this->liveCampaign();
+        $request = $this->deliverableRequest($campaign);
+
+        Sanctum::actingAs($this->staff(['campaigns.rewards.deliver']));
+        $this->post(self::BASE."/campaigns/{$campaign->id}/rewards/{$request->id}/proof", [
+            'proof' => \Illuminate\Http\UploadedFile::fake()->create('notes.txt', 10, 'text/plain'),
+        ])->assertStatus(422)->assertJsonValidationErrors('proof');
+    }
+
+    /** The agent sees HOW it was delivered, never the internal proof file. */
+    public function test_agent_sees_delivery_info_but_not_the_proof_file(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $campaign = $this->liveCampaign();
+        $request = $this->deliverableRequest($campaign);
+
+        Sanctum::actingAs($this->staff(['campaigns.rewards.deliver']));
+        $this->postJson(self::BASE."/campaigns/{$campaign->id}/rewards/{$request->id}/actions", [
+            'action' => 'deliver', 'deliveryMethod' => 'courier', 'trackingNo' => 'TH999',
+            'deliveryNote' => 'ส่งแล้ว',
+        ])->assertOk();
+        $this->post(self::BASE."/campaigns/{$campaign->id}/rewards/{$request->id}/proof", [
+            'proof' => \Illuminate\Http\UploadedFile::fake()->image('p.jpg'),
+        ])->assertCreated();
+
+        Sanctum::actingAs($this->agentUser());
+        $redemption = $this->getJson(self::BASE."/me/campaigns/{$campaign->id}")
+            ->assertOk()->json('data.redemption');
+
+        $this->assertSame('ส่งพัสดุ', $redemption['deliveryMethodLabel']);
+        $this->assertSame('TH999', $redemption['trackingNo']);
+        $this->assertSame('ส่งแล้ว', $redemption['deliveryNote']);
+        $this->assertArrayNotHasKey('proofFileName', $redemption);
+        $this->assertArrayNotHasKey('proofFilePath', $redemption);
+    }
+
     // ── Agent portal boundary ────────────────────────────────────────────
 
     /** TC-28 — an agent calling staff endpoints gets nothing. */

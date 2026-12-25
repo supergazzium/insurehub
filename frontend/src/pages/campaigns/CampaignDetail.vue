@@ -19,6 +19,7 @@ import {
   fetchPerformance, fetchCampaignJobs, recalculateCampaign,
   fetchRewards, rewardAction, settleCampaign, fetchCampaignEvents,
   fetchCalls, logCall, downloadAccountingExport,
+  uploadRewardProof, downloadRewardProof, DELIVERY_METHODS, DELIVERY_NOTE_MAX,
   formatSatang, CAMPAIGN_STATUS_BADGE, REDEMPTION_BADGE, JOB_REASON_LABELS,
   CALL_OUTCOMES, CALL_NOTE_MAX, callOutcomeNeedsTime,
   type CampaignRow, type AudienceRow, type PerformanceRow, type PerformanceSummary,
@@ -320,9 +321,12 @@ async function runRewardAction(row: RewardRow, action: RewardAction): Promise<vo
     body.reason = input
   }
   if (action === 'deliver') {
-    const input = window.prompt('เลขติดตามพัสดุ (ถ้ามี)')
-    if (input === null) return
-    if (input.trim()) body.trackingNo = input.trim()
+    // Delivery needs a method, an optional note and an optional proof file —
+    // too much for a prompt(), so it gets a dialog.
+    deliverTarget.value = row
+    deliverForm.value = { method: 'courier', trackingNo: '', note: '' }
+    deliverFile.value = null
+    return
   }
   busy.value = true
   error.value = null
@@ -334,6 +338,74 @@ async function runRewardAction(row: RewardRow, action: RewardAction): Promise<vo
     report(e, 'อัปเดตไม่สำเร็จ')
   } finally {
     busy.value = false
+  }
+}
+
+// ── Delivery dialog ────────────────────────────────────────────────────────
+
+const deliverTarget = ref<RewardRow | null>(null)
+const deliverForm = ref({ method: 'courier', trackingNo: '', note: '' })
+const deliverFile = ref<File | null>(null)
+
+const deliverNeedsTracking = computed(
+  () => DELIVERY_METHODS.find((m) => m.value === deliverForm.value.method)?.tracking ?? false,
+)
+
+function onProofPicked(e: Event): void {
+  const input = e.target as HTMLInputElement
+  deliverFile.value = input.files?.[0] ?? null
+}
+
+async function submitDelivery(): Promise<void> {
+  const row = deliverTarget.value
+  if (!row) return
+  busy.value = true
+  error.value = null
+  try {
+    await rewardAction(id.value, row.id, 'deliver', {
+      deliveryMethod: deliverForm.value.method,
+      trackingNo: deliverForm.value.trackingNo.trim() || undefined,
+      deliveryNote: deliverForm.value.note.trim() || undefined,
+    })
+    // Upload after the status change so a failed upload cannot leave a
+    // request marked delivered-but-unsaved; the proof can be added later.
+    if (deliverFile.value) {
+      await uploadRewardProof(id.value, row.id, deliverFile.value)
+    }
+    deliverTarget.value = null
+    await Promise.all([loadRewards(), load()])
+    notice.value = 'บันทึกการส่งมอบแล้ว'
+  } catch (e) {
+    report(e, 'บันทึกการส่งมอบไม่สำเร็จ')
+  } finally {
+    busy.value = false
+  }
+}
+
+/** Attach evidence to an already-delivered request. */
+async function attachProof(row: RewardRow, e: Event): Promise<void> {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  busy.value = true
+  error.value = null
+  try {
+    await uploadRewardProof(id.value, row.id, file)
+    await loadRewards()
+    notice.value = 'แนบหลักฐานแล้ว'
+  } catch (err) {
+    report(err, 'แนบหลักฐานไม่สำเร็จ')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function getProof(row: RewardRow): Promise<void> {
+  try {
+    await downloadRewardProof(id.value, row.id, row.proofFileName ?? 'proof')
+  } catch (e) {
+    report(e, 'ดาวน์โหลดหลักฐานไม่สำเร็จ')
   }
 }
 
@@ -810,7 +882,26 @@ onMounted(load)
                   <div v-if="r.holdReason" class="text-xs text-orange-700 mt-1">{{ r.holdReason }}</div>
                   <div v-if="r.rejectReason" class="text-xs text-rose-700 mt-1">{{ r.rejectReason }}</div>
                 </td>
-                <td class="px-3 py-2 text-slate-600">{{ r.trackingNo ?? '—' }}</td>
+                <td class="px-3 py-2 text-slate-600">
+                  <div v-if="r.deliveryMethodLabel" class="text-xs text-slate-700">{{ r.deliveryMethodLabel }}</div>
+                  <div v-if="r.trackingNo" class="text-xs text-slate-600">{{ r.trackingNo }}</div>
+                  <div v-if="r.deliveryNote" class="text-xs text-slate-500 max-w-[14rem] truncate" :title="r.deliveryNote">
+                    {{ r.deliveryNote }}
+                  </div>
+                  <button v-if="r.hasProof"
+                    class="text-xs text-brand-600 hover:text-brand-700 inline-flex items-center gap-1 mt-0.5"
+                    @click="getProof(r)">
+                    <i class="pi pi-paperclip" />หลักฐาน
+                  </button>
+                  <label v-else-if="r.status === 'delivered' && can('rewards.deliver')"
+                    class="text-xs text-slate-500 hover:text-brand-700 cursor-pointer inline-flex items-center gap-1 mt-0.5">
+                    <i class="pi pi-upload" />แนบหลักฐาน
+                    <input type="file" class="hidden" accept="image/*,application/pdf"
+                      @change="attachProof(r, $event)" />
+                  </label>
+                  <span v-if="!r.deliveryMethodLabel && !r.trackingNo && !r.hasProof && r.status !== 'delivered'"
+                    class="text-slate-400">—</span>
+                </td>
                 <td class="px-3 py-2 text-right whitespace-nowrap">
                   <button v-if="r.allowedTransitions.includes('verified') && can('rewards.verify')"
                     class="text-xs text-sky-700 hover:underline mr-2" :disabled="busy"
@@ -947,6 +1038,74 @@ onMounted(load)
           <li v-if="events.length === 0" class="text-sm text-slate-500 text-center py-6">ยังไม่มีประวัติ</li>
         </ol>
       </section>
+
+      <!-- บันทึกการส่งมอบ -->
+      <div v-if="deliverTarget"
+        class="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4"
+        @click.self="deliverTarget = null">
+        <div class="bg-white rounded-xl max-w-lg w-full">
+          <div class="flex items-start justify-between p-5 border-b border-slate-100">
+            <div>
+              <h3 class="text-lg font-semibold text-slate-900">บันทึกการส่งมอบรางวัล</h3>
+              <p class="text-xs text-slate-500 mt-0.5">
+                {{ deliverTarget.requestNo }} · {{ deliverTarget.agentCode }} {{ deliverTarget.agentName }}
+                · {{ deliverTarget.pieces }} ชิ้น
+              </p>
+            </div>
+            <button class="text-slate-400 hover:text-slate-700" @click="deliverTarget = null">
+              <i class="pi pi-times" />
+            </button>
+          </div>
+
+          <div class="p-5 space-y-4">
+            <div>
+              <div class="text-xs font-medium text-slate-500 mb-1.5">วิธีการส่งมอบ</div>
+              <div class="flex flex-wrap gap-4 text-sm">
+                <label v-for="m in DELIVERY_METHODS" :key="m.value" class="flex items-center gap-2">
+                  <input v-model="deliverForm.method" type="radio" :value="m.value" /> {{ m.label }}
+                </label>
+              </div>
+            </div>
+
+            <div v-if="deliverNeedsTracking">
+              <label class="text-xs font-medium text-slate-500">เลขติดตามพัสดุ</label>
+              <input v-model="deliverForm.trackingNo" maxlength="64"
+                class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                placeholder="เช่น TH1234567890" />
+            </div>
+
+            <div>
+              <label class="text-xs font-medium text-slate-500">หมายเหตุ</label>
+              <textarea v-model="deliverForm.note" rows="2" :maxlength="DELIVERY_NOTE_MAX"
+                class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                placeholder="เช่น ผู้รับ / สาขา / สภาพของรางวัล" />
+              <p class="text-[10px] text-slate-400">{{ deliverForm.note.length }} / {{ DELIVERY_NOTE_MAX }}</p>
+            </div>
+
+            <div>
+              <label class="text-xs font-medium text-slate-500">หลักฐานการส่งมอบ (ภาพถ่าย/ใบเสร็จ)</label>
+              <input type="file" accept="image/*,application/pdf" class="block w-full text-sm mt-1"
+                @change="onProofPicked" />
+              <p class="text-[10px] text-slate-400 mt-0.5">
+                ไม่บังคับ · jpg / png / webp / pdf · ไม่เกิน 10 MB · แนบภายหลังได้
+              </p>
+              <p v-if="deliverFile" class="text-xs text-emerald-700 mt-1">
+                <i class="pi pi-paperclip mr-1" />{{ deliverFile.name }}
+              </p>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-end gap-2 p-5 border-t border-slate-100">
+            <button class="rounded-lg border border-slate-200 px-4 py-2 text-sm text-slate-600 hover:bg-slate-50"
+              @click="deliverTarget = null">ยกเลิก</button>
+            <button
+              class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40"
+              :disabled="busy" @click="submitDelivery">
+              <i v-if="busy" class="pi pi-spin pi-spinner mr-1" />ยืนยันการส่งมอบ
+            </button>
+          </div>
+        </div>
+      </div>
 
       <CampaignAudiencePicker
         v-if="pickerOpen"

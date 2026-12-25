@@ -27,7 +27,14 @@ class CampaignRedemption extends Model
         'verified_at' => 'datetime',
         'held_at' => 'datetime',
         'delivered_at' => 'datetime',
+        'proof_uploaded_at' => 'datetime',
     ];
+
+    /** Has a delivery proof file been attached? */
+    public function hasProof(): bool
+    {
+        return $this->proof_file_path !== null;
+    }
 
     public function campaign(): BelongsTo
     {

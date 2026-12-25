@@ -495,6 +495,9 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     Route::post('campaigns/{campaign}/recalculate', [CampaignController::class, 'recalculate']);
     Route::get('campaigns/{campaign}/rewards', [CampaignController::class, 'rewards']);
     Route::post('campaigns/{campaign}/rewards/{redemption}/actions', [CampaignController::class, 'rewardAction']);
+    // Delivery evidence — upload needs rewards.deliver, download rewards.view.
+    Route::post('campaigns/{campaign}/rewards/{redemption}/proof', [CampaignController::class, 'uploadProof']);
+    Route::get('campaigns/{campaign}/rewards/{redemption}/proof', [CampaignController::class, 'downloadProof']);
     Route::post('campaigns/{campaign}/settle', [CampaignController::class, 'settle']);
     Route::get('campaigns/{campaign}/events', [CampaignController::class, 'events']);
     // Call log (ประวัติการติดตาม) — view and write are separate ticks.

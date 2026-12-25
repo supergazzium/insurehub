@@ -247,6 +247,9 @@ onMounted(load)
             <p v-else-if="card.achieved" class="text-xs text-emerald-700 mt-1.5">
               <i class="pi pi-check-circle mr-1" />ถึงเป้าหมายแล้ว
             </p>
+            <p v-if="card.redeemDeadline && !card.redemption" class="text-[11px] text-slate-400 mt-1">
+              หมดเขตแลกรางวัล {{ thaiDateTime(card.redeemDeadline) }}
+            </p>
           </div>
 
           <!-- Already reserved: show the request, not a button. -->
@@ -265,10 +268,17 @@ onMounted(load)
                 {{ card.redemption.statusLabel }}
               </span>
             </div>
+            <div v-if="card.redemption.deliveryMethodLabel" class="flex items-center justify-between mt-1">
+              <span class="text-slate-500 text-xs">วิธีส่งมอบ</span>
+              <span class="text-slate-700">{{ card.redemption.deliveryMethodLabel }}</span>
+            </div>
             <div v-if="card.redemption.trackingNo" class="flex items-center justify-between mt-1">
               <span class="text-slate-500 text-xs">เลขติดตาม</span>
               <span class="text-slate-700">{{ card.redemption.trackingNo }}</span>
             </div>
+            <p v-if="card.redemption.deliveryNote" class="text-xs text-slate-600 mt-2 whitespace-pre-line">
+              {{ card.redemption.deliveryNote }}
+            </p>
             <p v-if="card.redemption.holdReason" class="text-xs text-orange-700 mt-2">
               {{ card.redemption.holdReason }}
             </p>
@@ -277,25 +287,49 @@ onMounted(load)
             </p>
           </div>
 
-          <!-- Not yet reserved: the Redeem button, gated by the server. -->
+          <!-- Not yet reserved. The spec gives this two distinct looks:
+               กำลังสะสม = "ปุ่ม Redeem ยังใช้งานไม่ได้", ถึงเป้า = an open
+               Redeem with the remaining slots and the deadline on the card. -->
           <div v-else>
-            <button
-              class="w-full rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40 disabled:cursor-not-allowed"
-              :disabled="!card.canRedeem || busyId === card.id"
-              @click="redeem(card)">
-              <i v-if="busyId === card.id" class="pi pi-spin pi-spinner mr-1" />
-              <i v-else class="pi pi-gift mr-1" />
-              แลกรางวัล
-            </button>
-            <p v-if="!card.achieved" class="text-xs text-slate-400 mt-2 text-center">
-              ยังไม่ถึงเป้าหมาย
-            </p>
-            <p v-else-if="!card.unlimited && card.remainingQuota === 0" class="text-xs text-rose-600 mt-2 text-center">
-              สิทธิ์เต็ม
-            </p>
-            <p v-else-if="!card.canRedeem" class="text-xs text-slate-400 mt-2 text-center">
-              หมดเขตแลกรางวัลแล้ว
-            </p>
+            <!-- ถึงเป้า — call the agent to action. -->
+            <div v-if="card.canRedeem" class="rounded-lg bg-emerald-50 border border-emerald-200 p-4">
+              <p class="text-sm font-medium text-emerald-900 text-center">
+                <i class="pi pi-check-circle mr-1" />คุณถึงเป้าหมายแล้ว — กดรับรางวัลได้เลย
+              </p>
+              <button
+                class="mt-3 w-full rounded-lg bg-emerald-600 px-4 py-3 text-base font-semibold text-white
+                       hover:bg-emerald-700 active:bg-emerald-800 shadow-sm
+                       disabled:opacity-40 disabled:cursor-not-allowed"
+                :disabled="busyId === card.id"
+                @click="redeem(card)">
+                <i v-if="busyId === card.id" class="pi pi-spin pi-spinner mr-2" />
+                <i v-else class="pi pi-gift mr-2" />
+                แลกรางวัล
+              </button>
+              <p class="text-xs text-emerald-800 mt-2 text-center">
+                <span v-if="card.unlimited">ไม่จำกัดสิทธิ์</span>
+                <span v-else>เหลือ {{ card.remainingQuota }} สิทธิ์ — ใครกดก่อนได้ก่อน</span>
+                <span v-if="card.redeemDeadline"> · หมดเขต {{ thaiDateTime(card.redeemDeadline) }}</span>
+              </p>
+            </div>
+
+            <!-- กำลังสะสม / closed — button visibly inert, with the reason. -->
+            <div v-else>
+              <button
+                class="w-full rounded-lg bg-slate-200 px-4 py-2.5 text-sm font-medium text-slate-500 cursor-not-allowed"
+                disabled>
+                <i class="pi pi-lock mr-1" />แลกรางวัล
+              </button>
+              <p v-if="!card.achieved" class="text-xs text-slate-500 mt-2 text-center">
+                สะสมให้ถึงเป้าหมายก่อนจึงจะกดรับรางวัลได้
+              </p>
+              <p v-else-if="!card.unlimited && card.remainingQuota === 0" class="text-xs text-rose-600 mt-2 text-center">
+                สิทธิ์เต็มแล้ว
+              </p>
+              <p v-else class="text-xs text-slate-500 mt-2 text-center">
+                หมดเขตแลกรางวัลแล้ว
+              </p>
+            </div>
           </div>
         </template>
       </article>
