@@ -111,6 +111,7 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     Route::get('me/support-cases/{supportCase}', [MeSupportCaseController::class, 'show']);
     Route::post('me/support-cases/{supportCase}/outcome', [MeSupportCaseController::class, 'reportOutcome']);
     Route::get('me/support-cases/{supportCase}/attachments', [MeSupportCaseController::class, 'attachments']);
+    Route::post('me/support-cases/{supportCase}/documents', [MeSupportCaseController::class, 'uploadDocument']);
     Route::get('me/support-cases/{supportCase}/attachments/{attachment}', [MeSupportCaseController::class, 'downloadAttachment']);
     // Agent-portal campaigns. Agents hold NONE of the staff campaigns.*
     // permissions by design; visibility is ownership-based (audience
@@ -143,6 +144,7 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     // Read-only, agent-scoped follow-up (งานค้าง) tracker — own policies only.
     Route::get('me/agent/follow-ups', [AgentFollowUpController::class, 'index']);
     // Read-only policy detail — own policies only (404 for others).
+    Route::get('me/agent/policies', [MeAgentController::class, 'policies']);
     Route::get('me/agent/policies/{policy}', [MeAgentController::class, 'showPolicy']);
     Route::get('me/agent/payouts/{batch}/statement/direct', [MeAgentController::class, 'payoutStatementDirect']);
     Route::get('me/agent/payouts/{batch}/statement/referral', [MeAgentController::class, 'payoutStatementReferral']);
@@ -471,6 +473,8 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     Route::get('support-cases/{supportCase}/mail', [SupportCaseController::class, 'mail']);
     // Re-attach a file already stored on the case instead of re-uploading it.
     Route::get('support-cases/{supportCase}/files', [SupportCaseController::class, 'files']);
+    Route::post('support-cases/{supportCase}/documents', [SupportCaseController::class, 'uploadDocument']);
+    Route::patch('support-cases/{supportCase}/files/{attachment}/select', [SupportCaseController::class, 'toggleSelected']);
     Route::post('support-cases/{supportCase}/files/{attachment}/reattach', [SupportCaseController::class, 'reattachFile']);
     Route::post('support-cases/{supportCase}/insurers/{insurer}/request-quote', [SupportCaseController::class, 'requestQuote']);
     // Ask several insurers in one action — each still gets its own thread.
@@ -505,6 +509,7 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     Route::get('campaigns/{campaign}/accounting/export', [CampaignController::class, 'accountingExport']);
     // Handoff to the policy wizard — mirrors policies/{policy}/renewal-draft.
     Route::get('support-cases/{supportCase}/policy-draft', [SupportCaseController::class, 'policyDraft']);
+    Route::post('support-cases/{supportCase}/send-to-draft', [SupportCaseController::class, 'sendToDraft']);
     Route::post('support-cases/{supportCase}/link-policy', [SupportCaseController::class, 'linkPolicy']);
 
     // Mail (Zoho-proxied). Bodies are Zoho-shaped — see useEmailApi.ts on the frontend.

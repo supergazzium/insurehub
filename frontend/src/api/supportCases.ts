@@ -12,6 +12,7 @@ export type SupportCaseStatus =
   | 'quotes_received'
   | 'sent_to_agent'
   | 'won'
+  | 'drafting'
   | 'lost'
 
 export type LostReason =
@@ -209,6 +210,7 @@ export const STATUS_LABELS: Record<SupportCaseStatus, string> = {
   quotes_received: 'ได้รับใบเสนอราคา',
   sent_to_agent: 'ส่งให้ตัวแทนแล้ว',
   won: 'ลูกค้าตัดสินใจทำ',
+  drafting: 'ส่งร่างกรมธรรม์แล้ว',
   lost: 'ลูกค้าปฏิเสธ',
 }
 
@@ -218,6 +220,7 @@ export const STATUS_BADGE: Record<SupportCaseStatus, string> = {
   quotes_received: 'bg-purple-50 text-purple-700 ring-purple-200',
   sent_to_agent: 'bg-amber-50 text-amber-700 ring-amber-200',
   won: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  drafting: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
   lost: 'bg-rose-50 text-rose-700 ring-rose-200',
 }
 
@@ -227,6 +230,7 @@ export const STATUS_DOT: Record<SupportCaseStatus, string> = {
   quotes_received: 'bg-purple-500',
   sent_to_agent: 'bg-amber-500',
   won: 'bg-emerald-500',
+  drafting: 'bg-indigo-500',
   lost: 'bg-rose-500',
 }
 
@@ -291,14 +295,14 @@ export interface CaseMailAttachment {
   name: string
   sizeBytes: number | null
   mimeType: string | null
-  direction: 'inbound' | 'outbound'
+  direction: 'inbound' | 'outbound' | 'upload'
   /** Only downloaded inbound files can be read or forwarded. */
   available: boolean
 }
 
 export interface CaseMailMessage {
   id: string
-  direction: 'inbound' | 'outbound'
+  direction: 'inbound' | 'outbound' | 'upload'
   fromAddress: string
   fromName: string | null
   toAddresses: string
@@ -423,6 +427,12 @@ export interface PolicyDraftPrefill {
 }
 
 /** Prefill values for the policy wizard. Nothing is persisted server-side. */
+/** Hand a won case to the policy wizard — moves it to 'drafting' so another
+ *  internal user is expected to finish the policy. */
+export function sendToDraft(caseId: string) {
+  return api.post<Single<SupportCaseRow>>(`support-cases/${caseId}/send-to-draft`, {})
+}
+
 export function fetchPolicyDraft(caseId: string) {
   return api.get<{ data: PolicyDraftPrefill }>(`support-cases/${caseId}/policy-draft`)
 }
@@ -476,6 +486,15 @@ export interface ReportOutcomePayload {
 /** The one state change an agent may drive — step 7 of the flow. */
 export function reportOutcome(id: string, payload: ReportOutcomePayload) {
   return api.post<Single<SupportCaseRow>>(`me/support-cases/${id}/outcome`, payload)
+}
+
+/** Agent uploads a document (image/PDF) for their own ขอราคา case. */
+export function uploadMyCaseDocument(caseId: string, file: File) {
+  const form = new FormData()
+  form.append('file', file)
+  return api.post<{ data: { id: string; name: string; sizeBytes: number | null; mimeType: string | null } }>(
+    `me/support-cases/${caseId}/documents`, form,
+  )
 }
 
 export function fetchMyCaseAttachments(id: string) {
@@ -584,7 +603,7 @@ export interface CaseFile {
   name: string
   sizeBytes: number | null
   mimeType: string | null
-  direction: 'inbound' | 'outbound'
+  direction: 'inbound' | 'outbound' | 'upload'
   /** Which insurer the document came from / was sent to (null if not tied to
    *  a carrier thread). */
   carrierCode?: string | null
@@ -593,6 +612,8 @@ export interface CaseFile {
   dateAt?: string | null
   /** The quotation the customer chose when the case was won. */
   isWon?: boolean
+  /** The internal user's multi-file "สำคัญ" flag. */
+  isSelected?: boolean
 }
 
 /** Files already stored on the case, so the composer can re-attach one. */
@@ -601,6 +622,22 @@ export function fetchCaseFiles(caseId: string) {
 }
 
 /** Push a stored file back to Zoho and get fresh send handles. */
+/** Upload a case document directly (image/PDF, no email). Internal staff. */
+export function uploadCaseDocument(caseId: string, file: File) {
+  const form = new FormData()
+  form.append('file', file)
+  return api.post<{ data: { id: string; name: string; sizeBytes: number | null; mimeType: string | null } }>(
+    `support-cases/${caseId}/documents`, form,
+  )
+}
+
+/** Toggle the "สำคัญ" flag on one case file (internal). */
+export function toggleCaseFileSelected(caseId: string, attachmentId: string, selected: boolean) {
+  return api.patch<{ data: { id: string; isSelected: boolean } }>(
+    `support-cases/${caseId}/files/${attachmentId}/select`, { selected },
+  )
+}
+
 export function reattachCaseFile(caseId: string, attachmentId: string) {
   return api.post<{ data: ZohoAttachmentRef }>(
     `support-cases/${caseId}/files/${attachmentId}/reattach`,

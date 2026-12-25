@@ -34,6 +34,7 @@ import {
   type SupportCaseStatus,
   type LostReason,
   type AssignableUser,
+  sendToDraft,
 } from '../../api/supportCases'
 
 const route = useRoute()
@@ -277,6 +278,16 @@ async function saveCard(): Promise<void> {
  */
 async function goCreatePolicy(): Promise<void> {
   if (!row.value) return
+  // Mark the hand-off BEFORE navigating: the case moves to "drafting" so the
+  // queue shows another intern is expected to finish the policy. If the case
+  // is already drafting this is a no-op server-side. A failure here must not
+  // block opening the wizard, so we proceed either way.
+  if (row.value.status === 'won') {
+    try {
+      const { data } = await sendToDraft(row.value.id)
+      row.value = data
+    } catch { /* non-fatal — still open the wizard */ }
+  }
   await router.push({ name: 'policy-new', query: { fromCase: row.value.id } })
 }
 
@@ -399,9 +410,11 @@ function eventSummary(ev: SupportCaseEventRow): string {
             {{ STATUS_LABELS[to] }}
           </button>
 
-          <!-- The handoff. Only in `won`, and only once. -->
+          <!-- The handoff. In `won` it moves the case to drafting; in
+               `drafting` it re-opens the wizard so whoever took it over can
+               keep finishing. Hidden once a policy is linked. -->
           <button
-            v-if="row.status === 'won' && !row.convertedPolicyId"
+            v-if="(row.status === 'won' || row.status === 'drafting') && !row.convertedPolicyId"
             type="button"
             :disabled="busy"
             class="rounded-lg bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50"
@@ -409,7 +422,7 @@ function eventSummary(ev: SupportCaseEventRow): string {
             @click="goCreatePolicy"
           >
             <i class="pi pi-file-edit mr-1 text-xs" />
-            สร้างกรมธรรม์
+            {{ row.status === 'drafting' ? 'เปิดร่างกรมธรรม์' : 'สร้างกรมธรรม์' }}
           </button>
           <RouterLink
             v-else-if="row.convertedPolicyId"

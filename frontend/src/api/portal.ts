@@ -309,3 +309,20 @@ export function fetchLineConnectUrl() {
 export function disconnectLine() {
   return api.post<{ message: string }>('auth/line/disconnect', {})
 }
+
+// ── กรมธรรม์ของฉัน (my policies) ───────────────────────────────────────────
+export interface MyPolicyRow {
+  id: string
+  policyNo: string | null
+  productName: string | null
+  customerName: string
+  expiryDate: string | null
+  annualPremium: number
+  status: string | null
+}
+
+/** The signed-in agent's own policies (writing_agent_id = self), lean list. */
+export function fetchMyPolicies(params: { q?: string } = {}) {
+  const qs = params.q ? `?q=${encodeURIComponent(params.q)}` : ''
+  return api.get<{ data: MyPolicyRow[] }>(`me/agent/policies${qs}`)
+}
