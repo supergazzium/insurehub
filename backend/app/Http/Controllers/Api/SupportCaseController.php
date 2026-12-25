@@ -178,7 +178,11 @@ class SupportCaseController extends ApiController
                 'customer_phone' => $data['customerPhone'] ?? null,
                 'customer_email' => $data['customerEmail'] ?? null,
                 'agent_id' => $data['agentId'] ?? null,
-                'owner_user_id' => $data['ownerUserId'] ?? null,
+                // An internal user who opens a case owns it by default — they
+                // are the person in charge. Agent-opened cases (the portal
+                // controller) leave this null, so assignment is prompted only
+                // there. An explicit ownerUserId on the form still wins.
+                'owner_user_id' => $data['ownerUserId'] ?? $userId,
                 'product_note' => $data['productNote'],
                 'target_premium' => $data['targetPremium'] ?? null,
                 'requirements' => $data['requirements'] ?? null,
@@ -195,6 +199,13 @@ class SupportCaseController extends ApiController
             if (($data['nextAction'] ?? null) === null) {
                 $case->loadMissing('tenant');
                 $this->service->applyDefaultNextAction($case);
+                // The creator owns the case, so "มอบหมายผู้รับผิดชอบ" is already
+                // done — the next thing owed is emailing the insurers, exactly
+                // as assign() seeds it. (Only when we auto-assigned the owner;
+                // an explicitly-unassigned case keeps the มอบหมาย prompt.)
+                if ($case->owner_user_id !== null) {
+                    $case->next_action = 'ส่งอีเมลขอใบเสนอราคา';
+                }
                 $case->save();
             }
             $this->service->recordEvent($case, 'created', $userId);
