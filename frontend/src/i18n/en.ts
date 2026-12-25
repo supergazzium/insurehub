@@ -1229,6 +1229,7 @@ export default {
       referral: 'Team',
       followUps: 'Follow-ups',
       cases: 'Quote requests',
+      policies: 'My policies',
       earnings: 'Earnings',
       settings: 'Settings',
     },

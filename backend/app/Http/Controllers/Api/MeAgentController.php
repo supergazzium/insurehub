@@ -47,6 +47,64 @@ class MeAgentController extends ApiController
      * but no mutation routes are exposed to agents). Backs the portal follow-up
      * row → read-only policy view.
      */
+    /**
+     * GET /me/agent/policies — the signed-in agent's OWN policies (lean list).
+     *
+     * Scoped to writing_agent_id = this agent, mirroring showPolicy's guard.
+     * Deliberately lean (the internal list resource is far heavier): only the
+     * columns the portal "กรมธรรม์ของฉัน" table renders. Sorted by expiry
+     * ascending so the soonest-expiring — the actionable ones — surface first;
+     * rows with no expiry date fall to the end.
+     *
+     * @return array<string,mixed>
+     */
+    public function policies(Request $request): array
+    {
+        $agent = $this->currentAgent($request);
+
+        $rows = DB::table('policies as p')
+            ->leftJoin('customers as c', 'c.id', '=', 'p.customer_id')
+            ->leftJoin('products as pr', 'pr.id', '=', 'p.product_id')
+            ->where('p.tenant_id', $agent->tenant_id)
+            ->where('p.writing_agent_id', $agent->id)
+            ->whereNull('p.deleted_at')
+            ->when($request->filled('q'), function ($qq) use ($request): void {
+                $like = '%'.$request->string('q').'%';
+                $qq->where(function ($w) use ($like): void {
+                    $w->where('p.policy_no', 'like', $like)
+                        ->orWhere('p.application_no', 'like', $like)
+                        ->orWhere('pr.name', 'like', $like)
+                        ->orWhere('c.first_name', 'like', $like)
+                        ->orWhere('c.last_name', 'like', $like)
+                        ->orWhere('c.juristic_name', 'like', $like);
+                });
+            })
+            // NULL expiry dates last, then soonest first.
+            ->orderByRaw('p.expiry_date IS NULL, p.expiry_date ASC')
+            ->select([
+                'p.id', 'p.policy_no', 'p.application_no', 'p.status',
+                'p.annual_premium', 'p.expiry_date',
+                'pr.name as product_name',
+                'c.customer_type', 'c.first_name', 'c.last_name', 'c.juristic_name',
+            ])
+            ->limit(500)
+            ->get();
+
+        return [
+            'data' => $rows->map(fn ($r): array => [
+                'id' => (string) $r->id,
+                'policyNo' => $r->policy_no ?: $r->application_no,
+                'productName' => $r->product_name,
+                'customerName' => $r->customer_type === 'corporate'
+                    ? trim((string) ($r->juristic_name ?? ''))
+                    : trim(($r->first_name ?? '').' '.($r->last_name ?? '')),
+                'expiryDate' => $r->expiry_date,
+                'annualPremium' => (float) $r->annual_premium,
+                'status' => $r->status,
+            ])->all(),
+        ];
+    }
+
     public function showPolicy(Request $request, Policy $policy): PolicyResource
     {
         $agent = $this->currentAgent($request);

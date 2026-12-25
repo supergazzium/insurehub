@@ -56,7 +56,7 @@ const IMPLEMENTED_MODULES = new Set([
   'agent-support',
   'campaigns',
   // Phase 2 (agent portal)
-  'portal-dashboard', 'portal-profile', 'portal-referral', 'portal-settings', 'portal-earnings', 'portal-cases',
+  'portal-dashboard', 'portal-profile', 'portal-referral', 'portal-settings', 'portal-earnings', 'portal-cases', 'portal-policies',
   // Declared explicitly below under PortalLayout. It MUST be listed here:
   // the auto-generated placeholder routes are children of AppLayout, which
   // the router guard redirects agents away from — so an agent-only module
@@ -254,6 +254,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'portal/earnings', name: 'portal-earnings', component: PortalEarnings, meta: { moduleKey: 'portal-earnings' } },
       // Agent-portal quotation desk (Phase 6 of docs/support-case-spec.md).
       { path: 'portal/cases', name: 'portal-cases', component: () => import('../pages/portal/PortalCases.vue'), meta: { moduleKey: 'portal-cases' } },
+      { path: 'portal/policies', name: 'portal-policies', component: () => import('../pages/portal/PortalPolicies.vue'), meta: { moduleKey: 'portal-policies' } },
       { path: 'portal/policies/:id', name: 'portal-policy-view', component: () => import('../pages/portal/PortalPolicyView.vue'), meta: { moduleKey: 'portal-cases' } },
       // Agent-portal campaign cards — module shell (step 2).
       { path: 'portal/campaigns', name: 'portal-campaigns', component: () => import('../pages/portal/PortalCampaigns.vue'), meta: { moduleKey: 'portal-campaigns' } },
