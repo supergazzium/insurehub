@@ -18,6 +18,7 @@ import { splitCustomerQuery } from '../../utils/genderFromTitle'
 import { createSupportCase, fetchAssignableUsers, type AssignableUser } from '../../api/supportCases'
 import { fetchCarrierList, type CarrierListRow } from '../../api/carriers'
 import { ApiError } from '../../api/client'
+import { useAuthStore } from '../../stores/auth'
 
 const router = useRouter()
 
@@ -49,6 +50,13 @@ onMounted(async () => {
   ])
   carriers.value = carrierRes.data ?? []
   owners.value = ownerRes.data ?? []
+  // An internal user who opens a case is the person in charge by default, so
+  // pre-select them if they appear in the assignable list. They can still
+  // hand it to someone else or clear it before saving.
+  const meId = useAuthStore().user?.id
+  if (meId && !form.value.ownerUserId && owners.value.some((o) => String(o.id) === String(meId))) {
+    form.value.ownerUserId = String(meId)
+  }
 })
 
 // ── Customer picker ──────────────────────────────────────────────────────
@@ -297,7 +305,7 @@ async function submit(): Promise<void> {
               class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
               data-testid="owner-select"
             >
-              <option value="">— มอบหมายภายหลัง —</option>
+              <option value="">— ยังไม่มอบหมาย (มอบหมายภายหลัง) —</option>
               <option v-for="o in owners" :key="o.id" :value="o.id">{{ o.name }}</option>
             </select>
           </div>
