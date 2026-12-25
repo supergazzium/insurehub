@@ -549,6 +549,17 @@ export const MODULES: ModuleDef[] = [
     roles: ['agent'],
     functions: [],
   },
+  {
+    key: 'portal-policies',
+    number: 106,
+    routePath: '/portal/policies',
+    routeName: 'portal-policies',
+    icon: 'pi pi-file',
+    i18nKey: 'portalPolicies',
+    group: 'portal',
+    roles: ['agent'],
+    functions: [],
+  },
   // Agent-facing campaign cards. Route name MUST stay `portal-*` — the
   // router guard hard-locks agents to portal-prefixed routes. No `permission`
   // key: agents hold none of the staff campaigns.* ticks by design; access is
