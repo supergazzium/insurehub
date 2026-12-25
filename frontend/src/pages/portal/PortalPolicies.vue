@@ -75,13 +75,13 @@ function openPolicy(id: string): void {
         <h1 class="text-2xl font-semibold text-slate-900">กรมธรรม์ของฉัน</h1>
         <p class="text-sm text-slate-500 mt-1">กรมธรรม์ที่คุณเป็นผู้ขาย — เรียงตามวันหมดอายุที่ใกล้ที่สุด</p>
       </div>
-      <div class="relative">
+      <div class="relative w-full sm:w-auto">
         <i class="pi pi-search pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-slate-400" />
         <input
           v-model="q"
           type="text"
           placeholder="ค้นหา เลขกรมธรรม์ / ผลิตภัณฑ์ / ลูกค้า"
-          class="w-72 rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-sm focus:border-brand-400 focus:outline-none"
+          class="w-full sm:w-72 rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-sm focus:border-brand-400 focus:outline-none"
           data-testid="policy-search"
         />
       </div>
