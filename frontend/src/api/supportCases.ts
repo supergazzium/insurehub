@@ -12,6 +12,7 @@ export type SupportCaseStatus =
   | 'quotes_received'
   | 'sent_to_agent'
   | 'won'
+  | 'drafting'
   | 'lost'
 
 export type LostReason =
@@ -209,6 +210,7 @@ export const STATUS_LABELS: Record<SupportCaseStatus, string> = {
   quotes_received: 'ได้รับใบเสนอราคา',
   sent_to_agent: 'ส่งให้ตัวแทนแล้ว',
   won: 'ลูกค้าตัดสินใจทำ',
+  drafting: 'ส่งร่างกรมธรรม์แล้ว',
   lost: 'ลูกค้าปฏิเสธ',
 }
 
@@ -218,6 +220,7 @@ export const STATUS_BADGE: Record<SupportCaseStatus, string> = {
   quotes_received: 'bg-purple-50 text-purple-700 ring-purple-200',
   sent_to_agent: 'bg-amber-50 text-amber-700 ring-amber-200',
   won: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  drafting: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
   lost: 'bg-rose-50 text-rose-700 ring-rose-200',
 }
 
@@ -227,6 +230,7 @@ export const STATUS_DOT: Record<SupportCaseStatus, string> = {
   quotes_received: 'bg-purple-500',
   sent_to_agent: 'bg-amber-500',
   won: 'bg-emerald-500',
+  drafting: 'bg-indigo-500',
   lost: 'bg-rose-500',
 }
 
@@ -423,6 +427,12 @@ export interface PolicyDraftPrefill {
 }
 
 /** Prefill values for the policy wizard. Nothing is persisted server-side. */
+/** Hand a won case to the policy wizard — moves it to 'drafting' so another
+ *  internal user is expected to finish the policy. */
+export function sendToDraft(caseId: string) {
+  return api.post<Single<SupportCaseRow>>(`support-cases/${caseId}/send-to-draft`, {})
+}
+
 export function fetchPolicyDraft(caseId: string) {
   return api.get<{ data: PolicyDraftPrefill }>(`support-cases/${caseId}/policy-draft`)
 }

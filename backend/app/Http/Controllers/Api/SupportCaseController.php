@@ -708,7 +708,7 @@ class SupportCaseController extends ApiController
         Gate::authorize('support_cases.view');
         $this->assertTenant($request, $supportCase);
 
-        if ((string) $supportCase->status !== SupportCaseStatus::WON) {
+        if (! in_array((string) $supportCase->status, [SupportCaseStatus::WON, SupportCaseStatus::DRAFTING], true)) {
             throw ValidationException::withMessages([
                 'status' => 'สร้างกรมธรรม์ได้เฉพาะเคสที่ลูกค้าตัดสินใจทำแล้วเท่านั้น',
             ]);
@@ -751,6 +751,36 @@ class SupportCaseController extends ApiController
     }
 
     /**
+     * POST /support-cases/{case}/send-to-draft — hand a won case off to the
+     * policy wizard. Moves WON → DRAFTING ("ส่งร่างกรมธรรม์แล้ว") so the queue
+     * shows that a DIFFERENT internal user is now expected to finish and spot-
+     * check the policy. Idempotent: calling it while already drafting is a
+     * no-op, so re-opening the wizard doesn't error.
+     */
+    public function sendToDraft(Request $request, SupportCase $supportCase): SupportCaseResource
+    {
+        Gate::authorize('support_cases.update');
+        $this->assertTenant($request, $supportCase);
+
+        if ((string) $supportCase->status === SupportCaseStatus::DRAFTING) {
+            return $this->fresh($supportCase);
+        }
+        if ($supportCase->converted_policy_id !== null) {
+            throw ValidationException::withMessages([
+                'status' => 'เคสนี้ผูกกับกรมธรรม์ไปแล้ว',
+            ]);
+        }
+
+        $this->service->transition(
+            $supportCase,
+            SupportCaseStatus::DRAFTING,
+            (int) $request->user()->id,
+        );
+
+        return $this->fresh($supportCase);
+    }
+
+    /**
      * POST /support-cases/{case}/link-policy — record the policy the wizard
      * created, closing the loop so a won case can't be converted twice.
      */
@@ -774,6 +804,9 @@ class SupportCaseController extends ApiController
             ->findOr((int) $data['policyId'], fn () => abort(404));
 
         $supportCase->update(['converted_policy_id' => $policy->id]);
+        // Back-reference so the policy draft can point to the case it came from
+        // (the intern finishing the draft is not the case-manager).
+        $policy->forceFill(['support_case_id' => $supportCase->id])->save();
         $this->service->recordEvent($supportCase, 'converted', (int) $request->user()->id, null, [
             'policy_id' => (string) $policy->id,
             'policy_no' => $policy->policy_no,

@@ -506,6 +506,7 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function (): void {
     Route::get('campaigns/{campaign}/accounting/export', [CampaignController::class, 'accountingExport']);
     // Handoff to the policy wizard — mirrors policies/{policy}/renewal-draft.
     Route::get('support-cases/{supportCase}/policy-draft', [SupportCaseController::class, 'policyDraft']);
+    Route::post('support-cases/{supportCase}/send-to-draft', [SupportCaseController::class, 'sendToDraft']);
     Route::post('support-cases/{supportCase}/link-policy', [SupportCaseController::class, 'linkPolicy']);
 
     // Mail (Zoho-proxied). Bodies are Zoho-shaped — see useEmailApi.ts on the frontend.
