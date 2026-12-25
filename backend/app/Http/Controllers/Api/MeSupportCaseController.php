@@ -313,6 +313,41 @@ class MeSupportCaseController extends ApiController
     // ── Internals ────────────────────────────────────────────────────────
 
     /** @return list<int> message ids belonging to this case's threads */
+    /**
+     * POST /me/support-cases/{case}/documents — an agent uploads a document
+     * for their own ขอราคา case (ID photo, prior policy, vehicle photo, …).
+     *
+     * Images and PDFs only. Delegates to the shared store on the staff
+     * controller so the bytes land exactly where internal uploads do, with
+     * direction 'upload' and support_case_id set — the internal "ไฟล์ทั้งหมด"
+     * view then shows them alongside everything else. Not auto-flagged สำคัญ;
+     * an internal user selects those.
+     *
+     * @return array<string,mixed>
+     */
+    public function uploadDocument(
+        Request $request,
+        SupportCase $supportCase,
+        SupportCaseController $staff,
+    ): array {
+        $this->assertOwned($request, $supportCase);
+
+        $request->validate([
+            'file' => ['required', 'file', 'max:25600', 'mimes:jpg,jpeg,png,webp,pdf'],
+        ]);
+
+        // created_by_user_id is null for an agent; record who via the agent is
+        // out of scope here — the file is attributed to the case.
+        $att = $staff->storeCaseUpload($supportCase, $request->file('file'), null);
+
+        return ['data' => [
+            'id' => (string) $att->id,
+            'name' => $att->attachment_name,
+            'sizeBytes' => $att->size_bytes,
+            'mimeType' => $att->mime_type,
+        ]];
+    }
+
     private function caseMessageIds(SupportCase $case): array
     {
         return MailThread::query()

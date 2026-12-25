@@ -23,6 +23,7 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -854,11 +855,17 @@ class SupportCaseController extends ApiController
             ? (int) $supportCase->won_attachment_id
             : null;
 
+        // Two ways a file belongs to the case: linked to one of its mail
+        // messages (quotations in/out), OR uploaded directly against the case
+        // (direction 'upload' — agent/internal documents, no email).
         $rows = MailAttachment::query()
             ->where('tenant_id', $supportCase->tenant_id)
-            ->whereIn('mail_message_id', array_keys($context))
             ->whereNotNull('stored_path')
             ->whereNotNull('downloaded_at')
+            ->where(function ($q) use ($context, $supportCase): void {
+                $q->whereIn('mail_message_id', array_keys($context))
+                    ->orWhere('support_case_id', $supportCase->id);
+            })
             ->orderByDesc('id')
             ->get();
 
@@ -872,16 +879,114 @@ class SupportCaseController extends ApiController
                     'sizeBytes' => $a->size_bytes,
                     'mimeType' => $a->mime_type,
                     'direction' => $a->direction,
-                    // Which insurer this document belongs to (null for files not
-                    // tied to a carrier thread).
+                    // Which insurer this document belongs to (null for uploads /
+                    // files not tied to a carrier thread).
                     'carrierCode' => $ctx['carrierCode'] ?? null,
                     'carrierName' => $ctx['carrierName'] ?? null,
-                    'dateAt' => $ctx['dateAt'] ?? null,
+                    'dateAt' => $ctx['dateAt'] ?? $a->created_at?->toIso8601String(),
                     // The quotation the customer chose, marked when the case was won.
                     'isWon' => $wonId !== null && (int) $a->id === $wonId,
+                    // The internal user's multi-file "สำคัญ" flag.
+                    'isSelected' => (bool) $a->is_selected,
                 ];
             })->all(),
         ];
+    }
+
+    /**
+     * POST /support-cases/{case}/documents — upload a case document directly
+     * (no email). Internal users attach reference files; the agent portal has
+     * its own thin wrapper (MeSupportCaseController) for the ขอราคา form.
+     *
+     * Images and PDFs only. Stored on our own disk as direction 'upload',
+     * linked to the case via support_case_id (mail_message_id stays null).
+     * Uploads are NOT auto-flagged สำคัญ — an internal user selects those.
+     *
+     * @return array<string,mixed>
+     */
+    public function uploadDocument(Request $request, SupportCase $supportCase): array
+    {
+        Gate::authorize('support_cases.update');
+        $this->assertTenant($request, $supportCase);
+
+        $request->validate([
+            'file' => ['required', 'file', 'max:25600', 'mimes:jpg,jpeg,png,webp,pdf'],
+        ]);
+
+        $att = $this->storeCaseUpload($supportCase, $request->file('file'), (int) $request->user()->id);
+
+        return ['data' => [
+            'id' => (string) $att->id,
+            'name' => $att->attachment_name,
+            'sizeBytes' => $att->size_bytes,
+            'mimeType' => $att->mime_type,
+        ]];
+    }
+
+    /**
+     * PATCH /support-cases/{case}/files/{attachment}/select — toggle the
+     * internal "สำคัญ" flag on one file (the files that actually matter for
+     * this case). Multi-select: any number of files may be flagged.
+     *
+     * @return array<string,mixed>
+     */
+    public function toggleSelected(
+        Request $request,
+        SupportCase $supportCase,
+        MailAttachment $attachment,
+    ): array {
+        Gate::authorize('support_cases.update');
+        $this->assertTenant($request, $supportCase);
+        abort_unless((int) $attachment->tenant_id === $this->tenantId($request), 404);
+        abort_unless($this->attachmentBelongsToCase($supportCase, $attachment), 404);
+
+        $data = $request->validate(['selected' => ['required', 'boolean']]);
+        $attachment->forceFill(['is_selected' => (bool) $data['selected']])->save();
+
+        return ['data' => ['id' => (string) $attachment->id, 'isSelected' => (bool) $attachment->is_selected]];
+    }
+
+    /**
+     * Persist an uploaded file as a case document. Shared by the internal and
+     * agent-portal upload paths. The filename is kept for display but stored
+     * under a generated name so a hostile name can't escape the directory —
+     * mirrors the inbound poller.
+     */
+    public function storeCaseUpload(SupportCase $case, \Illuminate\Http\UploadedFile $file, ?int $byUserId): MailAttachment
+    {
+        $original = (string) $file->getClientOriginalName();
+        $safe = preg_replace('/[^A-Za-z0-9._-]/', '_', $original) ?: 'file';
+        $dir = "case-documents/{$case->tenant_id}/{$case->id}";
+        $path = $dir.'/'.Str::random(24).'-'.$safe;
+        Storage::disk('local')->put($path, file_get_contents((string) $file->getRealPath()));
+
+        return MailAttachment::create([
+            'tenant_id' => $case->tenant_id,
+            'mail_message_id' => null,
+            'support_case_id' => $case->id,
+            'direction' => 'upload',
+            'is_selected' => false,
+            'attachment_name' => $original,
+            'disk' => 'local',
+            'stored_path' => $path,
+            'size_bytes' => $file->getSize(),
+            'mime_type' => $file->getMimeType(),
+            'uploaded_by_user_id' => $byUserId,
+            'downloaded_at' => now(),
+        ]);
+    }
+
+    /** True when the attachment is reachable from this case (upload or mail). */
+    private function attachmentBelongsToCase(SupportCase $case, MailAttachment $attachment): bool
+    {
+        if ((int) $attachment->support_case_id === (int) $case->id) {
+            return true;
+        }
+
+        return MailThread::query()
+            ->where('support_case_id', $case->id)
+            ->whereHas('messages', fn ($q) => $q->where('id', $attachment->mail_message_id))
+            ->exists();
     }
 
     /**
