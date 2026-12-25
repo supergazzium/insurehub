@@ -23,6 +23,10 @@ final class SupportCaseStatus
     public const QUOTES_RECEIVED = 'quotes_received';
     public const SENT_TO_AGENT = 'sent_to_agent';
     public const WON = 'won';
+    // The customer decided to buy and the case-manager has handed it off for a
+    // draft policy — a DIFFERENT internal user fills in and spot-checks the
+    // policy. The case stays here until that policy is created and linked.
+    public const DRAFTING = 'drafting';
     public const LOST = 'lost';
 
     /** @var array<string, list<string>> */
@@ -33,8 +37,13 @@ final class SupportCaseStatus
         self::QUOTES_RECEIVED => [self::SENT_TO_AGENT, self::REQUESTING, self::LOST],
         // Back to quotes_received covers "send the agent a different quote".
         self::SENT_TO_AGENT => [self::WON, self::LOST, self::QUOTES_RECEIVED],
-        // Terminal: a policy exists. Never transition out.
-        self::WON => [],
+        // Customer said yes. "สร้างกรมธรรม์" hands the case to another intern →
+        // drafting. (Lost is still reachable if the deal collapses afterwards.)
+        self::WON => [self::DRAFTING, self::LOST],
+        // The draft is being finished by whoever took it over; the policy is
+        // linked while here (converted_policy_id). Back to won covers a
+        // hand-off made by mistake; otherwise this is where a sold case rests.
+        self::DRAFTING => [self::WON],
         // Reopenable: the customer came back.
         self::LOST => [self::REQUESTING],
     ];
@@ -86,6 +95,7 @@ final class SupportCaseStatus
             self::QUOTES_RECEIVED => 'ได้รับใบเสนอราคา',
             self::SENT_TO_AGENT => 'ส่งให้ตัวแทนแล้ว',
             self::WON => 'ลูกค้าตัดสินใจทำ',
+            self::DRAFTING => 'ส่งร่างกรมธรรม์แล้ว',
             self::LOST => 'ลูกค้าปฏิเสธ',
         ][$status] ?? $status;
     }

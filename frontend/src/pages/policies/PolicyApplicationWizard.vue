@@ -2686,9 +2686,24 @@ async function searchAgents(q: string): Promise<AgentListRow[]> {
       class="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm"
       data-testid="from-case-banner"
     >
-      <div class="font-medium text-brand-800">
-        <i class="pi pi-link mr-1 text-xs" />
-        สร้างจากเคส {{ supportCaseRef.caseNo }}
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="font-medium text-brand-800">
+          <i class="pi pi-link mr-1 text-xs" />
+          สร้างจากเคส {{ supportCaseRef.caseNo }}
+        </span>
+        <!-- The case-manager and the person finishing this draft are different
+             people (the case is in "ส่งร่างแล้ว"), so link back to the case —
+             in a new tab, to keep the half-filled draft open. -->
+        <a
+          :href="`/insurehub/support/${supportCaseRef.id}`"
+          target="_blank"
+          rel="noopener"
+          class="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs text-brand-700 ring-1 ring-brand-200 hover:bg-brand-100"
+          data-testid="open-case"
+        >
+          <i class="pi pi-external-link text-[10px]" />
+          เปิดเคส (แท็บใหม่)
+        </a>
       </div>
       <ul class="mt-1 list-inside list-disc text-xs text-brand-700">
         <li>แบบประกันที่ลูกค้าต้องการ: {{ supportCaseRef.productNote }} — เลือกผลิตภัณฑ์ให้ตรงด้านล่าง</li>
