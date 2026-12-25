@@ -10,6 +10,7 @@ import { ref, computed, onMounted, nextTick } from 'vue'
 import {
   fetchMyCases,
   createMyCase,
+  uploadMyCaseDocument,
   reportOutcome,
   fetchMyCaseAttachments,
   downloadMyCaseAttachment,
@@ -58,6 +59,7 @@ function errMessage(e: unknown, fallback: string): string {
 
 // ── New case ─────────────────────────────────────────────────────────────
 const showNew = ref(false)
+const newFiles = ref<File[]>([])
 const newPanel = ref<HTMLElement | null>(null)
 const form = ref({
   customerId: '',
@@ -129,6 +131,15 @@ const newValid = computed(
   () => form.value.customerName.trim() !== '' && form.value.productNote.trim() !== '',
 )
 
+function onNewFiles(e: Event): void {
+  const input = e.target as HTMLInputElement
+  newFiles.value = [...newFiles.value, ...Array.from(input.files ?? [])]
+  input.value = ''
+}
+function removeNewFile(i: number): void {
+  newFiles.value = newFiles.value.filter((_, idx) => idx !== i)
+}
+
 async function submitNew(): Promise<void> {
   if (!newValid.value) return
   busy.value = true
@@ -136,7 +147,7 @@ async function submitNew(): Promise<void> {
   try {
     // v-model on a number input gives a number; String() accepts either.
     const premium = String(form.value.targetPremium ?? '').trim()
-    await createMyCase({
+    const created = await createMyCase({
       customerId: form.value.customerId || null,
       customerName: form.value.customerName.trim(),
       customerPhone: form.value.customerPhone.trim() || null,
@@ -145,6 +156,15 @@ async function submitNew(): Promise<void> {
       targetPremium: premium === '' ? null : Number(premium),
       requirements: form.value.requirements.trim() || null,
     })
+    // Upload any files the agent attached, now that the case exists. A failed
+    // upload must not lose the case, so failures are swallowed with a note.
+    const newCaseId = created.data.id
+    if (newCaseId && newFiles.value.length) {
+      for (const f of newFiles.value) {
+        try { await uploadMyCaseDocument(newCaseId, f) } catch { /* keep going */ }
+      }
+    }
+    newFiles.value = []
     showNew.value = false
     await load()
   } catch (e) {
@@ -384,6 +404,19 @@ function fmtBytes(n: number | null): string {
           placeholder="อายุ อาชีพ ประวัติสุขภาพ หรือเงื่อนไขที่ลูกค้าต้องการ"
           class="mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
         />
+
+        <label class="mt-3 block text-xs font-medium text-slate-500">ไฟล์แนบ (รูปภาพ / PDF)</label>
+        <label class="mt-1 flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-slate-300 px-3 py-2 text-sm text-slate-500 hover:border-brand-400">
+          <i class="pi pi-paperclip text-xs" />
+          <span>เลือกไฟล์ — บัตรประชาชน รูปรถ เล่มทะเบียน ฯลฯ</span>
+          <input type="file" accept="image/*,application/pdf" multiple class="hidden" @change="onNewFiles" />
+        </label>
+        <ul v-if="newFiles.length" class="mt-2 space-y-1">
+          <li v-for="(f, i) in newFiles" :key="i" class="flex items-center justify-between rounded bg-slate-50 px-2 py-1 text-xs text-slate-600">
+            <span class="truncate">{{ f.name }}</span>
+            <button type="button" class="text-slate-400 hover:text-rose-600" @click="removeNewFile(i)"><i class="pi pi-times text-[10px]" /></button>
+          </li>
+        </ul>
 
         <div class="mt-3 flex justify-end">
           <button
