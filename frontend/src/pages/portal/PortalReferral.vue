@@ -107,6 +107,7 @@ async function copyLink(): Promise<void> {
           <span class="text-slate-500 font-normal">({{ downline.length }})</span>
         </h2>
       </header>
+      <div class="overflow-x-auto">
       <table class="min-w-full text-sm">
         <thead class="bg-slate-50 text-xs text-slate-500 uppercase">
           <tr>
@@ -146,6 +147,7 @@ async function copyLink(): Promise<void> {
           </tr>
         </tbody>
       </table>
+      </div>
     </section>
   </div>
 </template>

@@ -114,6 +114,7 @@ async function doc(kind: 'direct' | 'referral' | 'certificate', batchId: string)
           <template v-if="data.totals.appliedDeduction > 0"> · หักคืน ฿{{ fmt(data.totals.appliedDeduction) }}</template>
           · หัก ณ ที่จ่าย ฿{{ fmt(data.totals.whtAmount) }}
         </p>
+        <div class="overflow-x-auto">
         <table class="w-full text-sm">
           <thead class="text-xs text-slate-500 text-left">
             <tr><th class="py-1.5">ประเภท</th><th class="py-1.5">กรมธรรม์</th><th class="py-1.5">รายละเอียด</th><th class="py-1.5 text-right">ยอด</th></tr>
@@ -128,6 +129,7 @@ async function doc(kind: 'direct' | 'referral' | 'certificate', batchId: string)
             </tr>
           </tbody>
         </table>
+        </div>
         <div v-if="data.waiting.length" class="mt-4">
           <div class="text-xs font-semibold text-amber-700 mb-1">รอเงื่อนไข ({{ data.waiting.length }})</div>
           <ul class="space-y-1 text-xs">
@@ -141,6 +143,7 @@ async function doc(kind: 'direct' | 'referral' | 'certificate', batchId: string)
 
       <section class="card p-5">
         <h2 class="font-semibold text-slate-900 mb-3">ประวัติการรับเงิน</h2>
+        <div class="overflow-x-auto">
         <table class="w-full text-sm" data-testid="earnings-history">
           <thead class="text-xs text-slate-500 text-left">
             <tr>
@@ -176,6 +179,7 @@ async function doc(kind: 'direct' | 'referral' | 'certificate', batchId: string)
             </tr>
           </tbody>
         </table>
+        </div>
       </section>
     </template>
   </div>
