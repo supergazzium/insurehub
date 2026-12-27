@@ -97,17 +97,18 @@ function switchLocale(): void {
             </div>
           </div>
 
-          <!-- Desktop nav -->
-          <nav class="hidden md:flex items-center gap-1">
+          <!-- Desktop nav — shown from lg up; below that the hamburger drawer
+               handles it, so six tabs never crowd the bar on a tablet. -->
+          <nav class="hidden lg:flex items-center gap-0.5">
             <RouterLink v-for="n in navItems" :key="n.key"
               :to="{ name: n.name }"
               :class="[
-                'px-3 py-2 rounded-lg text-sm font-medium transition-colors',
+                'px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap',
                 route.name === n.name
                   ? 'bg-brand-100 text-brand-700'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50',
               ]">
-              <i :class="[n.icon, 'mr-1']" />
+              <i :class="[n.icon, 'mr-1 text-[10px]']" />
               {{ t(`portalLayout.nav.${n.key}`) }}
             </RouterLink>
           </nav>
@@ -152,14 +153,14 @@ function switchLocale(): void {
 
             <!-- Mobile hamburger -->
             <button @click.stop="mobileMenuOpen = !mobileMenuOpen"
-              class="md:hidden portal-mobile-menu-anchor p-2 rounded hover:bg-slate-100">
+              class="lg:hidden portal-mobile-menu-anchor p-2 rounded hover:bg-slate-100">
               <i class="pi pi-bars text-slate-700" />
             </button>
           </div>
         </div>
 
-        <!-- Mobile nav drawer -->
-        <div v-if="mobileMenuOpen" class="md:hidden pb-3 pt-1 border-t border-slate-100">
+        <!-- Mobile / tablet nav drawer -->
+        <div v-if="mobileMenuOpen" class="lg:hidden pb-3 pt-1 border-t border-slate-100">
           <RouterLink v-for="n in navItems" :key="n.key"
             :to="{ name: n.name }"
             @click="mobileMenuOpen = false"
